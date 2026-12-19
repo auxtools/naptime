@@ -1,0 +1,13 @@
+/obj/consumer
+    color = /obj/base/child::color
+/obj/base
+    color = /datum/material/leaf::color
+/obj/base/child
+/datum/material
+    var/color = "#aaaaaa"
+/datum/material/leaf
+    color = "#123456"
+/datum/material
+    var/extra = 0
+/datum/material/leaf
+    extra = 1

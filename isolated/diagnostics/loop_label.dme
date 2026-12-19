@@ -1,0 +1,11 @@
+/proc/check()
+    outer:
+        while(1)
+            if(1)
+                for(var/j = 1 to 2)
+                    if(1)
+                        if(1)
+                            if(1)
+                                continue outer
+                            else
+                                break outer

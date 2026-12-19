@@ -1,0 +1,50 @@
+#define NT_CUSTOM_ERROR
+#include "../framework/runner.dm"
+
+var/fe_expect_overflow = 0
+var/fe_error_entered = 0
+var/fe_helper_calls = 0
+var/fe_error_after = 0
+
+/proc/known_failures(id)
+    if(id == "world/error/overflow")
+        return list(\
+            "fe_helper_calls expected 2 got 1",\
+            "fe_error_after expected 3 got 0")
+    return null
+
+/proc/fe_overflow(n = 0)
+    return fe_overflow(n + 1) + 1
+
+/proc/fe_error_helper(delta)
+    fe_helper_calls++
+    return delta
+
+/world/Error(exception/e)
+    if(fe_expect_overflow)
+        fe_error_entered++
+        var/a = fe_error_helper(1)
+        fe_error_after += a
+        var/b = fe_error_helper(2)
+        fe_error_after += b
+        return
+    nt_world_error(e)
+
+/world/New()
+    nt_start()
+    test("world/error/overflow", /proc/check_world_error_overflow, 2306577)
+    finish()
+    del(world)
+
+/proc/check_world_error_overflow()
+    fe_expect_overflow = 1
+    fe_error_entered = 0
+    fe_helper_calls = 0
+    fe_error_after = 0
+    spawn(0)
+        fe_overflow()
+    sleep(2)
+    fe_expect_overflow = 0
+    CHECK_EQ(fe_error_entered, 1)
+    CHECK_EQ(fe_helper_calls, 2)
+    CHECK_EQ(fe_error_after, 3)

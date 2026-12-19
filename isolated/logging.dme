@@ -1,0 +1,11 @@
+/world/New()
+    var/version = "DM [DM_VERSION].[DM_BUILD]  DD [world.byond_version].[world.byond_build]"
+    if(!world.params["list"])
+        world.log << "naptime log"
+        log_error()
+    text2file(version, "complete.log")
+    del(world)
+
+/proc/log_error()
+    var/list/items = list()
+    return items[1]

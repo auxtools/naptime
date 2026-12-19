@@ -1,0 +1,28 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return list("compiler rejects continue")
+
+/world/New()
+    nt_start()
+#if DM_BUILD >= 1690
+    test("flow/labels/while", /proc/test_while_continue)
+#else
+    skip("flow/labels/while", "unsafe nested labels before 516.1690")
+#endif
+    finish()
+    del(world)
+
+#if DM_BUILD >= 1690
+/proc/test_while_continue()
+    var/trace = ""
+    for(var/i = 1 to 2)
+        var/j = 0
+        inner:
+            while(j < 3)
+                j++
+                if(j == 2)
+                    continue inner
+                trace += "[i][j]"
+    CHECK_EQ(trace, "11132123")
+#endif

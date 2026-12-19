@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.gif binary
+*.sav binary
+isolated/bom.txt binary
+isolated/diagnostics/indent.dme whitespace=-space-before-tab

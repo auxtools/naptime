@@ -1,0 +1,3 @@
+/datum/config
+    var/val = 21
+    var/static/copy = type::val + 1

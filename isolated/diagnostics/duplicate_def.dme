@@ -1,0 +1,6 @@
+/datum/proc/final()
+    return
+/datum/holder/final
+    var/n = 1
+/datum/holder/final()
+    return

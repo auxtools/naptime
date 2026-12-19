@@ -1,0 +1,2 @@
+/proc/read(mutable_appearance/a, obj/o)
+    return a.Cross(o)

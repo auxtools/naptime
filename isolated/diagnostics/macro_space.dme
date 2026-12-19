@@ -1,0 +1,5 @@
+/datum/fm_color
+    var/blue = 1
+#define FM_COLOR /datum/fm_color
+/proc/read_blue()
+    return FM_COLOR::blue

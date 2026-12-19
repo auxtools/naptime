@@ -1,0 +1,159 @@
+2306577	Calling procs from world/Error during stack overflow runtimes causes the proc to never return.
+2954294	Accessing a static var does not consider the variable used
+2955753	"RSC locked" error no longer appears
+2957146	compiler tokenization failure: undefined type path
+2957976	Pixlocs should be relative to bounds, not visual extents.
+2958016	step()/Move() by vector dir flip-flopping on diagonals
+2958638	Compiler bug: Infinite cross-reference
+2958929	world.GetConfig does not list out admin entries
+2958948	Vectors: Text-to-vector initializer is baffled by "0x[anything]"
+2959019	file2text() includes BOM characters
+2959401	for(k, v in list) does not run when supplied a non-associative list
+2959655	setting bound_x/y breaks movement using pixloc
+2960272	num2text doesnt use respect sigfigs for trailing precision
+2960369	hard-deleting an object that's an index in an asslist()
+2960599	Compiler bug: /obj/world getting mangled.
+2960992	image() procedure does not set pixel_w
+2961021	Unable to use list procs with atom.filters list in 516
+2961367	mutable_appearance does not have vis flags
+2961383	Weird for loop issue; for..in l to h bailing out unexpectedly
+2961932	call() has implicit waitfor 0
+2963265	/image is giving undefined Click() behavior
+2964093	icon/proc/MapColors with 16 arguments results in runtime error
+2964212	mutable_appearance overlays not being removed
+2964474	Map stage of compilation doesn't update progress
+2966117	HSV/L Filters do not clamp data
+2966372	RSC retains duplicate entries with incorrect file path
+2966925	Empty alist() could cause crashes in some cases
+2967401	Move(Vector) bugs out in a hosted environment
+2967453	asslists live up to their name when you try to instantiate a type path from a value
+2968158	/world/Tick is not called until the second game tick
+2968195	asslists are being saved as normal /lists
+2969277	Newer savefiles aren't recognized as such
+2969753	pixlocs are still completely fucked
+2969833	callee example doesn't compile
+2969837	Callee example has runtime errors
+2970007	(x in vars) is broken
+2970135	Compiler fails to detect inconsistent indentation with mixed tabs and spaces
+2970629	"string"[6] throws bad runtime
+2971021	referencing (new) type paths from list result in failure at runtime
+2973389	world.Export() fails to return if it receives anything but a 2xx code
+2973464	vector.z does not seem to behave similarly to vector.x and vector.y
+2973720	Runtimes do not get logged in dream daemon
+2973824	image.pixloc access causes runtime error
+2975877	Linux DreamDaemon Crash Bug
+2976272	Strange behavior of time2text
+2976567	world.params is leborked
+2976632	Macros insert whitespace
+2976782	Walking the stack can lead to odd pitholes
+2980476	Rounding error with negative step_x/y values
+2980598	Replacing a named filter adds a duplicate filter to the filters list
+2980765	splittext_char doesn't work well with Cyrillic
+2980907	Crash
+2980925	Incorrect Object Definitions
+2981364	Compiler fails to prevent list corruption
+2981407	time2text results are decades off when applied to world.realtime
+2983292	Crash when using /database
+2983295	issaved(datum.type) throws an access error
+2983296	Using list elements in a for(k,v) loop raises a bad index error
+2983298	`isinf(1.#INF)` is false
+2983302	"\roman[1.#INF]" is a *lot* of mmmmmmmmmmm
+2983317	String object interpolation and comparison is broken
+2983319	Savefiles overwrite default values with null
+2983339	final keyword is overly aggressive
+2983340	nameof doesn't work for world, caller, or callee
+2983357	As of 516, min(0,null) and max(0, null) return 0 (they used to be null)
+2983377	segfault when doing `isinf()` and `isnan()`
+2983379	text2num("nan") is null
+2983414	Greater/less than operators against a list on the right-hand side don't runtime
+2983416	||= and &&= runtime if left hand side is null?.var
+2983424	List += Alist with numeric keys hangs
+2983436	Difference between runtime and compiletime divide behaviour
+2983437	Pointer Issue
+2983668	`\proper` and `\improper` should be stripped after string interpolation
+2983992	map issue
+2984326	matrix equivalence broke
+2985650	get_steps_to() Glitchy 2: the sequel
+2985705	Garbage collection bugs (various)
+2985920	Garbage collection regression
+2986172	savefile.dir not working with Find() or in operator
+2986367	vector.Copy() and pixloc.Copy() reference count error
+2986678	Broken CSS causes compiler to freeze
+2986950	Previously valid CSS causes compiler errors
+2987146	Regex lookbehind doesn't work as expected with non-ascii text
+2987326	Segfault from chaining bodyless define into :: operator
+2987385	icon.GetPixel() crash with bad dir arg value
+2987788	DreamMaker segfaults when no dme is provided
+2988110	AList self removal is incorrect.
+2988144	Very large numbers are nulled upon entry into a database table
+2988673	compilation error when trying to macro astype
+2988770	arglist() gives runtime error regarding empty arg list.
+2988798	Uncross isn't called against /area
+2989137	as() no longer recognized in loops
+2989336	text|num < (instance) will return text|num instead of throwing
+2989394	An additional variable override causes :: to inexplicably fail to compile
+2989502	Weird error when using ?. in niche list situations
+2989567	the :: operator's usage on lists with only one element returns the one element instead of a list
+2989601	url_encode() and list2params() incorrectly encode newlines as full CRLF sequences
+2989691	Bad ref bug when passing a datum to a multidimensional list
+2989802	Dreamseeker crashes when trying to host compiled file
+2990005	Deleting world.area makes the affected turfs not have an area
+2990015	Out of memory error in list bracket declarations w/ negative size
+2990024	operator characters accepted in type paths (/obj/!)
+2990026	\ line-continuation spans blank lines
+2990089	Preprocessor mangles large macro arguments containing a #X stringify arg
+2990507	values_cut procs leak refs in normal assoc lists
+2990774	Alists hang hardreferences to their keys seemingly forever
+2991029	bad list writes leak refs
+2991326	dreammaker on linux fails to compile any .dme on a filesystem with 64-bit inode numbers
+2991514	call()() to a non-existent global proc leaks arg refs
+2991568	Reaching 65428 vars causes unused var compiler warning
+2991804	weighted pick() whose last weight is 0 breaks the world
+2991929	Pick crashes on alists.
+2992239	Named filters don't overwrite one another
+2992317	Final path modifier is treated as a discrete subtype by typesof()
+2992321	atom.alpha reports wrong on the server when color matrices are in play.
+2992545	operator_turn doesn't do anything
+2992603	Lists misbehave if theres a lot of them
+2992612	A subtype that overrides a proc is not disambiguated from a subtype named the same
+2992664	Sound datums accumulate when routed through << override
+2992793	Equivalence operator overloads (~=, ~!) have incoherent behaviour
+2992875	try/catch blocks can't catch exceptions thrown from operator overloads
+2992876	operator<<= and operator>>= ignore overloaded return value
+2992947	After `ma.appearance = X` the mutable appearance holds no reference to what it copied
+2992948	`new /mutable_appearance(X)` leaks a reference to X's appearance
+2992949	A mutable appearance holds no reference to the text of its `render_target` or `render_source`
+2992985	`a ** 2` calls `operator*` on an object that overloads both `**` and `*`
+2993023	json_encode corrupts ASCII C0 control codes
+2993025	The 65k runtime icon gets an already-used ID
+2993156	"invalid variable" on a static/global var after exactly 65468 unique var definitions
+2993157	Width() returns the wrong value for gif icons
+2993171	Assigning through `?.` evaluates the left-hand call or list access on the wrong object
+2993172	`G/10` silently drops `/10` in parameter defaults and global var initializers
+2993173	Catching an error from a nested list loop switches the outer loop to the inner list
+2993174	`continue LABEL` on a `do`-`while` inside a counted `for` crashes Dream Daemon
+2993175	A `filters` list holds no reference to its owner and aliases the next object with that ref
+2993176	Using an alist in `vis_contents` or `locate(type) in` crashes Dream Daemon
+2993499	call(object, proc)(arglist(L)) leaks a reference to the list L
+2993657	Nulling a var from the Del() its owner's del() triggers releases the value twice ("Bad ref" on Linux
+2993658	/world/Tick() doesn't run at world.time 0
+2993670	Clearing render_target or render_source on a copy of an appearance gives a bad ref
+2993671	Overloaded ++ and -- as statements leave a garbage number in the var
+2993672	The result of overloaded ++a or --a becomes a bad ref when a is cleared
+2993673	Assigning through ?. still calls the proc on the wrong object in two cases in 1690
+2993674	#pragma optimize ** on is accepted but leaves the optimisation off
+2993676	Dream Maker 516.1690 rejects continue LABEL on for and while loops
+2993677	A mutable appearance loses its overlays after copy.appearance = source
+2993679	G/10 silently drops the division in a global var initializer
+2993683	animate() with command= hangs the server on the 4th animate() call on the same object
+2993697	Loop labels still broken in 1691
+2993698	Dream Maker 516.1691 hangs on ++, --, and * with ?. or ?[]
+2993699	a.x ||= a.y and a.x &&= a.y give "Cannot read null.y" on 516.1691
+2993700	Adding .appearance from two /mutable_appearance copies to overlays crashes Dream Daemon
+2993712	Loop labels still broken in 1692
+2993729	Named filters don't overwrite one another properly via filters[]
+2993731	Reaching ~65500 vars causes unused_var compiler warning
+2993734	operators<< & >> still leak refs after 1689
+2993743	p.name ||= b.val and p.name &&= b.val overwrite b.name on 516.1692
+2993744	*a?.p = b.x and *a?.p += b.x write through b.p on 516.1692
+2993746	Reading the vector returned by icon.Size() a second time gives "bad vector"

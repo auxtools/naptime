@@ -1,0 +1,11 @@
+/obj
+    icon = 'locked.gif'
+
+/world/New()
+    var/icon/i = icon('locked.gif')
+    text2file("[i.Width()]", "ready")
+    for(var/n = 1 to 150)
+        if(fexists("finished"))
+            break
+        sleep(1)
+    del(world)

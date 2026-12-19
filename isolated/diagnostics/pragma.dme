@@ -1,0 +1,3 @@
+#pragma error new_name
+/proc/test()
+    return lentext("a")

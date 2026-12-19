@@ -1,0 +1,93 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    if(world.byond_version == 516 && world.byond_build == 1678)
+        var/reason = "startup crash on 516.1678"
+        skip("peer/topic/ping", reason)
+        skip("peer/topic/params", reason, 2976567)
+        skip("peer/transfer/savefile", reason)
+        skip("peer/transfer/path", reason)
+        skip("savefile/lock/contention", reason)
+    else
+        if(!world.params["list"])
+            sleep(2)
+        test("peer/topic/ping", /proc/check_peer_topic_ping)
+        test("peer/topic/params", /proc/check_peer_topic_params, 2976567)
+        test("peer/transfer/savefile", /proc/check_peer_transfer_savefile)
+        test("peer/transfer/path", /proc/check_peer_transfer_path)
+        test("savefile/lock/contention", /proc/check_lock_contention)
+    finish()
+    del(world)
+
+/proc/peer_request(topic, payload)
+    var/address = startup("peer/child.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "tag=alpha&space=a+b", "-params", "note=beta&owner=[world.process]")
+    CHECK_EQ(istext(address), 1)
+    if(!istext(address))
+        return
+    var/port = text2num(copytext(address, findlasttext(address, ":") + 1))
+    CHECK_EQ(port > 0 && port <= 65535, 1)
+    var/response
+    if(port > 0 && port <= 65535)
+        response = world.Export("byond://127.0.0.1:[port]?[topic]", payload)
+    CHECK_EQ(shutdown(address, 1), 0)
+    return response
+
+/proc/check_peer_topic_ping()
+    CHECK_EQ(peer_request("ping"), 1)
+
+/proc/check_peer_topic_params()
+    CHECK_EQ(peer_request("echo"), "alpha|a b|beta|1|1|1")
+
+/proc/check_peer_transfer_savefile()
+    var/path = "peer-[world.process].sav"
+    CHECK_EQ(fexists(path), 0)
+    if(fexists(path))
+        return
+    var/savefile/s = new(path)
+    s["count"] << 42
+    s["label"] << "loopback"
+    s["nested/flag"] << 1
+    s.Flush()
+    var/response = peer_request("savefile", s)
+    del s
+    CHECK_EQ(fdel(path), 1)
+    CHECK_EQ(response, "42|loopback|1")
+
+/proc/check_peer_transfer_path()
+    var/path = "peer-[world.process].txt"
+    CHECK_EQ(fexists(path), 0)
+    if(fexists(path))
+        return
+    CHECK_EQ(text2file("peer-payload", path), 1)
+    var/response = peer_request("path", path)
+    CHECK_EQ(fdel(path), 1)
+    CHECK_EQ(response, "peer-payload")
+
+/proc/check_lock_contention()
+    var/path = "peer/lock-[world.process].sav"
+    var/shared = "peer/read-[world.process].sav"
+    CHECK_EQ(fexists(path), 0)
+    CHECK_EQ(fexists(shared), 0)
+    if(fexists(path) || fexists(shared))
+        return
+    var/savefile/writer = new(path)
+    writer["answer"] << 11
+    writer.Flush()
+    var/savefile/reader = new(shared)
+    reader["answer"] << 42
+    reader.Flush()
+    reader.Unlock()
+    CHECK_EQ(peer_request("locks"), "1|42|0")
+    CHECK_EQ(reader.Lock(1), 1)
+    CHECK_EQ(writer["answer"], 11)
+    CHECK_EQ(reader["answer"], 42)
+    del reader
+    del writer
+    CHECK_EQ(fdel(path), 1)
+    CHECK_EQ(fdel(shared), 1)

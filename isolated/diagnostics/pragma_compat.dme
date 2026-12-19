@@ -1,0 +1,3 @@
+#pragma compatibility 515
+/proc/use_alist()
+    return alist("a" = 1)

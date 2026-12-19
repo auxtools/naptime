@@ -1,0 +1,6 @@
+#pragma push
+#pragma error unused_var
+#include "pragma_inherit.dm"
+#pragma pop
+/proc/after_include()
+    var/warn_after

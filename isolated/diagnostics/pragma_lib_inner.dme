@@ -1,0 +1,2 @@
+/proc/in_lib()
+    var/warn_in_lib

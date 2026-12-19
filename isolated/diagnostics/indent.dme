@@ -1,0 +1,7 @@
+/proc/check_indent()
+	var/x = 0
+	if(0)
+		x = 1
+
+ 		x = 2
+	return x

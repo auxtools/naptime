@@ -1,0 +1,6 @@
+"a" = (/obj/marker,/turf/tile{name = "example"},/area)
+"b" = (/obj/marker,/turf/tile{name = "other"},/turf/tile,/area)
+
+(1,1,1) = {"
+ab
+"}

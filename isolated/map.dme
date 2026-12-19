@@ -1,0 +1,116 @@
+#define DEBUG
+#include "../framework/runner.dm"
+#include "tiles.dmm"
+
+/proc/known_failures(id)
+#if DM_VERSION == 515 && DM_BUILD < 1641
+    if(id == "map/turf/types")
+        return list(\
+            "types.len expected 2 got 3",\
+            "count expected 2 got 3",\
+            "invalid expected 0 got 1")
+#endif
+    return null
+
+/turf/tile
+
+/obj/marker
+
+var/started
+var/ticks = 0
+
+/world/Tick()
+    ticks++
+
+/world/New()
+    started = locate(/obj/marker) in locate(1, 1, 1)
+    nt_start()
+    test("world/startup", /proc/check_startup)
+    test("world/repop", /proc/check_repop)
+    test("compiler/debug", /proc/check_debug)
+    test("map/turf/types", /proc/check_tiles)
+#if DM_BUILD >= 1679
+    test("map/shrink/references", /proc/check_shrink, 2985705)
+#else
+    skip("map/shrink/references", "unsafe map shrink before 516.1679", 2985705)
+#endif
+    del(world)
+
+/world/Del()
+    test("world/shutdown", /proc/check_shutdown)
+    finish()
+    ..()
+
+/proc/check_startup()
+    CHECK_EQ(istype(started, /obj/marker), 1)
+    var/before = ticks
+    sleep(2)
+    CHECK_EQ(ticks > before, 1)
+
+/proc/check_shutdown()
+    CHECK_EQ(istype(started, /obj/marker), 1)
+    CHECK_EQ(started:loc, locate(1, 1, 1))
+
+/proc/check_repop()
+    var/turf/a = locate(1, 1, 1)
+    var/turf/b = locate(2, 1, 1)
+    var/obj/marker/m = locate() in b
+    CHECK_EQ(istype(m), 1)
+    del m
+    CHECK_EQ(b.contents.len, 0)
+    world.Repop()
+    CHECK_EQ(b.contents.len, 1)
+    CHECK_EQ(istype(b.contents[1], /obj/marker), 1)
+    CHECK_EQ(a.contents.len, 1)
+    CHECK_EQ(a.contents[1], started)
+
+/proc/check_debug()
+    var/exception/error
+    var/line
+    try
+        line = __LINE__ + 1
+        CRASH("debug")
+    catch(var/exception/e)
+        error = e
+    CHECK_EQ(copytext(error.file, -length(__FILE__)), __FILE__)
+    CHECK_EQ(error.line, line)
+
+/proc/check_tiles()
+    var/list/types = typesof(/turf)
+    CHECK_EQ(types.len, 2)
+    CHECK_EQ(/turf/tile in types, 1)
+    var/turf/tile/t = locate(1, 1, 1)
+    CHECK_EQ(t.type, /turf/tile)
+    CHECK_EQ(t.name, "example")
+    CHECK_EQ(t.parent_type, /turf)
+    CHECK_EQ(typesof(/turf/tile).len, 1)
+    var/count = 0
+    var/invalid = 0
+    for(var/path in typesof(/atom))
+        if(ispath(path, /turf))
+            count++
+            if(text2path("[path]") != path)
+                invalid++
+    CHECK_EQ(count, 2)
+    CHECK_EQ(invalid, 0)
+
+#if DM_BUILD >= 1679
+/proc/check_shrink()
+    world.maxx = 3
+    var/turf/edge = locate(3, 1, 1)
+    var/turf/kept = locate(1, 1, 1)
+    var/alist/items = alist()
+    items[edge] = 1
+    items[kept] = 2
+    var/image/picture = new
+    picture.vis_contents += edge
+    var/obj/holder = new
+    holder.vis_contents += edge
+    world.maxx = 2
+    CHECK_EQ(edge, null)
+    CHECK_EQ(length(items), 1)
+    CHECK_EQ(items[kept], 2)
+    CHECK_EQ(length(picture.vis_contents), 0)
+    CHECK_EQ(length(holder.vis_contents), 0)
+    del holder
+#endif

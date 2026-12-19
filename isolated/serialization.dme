@@ -1,0 +1,71 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    if(world.byond_version == 515)
+        test("savefile/import/file", /proc/ser_isolated_import_file)
+    else
+        skip("savefile/import/file", "file import can crash on 516")
+    finish()
+    del(world)
+
+/proc/ser_iso_fdel(path)
+    if(path && fexists(path))
+        fdel(path)
+
+/proc/ser_isolated_import_file_body(full_path, sub_path)
+    var/savefile/src_f = new
+    src_f["root_val"] << "top"
+    src_f["sub/msg"] << "line1\n\"quoted\"\\slash"
+    src_f["sub/num"] << 42
+    src_f["sub/items"] << list("a" = 1, "b" = "two")
+
+    CHECK_EQ(src_f.ExportText("/", file(full_path)), null)
+    CHECK_EQ(src_f.ExportText("/sub", file(sub_path)), null)
+
+    var/savefile/dst_full = new
+    dst_full.ImportText("/", file(full_path))
+    CHECK_EQ(dst_full["root_val"], "top")
+    CHECK_EQ(dst_full["sub/msg"], "line1\n\"quoted\"\\slash")
+    CHECK_EQ(dst_full["sub/num"], 42)
+    var/list/rl
+    dst_full["sub/items"] >> rl
+    CHECK_EQ(rl["a"], 1)
+    CHECK_EQ(rl["b"], "two")
+
+    var/savefile/dst_sub = new
+    dst_sub["keep"] << "intact"
+    dst_sub.cd = "/keep"
+    dst_sub.ImportText("/imported", file(sub_path))
+    CHECK_EQ(dst_sub.cd, "/keep")
+    CHECK_EQ(dst_sub["/keep"], "intact")
+    CHECK_EQ(dst_sub["/imported/msg"], "line1\n\"quoted\"\\slash")
+    CHECK_EQ(dst_sub["/imported/num"], 42)
+
+    var/savefile/dst_cd = new
+    dst_cd.cd = "/here"
+    dst_cd.ImportText(null, file(sub_path))
+    CHECK_EQ(dst_cd["/here/msg"], "line1\n\"quoted\"\\slash")
+    CHECK_EQ(dst_cd["/here/num"], 42)
+
+/proc/ser_isolated_import_file()
+    var/full_path = "naptime-ser-imp-full-[world.process].txt"
+    var/sub_path = "naptime-ser-imp-sub-[world.process].txt"
+    CHECK_EQ(fexists(full_path), 0)
+    CHECK_EQ(fexists(sub_path), 0)
+    if(fexists(full_path) || fexists(sub_path))
+        return
+    var/err
+    try
+        ser_isolated_import_file_body(full_path, sub_path)
+    catch(var/e)
+        err = e
+    ser_iso_fdel(full_path)
+    ser_iso_fdel(sub_path)
+    CHECK_EQ(fexists(full_path), 0)
+    CHECK_EQ(fexists(sub_path), 0)
+    if(err)
+        throw err

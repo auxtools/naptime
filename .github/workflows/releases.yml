@@ -1,0 +1,40 @@
+name: BYOND releases
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      build:
+        description: BYOND version (blank for all new builds)
+        type: string
+permissions:
+  contents: write
+  actions: write
+concurrency: naptime-releases
+
+jobs:
+  update:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.repository_id == '1502068935' && !github.event.repository.private))
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Pin new archives
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          python3 ci/releases.py "$BUILD"
+          if git diff --quiet -- builds.txt ci/archives.sha256; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add builds.txt ci/archives.sha256
+          git commit -m "Track new BYOND archives through $(tail -1 builds.txt)"
+          git push origin HEAD:main
+          echo 'updated=true' >> "$GITHUB_ENV"
+      - name: Test and publish
+        if: env.updated == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run test.yml --ref main -f full=true

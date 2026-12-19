@@ -1,0 +1,3 @@
+/obj/!
+    proc/foo()
+        return 7

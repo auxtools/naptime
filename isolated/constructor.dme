@@ -1,0 +1,24 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+#if DM_BUILD >= 1644
+    test("appearance/constructor/override", /proc/check_constructor)
+#else
+    skip("appearance/constructor/override", "compiler rejects override before 515.1644")
+#endif
+    finish()
+    del(world)
+
+#if DM_BUILD >= 1644
+/mutable_appearance/New()
+    ..()
+    icon_state = "created"
+
+/proc/check_constructor()
+    var/mutable_appearance/a = new
+    CHECK_EQ(a.icon_state, "created")
+#endif

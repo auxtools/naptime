@@ -1,0 +1,126 @@
+#define FILE_DIR assets
+#include "../compat/features.dm"
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    if(DM_BUILD != world.byond_build)
+        return null
+    if(id == "icons/gif/dimensions" && DM_BUILD < 1690)
+        return list("frames.Width() expected 2 got 4")
+    if(id == "icons/size/saved")
+        return list("saved.x expected 2 got 7", "saved.y expected 3 got 13")
+    return null
+
+/world/New()
+    nt_start()
+    test("icons/gif/dimensions", /proc/test_gif_dimensions, 2993157)
+    test("icons/pixel/edit", /proc/check_pixels)
+    test("icons/pixel/colors", /proc/check_colors)
+    test("icons/states", /proc/check_states)
+#if DM_BUILD >= 1683
+    test("icons/pixel/direction", /proc/test_pixel_direction, 2987385)
+#else
+    skip("icons/pixel/direction", "invalid direction can crash before 516.1683", 2987385)
+#endif
+#ifdef HAS_ICON_SIZE
+    test("icons/size/resize", /proc/test_icon_resize)
+    test("icons/size/saved", /proc/test_icon_saved, 2993746)
+#else
+    unsupported("icons/size/resize", "requires 516.1690")
+    unsupported("icons/size/saved", "requires 516.1690", 2993746)
+#endif
+    finish()
+    del(world)
+
+/proc/test_gif_dimensions()
+    var/icon/grid = icon('grid.gif')
+    CHECK_EQ(grid.Width(), 2)
+    CHECK_EQ(grid.Height(), 3)
+    var/icon/frames = icon('frames.gif')
+    var/obj/o = new
+    o.icon = frames
+    var/icon/copy = icon(o.icon)
+    CHECK_EQ(copy.Height(), frames.Height())
+    del o
+    CHECK_EQ(frames.Width(), 2)
+    CHECK_EQ(frames.Height(), 3)
+
+#if DM_BUILD >= 1683
+/proc/test_pixel_direction()
+    var/icon/grid = icon('grid.gif')
+    CHECK_EQ(grid.GetPixel(1, 1, "0", dir = 100), null)
+#endif
+
+#ifdef HAS_ICON_SIZE
+/proc/test_icon_resize()
+    var/icon/grid = icon('grid.gif')
+    grid.Scale(7, 13)
+    var/vector/size = grid.Size()
+    CHECK_EQ(size.x, 7)
+    CHECK_EQ(size.y, 13)
+
+/proc/test_icon_saved()
+    var/icon/grid = icon('grid.gif')
+    var/vector/saved = grid.Size()
+    CHECK_EQ(saved.x, 2)
+    CHECK_EQ(saved.y, 3)
+    grid.Scale(7, 13)
+    var/vector/current = grid.Size()
+    CHECK_EQ(current.x, 7)
+    CHECK_EQ(current.y, 13)
+    CHECK_EQ(saved.x, 2)
+    CHECK_EQ(saved.y, 3)
+#endif
+
+/proc/check_pixels()
+    var/icon/i = icon('grid.gif')
+    CHECK_EQ(isicon(i), 1)
+    i.DrawBox("#000000", 1, 1, 2, 3)
+    i.DrawBox("#ff0000", 1, 1, 1, 1)
+    CHECK_EQ(i.GetPixel(1, 1), "#ff0000")
+    CHECK_EQ(i.GetPixel(1, 2), "#000000")
+    var/icon/copy = icon(i)
+    copy.Flip(NORTH)
+    CHECK_EQ(copy.GetPixel(1, 3), "#ff0000")
+    CHECK_EQ(i.GetPixel(1, 1), "#ff0000")
+    copy.Shift(EAST, 1)
+    CHECK_EQ(copy.GetPixel(1, 3), null)
+    CHECK_EQ(copy.GetPixel(2, 3), "#ff0000")
+    copy.Crop(2, 2, 2, 3)
+    CHECK_EQ(copy.Width(), 1)
+    CHECK_EQ(copy.Height(), 2)
+    CHECK_EQ(copy.GetPixel(1, 2), "#ff0000")
+    var/icon/rotated = turn(i, 90)
+    CHECK_EQ(rotated.Width(), 2)
+    CHECK_EQ(rotated.GetPixel(1, 1), "#ff0000")
+    i.Crop(1, 1, 2, 2)
+    rotated = turn(i, 90)
+    CHECK_EQ(i.GetPixel(1, 1), "#ff0000")
+    CHECK_EQ(rotated.GetPixel(1, 2), "#ff0000")
+    i.Turn(90)
+    CHECK_EQ(i.GetPixel(1, 2), "#ff0000")
+    CHECK_EQ(i.GetPixel(1, 1), "#000000")
+
+/proc/check_colors()
+    var/icon/i = icon('grid.gif')
+    i.DrawBox("#804020", 1, 1, 2, 3)
+    i.SetIntensity(0.5)
+    CHECK_EQ(i.GetPixel(1, 1), "#402010")
+    i.SwapColor("#402010", "#ff0000")
+    CHECK_EQ(i.GetPixel(2, 2), "#ff0000")
+    i.MapColors("#0000ff", "#00ff00", "#ff0000")
+    CHECK_EQ(i.GetPixel(1, 2), "#0000ff")
+    i.Blend("#010200", ICON_ADD)
+    CHECK_EQ(i.GetPixel(1, 2), "#0102ff")
+
+/proc/check_states()
+    var/icon/i = icon('grid.gif')
+    var/icon/f = new('grid.gif')
+    f.DrawBox("#ff0000", 1, 1, 2, 3)
+    i.Insert(f, "red")
+    var/list/names = i.IconStates()
+    CHECK_EQ("red" in names, 1)
+    CHECK_EQ(names.len, 2)
+    CHECK_EQ(icon_states(i).Join(","), names.Join(","))
+    var/icon/selected = icon(i, "red")
+    CHECK_EQ(selected.GetPixel(1, 1), "#ff0000")

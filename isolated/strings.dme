@@ -1,0 +1,22 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+#define TEN(p) p + "0", p + "1", p + "2", p + "3", p + "4", p + "5", p + "6", p + "7", p + "8", p + "9"
+#define HUNDRED(p) TEN(p + "0"), TEN(p + "1"), TEN(p + "2"), TEN(p + "3"), TEN(p + "4"), TEN(p + "5"), TEN(p + "6"), TEN(p + "7"), TEN(p + "8"), TEN(p + "9")
+#define THOUSAND(p) HUNDRED(p + "0"), HUNDRED(p + "1"), HUNDRED(p + "2"), HUNDRED(p + "3"), HUNDRED(p + "4"), HUNDRED(p + "5"), HUNDRED(p + "6"), HUNDRED(p + "7"), HUNDRED(p + "8"), HUNDRED(p + "9")
+
+/proc/check_strings()
+    var/list/values = list(\
+        THOUSAND("0"), THOUSAND("1"), THOUSAND("2"), THOUSAND("3"), THOUSAND("4"),\
+        THOUSAND("5"), THOUSAND("6"), THOUSAND("7"), THOUSAND("8"), THOUSAND("9"))
+    CHECK_EQ(values.len, 10000)
+    for(var/i = 1 to values.len)
+        CHECK_EQ(values[i], copytext("[9999 + i]", 2))
+
+/world/New()
+    nt_start()
+    test("compiler/strings/ordered", /proc/check_strings)
+    finish()
+    del(world)

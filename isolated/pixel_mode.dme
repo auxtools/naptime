@@ -1,0 +1,325 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 10
+    maxy = 8
+    maxz = 2
+    turf = /turf/mode_floor
+    movement_mode = PIXEL_MOVEMENT_MODE
+
+/proc/known_failures(id)
+    if(id == "icons/empty/insert")
+        return list(\
+            "empty.Width() expected 2 got 0",\
+            "empty.Height() expected 3 got 0")
+    if(id == "modes/pixel/bounds_vector_abs")
+        return list(\
+            "invalid bounds",\
+            "islist(hits) expected 1 got 0",\
+            "t11 in hits expected 1 got 0")
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/pixel/turf_contents", /proc/test_pixel_turf_contents)
+    test("modes/pixel/slide_and_bounds", /proc/test_pixel_slide_and_bounds)
+    test("modes/pixel/map_edge", /proc/test_pixel_map_edge, 2983992)
+    test("modes/pixel/tile_mover", /proc/test_pixel_tile_mover)
+    test("modes/pixel/mob_group", /proc/test_pixel_mob_group)
+    test("icons/empty/insert", /proc/test_empty_icon_insert)
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
+    test("modes/pixel/cross_z_lerp", /proc/test_pixel_cross_z_lerp)
+    test("modes/pixel/vector_move", /proc/test_pixel_vector_move)
+    test("modes/pixel/bounds_vector_abs", /proc/test_pixel_bounds_vector_abs)
+#else
+    unsupported("modes/pixel/cross_z_lerp", "requires 516")
+    unsupported("modes/pixel/vector_move", "requires 516")
+    unsupported("modes/pixel/bounds_vector_abs", "requires 516")
+#endif
+    finish()
+    del(world)
+
+/proc/test_pixel_turf_contents()
+    CHECK_EQ(world.movement_mode, PIXEL_MOVEMENT_MODE)
+    var/turf/mode_floor/t1 = locate(3, 4, 1)
+    var/turf/mode_floor/t2 = locate(4, 4, 1)
+    var/turf/mode_floor/t3 = locate(5, 4, 1)
+    var/obj/mode_mover/m
+    var/obj/mode_gate/exit_gate
+    var/obj/mode_gate/enter_gate
+    var/list/log = list()
+    var/err
+    try
+        m = new(t1)
+        exit_gate = new(t1)
+        enter_gate = new(t2)
+        t1.events = log
+        t2.events = log
+        exit_gate.events = log
+        enter_gate.events = log
+        exit_gate.allow_uncross = 0
+        enter_gate.allow_cross = 0
+        CHECK_EQ(t2.Enter(m, t1), 1)
+        CHECK_EQ("gate_cross:0" in log, 0)
+        CHECK_EQ(t1.Exit(m, t2), 1)
+        CHECK_EQ("gate_uncross:0" in log, 0)
+        log.Cut()
+        CHECK_EQ(m.Move(t2), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ("gate_uncross:0" in log, 1)
+        log.Cut()
+        exit_gate.allow_uncross = 1
+        m.bumps = list()
+        CHECK_EQ(m.Move(t2), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ("gate_cross:0" in log, 1)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], enter_gate)
+        log.Cut()
+        enter_gate.allow_cross = 1
+        CHECK_EQ(m.Move(t2), 32)
+        CHECK_EQ(m.loc, t2)
+        CHECK_EQ("gate_uncross:1" in log, 1)
+        CHECK_EQ("gate_cross:1" in log, 1)
+        CHECK_EQ("gate_uncrossed" in log, 1)
+        CHECK_EQ("gate_crossed" in log, 1)
+        CHECK_EQ("turf_exit:3,4" in log, 1)
+        CHECK_EQ("turf_enter:4,4" in log, 1)
+        CHECK_EQ("turf_exited:3,4" in log, 1)
+        CHECK_EQ("turf_entered:4,4" in log, 1)
+        t3.density = 1
+        CHECK_EQ(t3.Enter(m, t2), 0)
+        m.bumps = list()
+        CHECK_EQ(m.Move(t3), 0)
+        CHECK_EQ(m.loc, t2)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], t3)
+    catch(var/e)
+        err = e
+    mode_reset_turf(t1)
+    mode_reset_turf(t2)
+    mode_reset_turf(t3)
+    del enter_gate
+    del exit_gate
+    del m
+    if(err)
+        throw err
+
+/proc/test_pixel_slide_and_bounds()
+    var/turf/mode_floor/t34 = locate(3, 4, 1)
+    var/turf/mode_floor/t44 = locate(4, 4, 1)
+    var/turf/mode_floor/t54 = locate(5, 4, 1)
+    var/turf/mode_floor/t87 = locate(8, 7, 1)
+    var/turf/mode_floor/t34_z2 = locate(3, 4, 2)
+    var/obj/mode_mover/o
+    var/obj/wall
+    var/list/log = list()
+    var/err
+    try
+        o = new(t34)
+        o.bound_width = 16
+        o.bound_height = 16
+        o.step_size = 8
+        t34.events = log
+        t44.events = log
+        CHECK_EQ(step(o, EAST), 1)
+        CHECK_EQ(o.loc, t34)
+        CHECK_EQ(o.step_x, 8)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(o.locs.len, 1)
+        CHECK_EQ(t34 in o.locs, 1)
+        CHECK_EQ("turf_exit:3,4" in log, 0)
+        CHECK_EQ("turf_enter:4,4" in log, 0)
+        o.bound_width = 32
+        o.bound_height = 32
+        CHECK_EQ(o.locs.len, 2)
+        CHECK_EQ(t34 in o.locs, 1)
+        CHECK_EQ(t44 in o.locs, 1)
+        log.Cut()
+        CHECK_EQ(step(o, EAST, 28), 1)
+        CHECK_EQ(o.loc, t44)
+        CHECK_EQ(o.step_x, 4)
+        CHECK_EQ("turf_exit:3,4" in log, 1)
+        CHECK_EQ("turf_enter:4,4" in log, 0)
+        CHECK_EQ("turf_exited:3,4" in log, 1)
+        CHECK_EQ("turf_entered:4,4" in log, 0)
+        wall = new(t54)
+        wall.density = 1
+        o.loc = t44
+        o.step_x = 0
+        o.step_y = 0
+        o.bound_x = 0
+        o.bound_width = 16
+        o.step_size = 24
+        o.bumps = list()
+        CHECK_EQ(o.Move(t44, EAST, 24, 0), 16)
+        CHECK_EQ(o.loc, t44)
+        CHECK_EQ(o.step_x, 16)
+        CHECK_EQ(o.bumps.len, 1)
+        CHECK_EQ(o.bumps[1], wall)
+        CHECK_EQ(bounds_dist(o, wall), 0)
+        o.bound_width = 32
+        o.step_x = 0
+        o.step_y = 0
+        CHECK_EQ(o.Move(t87), 1)
+        CHECK_EQ(o.loc, t87)
+        CHECK_EQ(o.Move(t34_z2), 1)
+        CHECK_EQ(o.loc, t34_z2)
+        CHECK_EQ(o.z, 2)
+        var/list/z1_hits = bounds(1, 1, 320, 256, 1)
+        var/list/z2_hits = bounds(1, 1, 320, 256, 2)
+        CHECK_EQ(wall in z1_hits, 1)
+        CHECK_EQ(o in z1_hits, 0)
+        CHECK_EQ(o in z2_hits, 1)
+        CHECK_EQ(wall in z2_hits, 0)
+    catch(var/e)
+        err = e
+    mode_reset_turf(t34)
+    mode_reset_turf(t44)
+    del wall
+    del o
+    if(err)
+        throw err
+
+/proc/test_pixel_tile_mover()
+    var/turf/start = locate(3, 3, 1)
+    var/turf/next = locate(4, 3, 1)
+    var/obj/mode_mover/tile_obj
+    var/obj/mode_mover/pixel_obj
+    var/err
+    try
+        tile_obj = new(start)
+        pixel_obj = new(locate(3, 5, 1))
+        pixel_obj.step_size = 8
+        tile_obj.appearance_flags = TILE_MOVER
+        tile_obj.step_x = 12
+        tile_obj.step_y = 12
+        CHECK_EQ(step(tile_obj, EAST, 8), 1)
+        CHECK_EQ(tile_obj.loc, next)
+        CHECK_EQ(tile_obj.step_x, 0)
+        CHECK_EQ(tile_obj.step_y, 0)
+        CHECK_EQ(step(pixel_obj, EAST, 8), 1)
+        CHECK_EQ(pixel_obj.loc, locate(3, 5, 1))
+        CHECK_EQ(pixel_obj.step_x, 8)
+    catch(var/e)
+        err = e
+    del pixel_obj
+    del tile_obj
+    if(err)
+        throw err
+
+/proc/test_pixel_mob_group()
+    check_mode_group(8)
+
+/proc/test_empty_icon_insert()
+    var/icon/empty = icon()
+    CHECK_EQ(empty.Width(), 0)
+    CHECK_EQ(empty.Height(), 0)
+    var/icon/tile = icon('grid.gif')
+    tile.DrawBox("#ff0000", 1, 1, 2, 3)
+    empty.Insert(tile, "red")
+    CHECK_EQ(empty.Width(), 2)
+    CHECK_EQ(empty.Height(), 3)
+    CHECK_EQ("red" in empty.IconStates(), 1)
+    CHECK_EQ(empty.GetPixel(1, 1, "red"), "#ff0000")
+
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
+/proc/test_pixel_cross_z_lerp()
+    var/turf/a2 = locate(2, 2, 2)
+    var/turf/b2 = locate(4, 6, 2)
+    var/pixloc/mid_turf = lerp(a2, b2, 0.5)
+    CHECK_EQ(istype(mid_turf, /pixloc), 1)
+    CHECK_EQ(mid_turf.loc, locate(3, 4, 2))
+    CHECK_EQ(mid_turf.z, 2)
+    var/pixloc/pa2 = pixloc(locate(2, 2, 2), 4, 8)
+    var/pixloc/pb2 = pixloc(locate(4, 2, 2), 12, 16)
+    var/pixloc/mid_pix = lerp(pa2, pb2, 0.5)
+    CHECK_EQ(mid_pix.loc, locate(3, 2, 2))
+    CHECK_EQ(mid_pix.step_x, 8)
+    CHECK_EQ(mid_pix.step_y, 12)
+    CHECK_EQ(mid_pix.z, 2)
+    var/pixloc/mid_mix = lerp(a2, pixloc(locate(2, 4, 2), 16, 0), 0.5)
+    CHECK_EQ(mid_mix.loc, locate(2, 3, 2))
+    CHECK_EQ(mid_mix.step_x, 8)
+    CHECK_EQ(mid_mix.step_y, 0)
+    CHECK_EQ(mid_mix.z, 2)
+    var/err_turf = 0
+    var/res_turf
+    try
+        res_turf = lerp(locate(2, 2, 1), locate(4, 4, 2), 0.5)
+    catch
+        err_turf = 1
+    CHECK_EQ(err_turf, 1)
+    CHECK_EQ(res_turf, null)
+    var/err_pix = 0
+    var/res_pix
+    try
+        res_pix = lerp(pixloc(locate(2, 2, 1), 4, 4), pixloc(locate(4, 4, 2), 8, 8), 0.5)
+    catch
+        err_pix = 1
+    CHECK_EQ(err_pix, 1)
+    CHECK_EQ(res_pix, null)
+    var/err_mix = 0
+    var/res_mix
+    try
+        res_mix = lerp(locate(2, 2, 1), pixloc(locate(4, 4, 2), 8, 8), 0.5)
+    catch
+        err_mix = 1
+    CHECK_EQ(err_mix, 1)
+    CHECK_EQ(res_mix, null)
+
+/proc/test_pixel_vector_move()
+    var/obj/mode_mover/o
+    var/err
+    try
+        o = new(locate(2, 2, 1))
+        CHECK_EQ(step(o, vector(10, 6)), 1)
+        CHECK_EQ(o.loc, locate(2, 2, 1))
+        CHECK_EQ(o.step_x, 10)
+        CHECK_EQ(o.step_y, 6)
+        CHECK_EQ(o.Move(pixloc(locate(4, 3, 2), 12, 8)), 1)
+        CHECK_EQ(o.loc, locate(4, 3, 2))
+        CHECK_EQ(o.z, 2)
+        CHECK_EQ(o.step_x, 12)
+        CHECK_EQ(o.step_y, 8)
+        CHECK_EQ(!!o.Move(vector(4, 6)), 1)
+        CHECK_EQ(o.loc, locate(4, 3, 2))
+        CHECK_EQ(o.step_x, 16)
+        CHECK_EQ(o.step_y, 14)
+    catch(var/e)
+        err = e
+    del o
+    if(err)
+        throw err
+
+/proc/test_pixel_bounds_vector_abs()
+    var/turf/t11 = locate(1, 1, 1)
+    var/turf/t21 = locate(2, 1, 1)
+    var/turf/t11_z2 = locate(1, 1, 2)
+    var/list/hits
+    CHECK_CALL(hits = bounds(vector(1, 1), vector(32, 32), 1))
+    CHECK_EQ(islist(hits), 1)
+    CHECK_EQ(t11 in hits, 1)
+    CHECK_EQ(t21 in hits, 0)
+    CHECK_EQ(t11_z2 in hits, 0)
+#endif
+
+/proc/test_pixel_map_edge()
+    for(var/dir in list(NORTH, SOUTH, EAST, WEST, NORTHEAST, SOUTHWEST, NORTHWEST, SOUTHEAST))
+        var/dx = !!(dir & EAST) - !!(dir & WEST)
+        var/dy = !!(dir & NORTH) - !!(dir & SOUTH)
+        var/turf/edge = locate(dx > 0 ? world.maxx : 1, dy > 0 ? world.maxy : 1, 1)
+        var/obj/mode_mover/m = new(locate(edge.x - dx, edge.y - dy, 1))
+        try
+            CHECK_EQ(!!m.Move(m.loc, dir, dx * world.icon_size, dy * world.icon_size), 1)
+            CHECK_EQ(m.loc, edge)
+            for(var/speed in list(1, 8, 32, 64))
+                CHECK_EQ(m.Move(m.loc, dir, m.step_x + dx * speed, m.step_y + dy * speed), 0)
+                CHECK_EQ(m.loc, edge)
+                CHECK_EQ(m.step_x, 0)
+                CHECK_EQ(m.step_y, 0)
+        catch(var/e)
+            del m
+            throw e
+        del m

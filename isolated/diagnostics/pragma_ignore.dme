@@ -1,0 +1,7 @@
+#pragma push
+#pragma ignore unused_var
+/proc/suppressed()
+    var/ignored_var
+#pragma pop
+/proc/restored()
+    var/warned_var

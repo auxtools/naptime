@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "report"
+STATES = {"PASS": "p", "FAIL": "f", "ERROR": "e", "XFAIL": "b", "XPASS": "x", "SKIP": "s",
+          "UNSUPPORTED": "u", "UNAVAILABLE": "a"}
+EXIT_CODES = {"PASS": 0, "FAIL": 1, "ERROR": 2, "NEUTRAL": 3}
+NOT_RUN = ("SKIP", "UNSUPPORTED", "UNAVAILABLE")
+TRANSITIONS = {
+    **{a + b: "regression" for a in "px" for b in "bfes"},
+    **{a + b: "fix" for a in "bfes" for b in "px"},
+    **{a + "u": "lost support" for a in "pxbfes"},
+    **{"u" + b: "new support" for b in "pxbfes"},
+    "sb": "runnable with known failure",
+}
+HEADER = re.compile(r"naptime  DM (\d+\.\d+)(?:  DD (\d+\.\d+)(?:  (UNIX|MS Windows))?)?")
+SUMMARY = re.compile(r"^(\d+) passed  (\d+) failed  (\d+) errors  (\d+) known  (\d+) unexpected passes  (\d+) skipped(?:  (\d+) unsupported  (\d+) unavailable)?$", re.M)
+RECORD = re.compile(r"^(" + "|".join(STATES) + r") (\S+)(.*)\n((?:  .*\n)*)", re.M)
+NOTES = {
+    "lists/find/nested_equiv": "Find began matching equivalent lists in 516.1674 and overloaded equality in 516.1689. Membership still checks identity.",
+    "movement/pixel/alignment": "Checks repeated movement across tile boundaries with equivalent positive and negative offsets. The original project is unavailable.",
+    "world/tick/first": "The forum reports expect a tick at time zero. The reference leaves the first tick unspecified.",
+    "flow/scoped_statics": "Checks how often the compiler evaluates the receiver for each assignment form.",
+    "flow/safe_statics_and_nonstatic_scoped": "Checks which object changes when the compiler accepts a non-static :: assignment. The reference only permits writes to static variables.",
+    "flow/safe_statics_and_nonstatic_scoped/inc": "Checks the receiver of a non-static :: increment accepted by DreamMaker.",
+    "compiler/diagnostic/implied": "DreamMaker rejects __IMPLIED_TYPE__ when the source is untyped, even with a typed destination.",
+    "compiler/diagnostic/optimize": "DreamMaker requires an explicit on or off after #pragma optimize **.",
+    "compiler/diagnostic/inode": "DreamMaker reports that the file does not exist when its inode exceeds 32 bits.",
+    "compiler/diagnostic/parent": "The compiler emits an unexpected empty_parent warning.",
+    "flow/labels/while": "DreamMaker rejects continue to the inner loop label. The runtime assertion cannot execute.",
+}
+
+
+def lookup(name):
+    return dict(line.split("\t", 1) for line in (ASSETS / name).read_text(encoding="utf-8").splitlines())
+
+
+def registrations(source, path):
+    if re.search(r'^[ \t]*#(?:else|endif)[ \t]+[^\n]*\b(?:test|skip|unsupported|unavailable|\w+_TEST)\(', source, re.M):
+        raise ValueError(f"Registration after a directive in {path}")
+    return re.findall(r'\b(?:test|\w+_TEST)\("([^"]+)", (/proc/\w+)(.*)', source)
+
+
+def catalog():
+    topics = lookup("topics.tsv")
+    cases = {}
+
+    def add(name, suite, path, args):
+        if name in cases:
+            raise ValueError(f"Duplicate test {name}")
+        cases[name] = dict(id=name, suite=suite, file=path, refs=topics.get(name, "").split(),
+                           bugs=re.findall(r"\b\d{7}\b", args))
+        if name in NOTES:
+            cases[name]["note"] = NOTES[name]
+
+    for path in [*ROOT.glob("tests/*.dm"), *ROOT.glob("isolated/*.dme")]:
+        suite = "main" if path.suffix == ".dm" else path.stem
+        source = path.read_text(encoding="utf-8")
+        lines = {line.split("(")[0]: i for i, line in enumerate(source.splitlines(), 1) if line.startswith("/proc/")}
+        for name, proc, args in registrations(source, path):
+            if proc in lines:
+                file = f"{path.relative_to(ROOT).as_posix()}#L{lines[proc]}"
+            else:
+                file = f"isolated/{suite}.sh"
+            add(name, suite, file, args)
+
+    for suite in ("diagnostics", "logging", "progress"):
+        script = f"isolated/{suite}.sh"
+        for line in (ROOT / script).read_text(encoding="utf-8").splitlines():
+            if line.startswith("probe "):
+                key = line.split()[1]
+                file = f"isolated/diagnostics/{key}.dme"
+                add("compiler/diagnostic/" + key, suite, file if (ROOT / file).exists() else script, line)
+            elif line.startswith("select_case "):
+                add(line.split()[1], suite, script, line)
+    for name, case in cases.items():
+        parent = name.rpartition("/")[0]
+        while parent:
+            if parent in cases and cases[parent]["suite"] == case["suite"]:
+                cases[parent]["exact"] = True
+            parent = parent.rpartition("/")[0]
+    stale = topics.keys() - cases.keys()
+    if stale:
+        raise ValueError(f"Unknown topic links: {sorted(stale)}")
+    missing = {n for case in cases.values() for n in case["bugs"]} - lookup("reports.tsv").keys()
+    if missing:
+        raise ValueError(f"Missing report titles: {sorted(missing)}")
+    return cases
+
+
+def verdict(states):
+    if "e" in states:
+        return "ERROR"
+    if "f" in states:
+        return "FAIL"
+    if states & {"s", "x"} or states <= {"u", "a"}:
+        return "NEUTRAL"
+    return "PASS"
+
+
+def parse(text, platform):
+    lines = text.splitlines()
+    header = HEADER.fullmatch(lines[0]) if lines else None
+    diagnostics = [line for line in lines if line.startswith(("BUG:", "runtime error:"))]
+    if not header or len(lines) < 5 or lines[-1] != "DONE":
+        if diagnostics:
+            raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
+        raise ValueError("Incomplete run")
+    version, daemon, system = header.groups()
+    if daemon and daemon != version:
+        raise ValueError("Compiler and daemon versions differ")
+    if system and system != ("UNIX" if platform == "linux" else "MS Windows"):
+        raise ValueError(f"Wrong platform for {system}")
+    if any(line.startswith(("naptime  DM ", "RESULT ", "DONE")) for line in lines[1:-2]):
+        raise ValueError("Repeated run")
+    rows = {}
+    counts = Counter()
+    for status, name, reason, details in RECORD.findall(text):
+        if name in rows:
+            raise ValueError(f"Duplicate test {name}")
+        message = (reason.strip() + "\n" + re.sub("^  ", "", details, flags=re.M)).strip()
+        if system and status == "XFAIL" and not details.strip():
+            raise ValueError(f"Missing failure details for {name}")
+        if status in ("PASS", "XPASS", *NOT_RUN) and details:
+            raise ValueError(f"Unexpected failure details for {name}")
+        rows[name] = (STATES[status], message)
+        counts[status] += 1
+    if diagnostics:
+        memory = (diagnostics == ["BUG: Out of memory."] and platform == "linux"
+                  and rows == {"lists/insert/memory": ("p", "")})
+        http = (diagnostics == ["BUG: Http error: HTTP server returned unexpected status: 404"]
+                and version == "516.1664" and rows.get("http/status", (None,))[0] == "b")
+        if not (memory or http):
+            raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
+    summaries = SUMMARY.findall(text)
+    if not rows or len(summaries) != 1 or tuple(int(n or 0) for n in summaries[0]) != tuple(counts[k] for k in STATES):
+        raise ValueError("Missing or inconsistent results. Use --verbose")
+    result = verdict({state for state, _ in rows.values()})
+    if lines[-2] != "RESULT " + result:
+        raise ValueError("Wrong result")
+    return version, rows
+
+
+def revision():
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
+                                       stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "main"
+
+
+def repository():
+    if os.environ.get("GITHUB_REPOSITORY"):
+        return os.environ["GITHUB_REPOSITORY"]
+    try:
+        remote = subprocess.check_output(["git", "config", "--get", "remote.origin.url"], cwd=ROOT,
+                                         text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "auxtools/naptime"
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:)([\w-]+/naptime)(?:\.git)?", remote)
+    return match[1] if match else "auxtools/naptime"
+
+
+def assemble(cases, logs, all_suites=False, requested=()):
+    runs = {key: {} for key in requested}
+    names = set()
+    observed = set()
+    for platform, label, text in logs:
+        try:
+            version, rows = parse(text, platform)
+            target = runs.setdefault(platform, {}).setdefault(version, {})
+            for name, row in rows.items():
+                if name not in cases:
+                    raise ValueError(f"Unknown test {name}")
+                if name in target:
+                    raise ValueError(f"Duplicate result for {platform} {version} {name}")
+                target[name] = row
+                names.add(name)
+                observed.add(row[0])
+        except ValueError as exc:
+            raise ValueError(f"{label}: {exc}") from exc
+    if not names:
+        raise ValueError("No runs found")
+
+    selected = [cases[name] for name in sorted(cases if all_suites else names)]
+    messages = {}
+    platforms = {}
+    versions = sorted({v for builds in runs.values() for v in builds}, key=lambda v: tuple(map(int, v.split("."))))
+    for platform, builds in runs.items():
+        missing = [v for v in versions if v not in builds]
+        results = []
+        for case in selected:
+            states = []
+            details = defaultdict(list)
+            for i, version in enumerate(versions):
+                if version in builds:
+                    state, message = builds[version].get(case["id"], ("-", ""))
+                else:
+                    state, message = "-", "No results for this build."
+                states.append(state)
+                if message:
+                    details[messages.setdefault(message, len(messages))].append(i)
+            row = {"runs": "".join(states)}
+            if details:
+                row["details"] = details
+            results.append(row)
+        platforms[platform] = dict(missing=missing, results=results)
+    bugs = {n for case in selected for n in case["bugs"]}
+    reports = {n: title for n, title in lookup("reports.tsv").items() if n in bugs}
+    data = dict(versions=versions, platforms=platforms, revision=revision(), cases=selected,
+                repository=repository(),
+                messages=list(messages), reports=reports, transitions=TRANSITIONS)
+    return data, EXIT_CODES[verdict(observed)]
+
+
+def write_report(data, output):
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    if output.suffix == ".json":
+        output.write_text(payload + "\n", encoding="utf-8")
+    else:
+        template = (ASSETS / "template.html").read_text(encoding="utf-8")
+        output.write_text(template.replace("__RESULTS__", payload.replace("<", r"\u003c")), encoding="utf-8")
+
+
+def read_log(path):
+    raw = path.read_bytes()
+    encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    return raw.decode(encoding).replace("\r\n", "\n")
+
+
+def saved(args):
+    for platform in ("linux", "wine", "windows"):
+        for path in getattr(args, platform):
+            yield platform, path, read_log(path)
+
+
+def build_plan(args):
+    if not args.build and not args.installed:
+        return {platform: [None] for platform in args.platform}
+    if not os.getenv("BYOND_ROOT"):
+        raise ValueError("Set BYOND_ROOT")
+    root = Path(os.environ["BYOND_ROOT"])
+    binaries = {"linux": "linux/byond/bin/DreamMaker", "wine": "windows/byond/bin/dm.exe"}
+    supported = (ROOT / "builds.txt").read_text().split()
+    plan = {platform: [] for platform in args.platform}
+    for version in args.build or supported:
+        if version not in supported:
+            raise ValueError(f"Unknown build {version}")
+        found = False
+        for platform in plan:
+            if (root / version / binaries[platform]).is_file():
+                plan[platform].append(version)
+                found = True
+        if args.build and not found:
+            raise ValueError(f"Build {version} is not installed on any selected platform")
+    return plan
+
+
+def execute(args, cases):
+    suites = ["main"]
+    if args.all_suites:
+        suites.extend(sorted({c["suite"] for c in cases.values()} - {"main"}))
+    for platform, builds in build_plan(args).items():
+        for build in builds:
+            version = build
+            for suite in suites:
+                cmd = ["./run.sh", "--verbose"]
+                if platform == "wine":
+                    cmd.append("--wine")
+                if build:
+                    cmd.extend(["--build", build])
+                if suite != "main":
+                    cmd.extend(["--suite", suite])
+                label = f"{platform} {version or 'default'} {suite}"
+                print(label, file=sys.stderr, flush=True)
+                run = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+                if run.returncode not in (0, 1, 3) and not (run.returncode == 2 and run.stdout.endswith("RESULT ERROR\nDONE\n")):
+                    raise ValueError(f"{label} failed\n{run.stdout}")
+                if not version:
+                    header = HEADER.match(run.stdout)
+                    if not header:
+                        raise ValueError(f"{label}: Missing version")
+                    version = header[1]
+                yield platform, label, run.stdout
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build an offline test report.")
+    modes = parser.add_subparsers(required=True, dest="mode")
+    run = modes.add_parser("run", help="Run tests with run.sh")
+    run.add_argument("--platform", nargs="+", choices=("linux", "wine"), default=["linux"])
+    builds = run.add_mutually_exclusive_group()
+    builds.add_argument("--build", nargs="+", metavar="VERSION")
+    builds.add_argument("--installed", action="store_true", help="Use all installed builds in builds.txt")
+    run.add_argument("--all-suites", action="store_true", help="Include isolated suites")
+    logs = modes.add_parser("logs", help="Read saved verbose runs")
+    for platform in ("linux", "wine", "windows"):
+        logs.add_argument("--" + platform, type=Path, nargs="+", default=[], metavar="LOG")
+    for mode in (run, logs):
+        mode.add_argument("-o", "--output", type=Path, default=Path("naptime.html"))
+    args = parser.parse_args()
+    if args.output.resolve() == ASSETS / "template.html":
+        parser.error("Choose an output other than the report template")
+    if args.output.suffix not in (".html", ".json"):
+        parser.error("Use an .html or .json output file")
+    try:
+        cases = catalog()
+        if args.mode == "run":
+            data, code = assemble(cases, execute(args, cases), args.all_suites, args.platform)
+        else:
+            data, _ = assemble(cases, saved(args))
+            code = 0
+        write_report(data, args.output)
+        print(args.output)
+        return code
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

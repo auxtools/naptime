@@ -1,0 +1,4 @@
+/datum/parent
+    var/final/n = 2
+/datum/parent/child
+    n = 3

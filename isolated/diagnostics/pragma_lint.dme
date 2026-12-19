@@ -1,0 +1,5 @@
+#pragma warn init_proc, frequent_call
+/turf
+    var/list/items = list(1)
+    New()
+        return

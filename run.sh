@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")"
+
+usage() {
+    cat <<'HELP'
+Run naptime in a temporary directory.
+
+./run.sh [options]
+  -h, --help        Show this help and exit.
+  --suite NAME      Run an isolated suite instead of the main suite.
+                    Use diagnostics, progress, or a .dme name in isolated/.
+  --build VERSION   Run a build listed in builds.txt using BYOND_ROOT.
+  --filter PREFIX   Select cases equal to PREFIX or starting with PREFIX/.
+  --exact           Match only the case named by --filter.
+  --seed N          Shuffle main-suite order using an integer from 0 to 32767.
+                    The stack check always runs first.
+  --list            List selected case IDs and forum links without running tests.
+  --verbose         Print every case result and check totals.
+  --trace           Print each individual check with file, line, and outcome.
+  --wine            Run Windows BYOND binaries under Wine on Linux.
+
+Use BYOND on PATH or set BYOND_BIN. For --build, put the binaries in
+$BYOND_ROOT/<build>/<linux|windows>/byond/bin.
+
+Exit codes
+  0  Passed or listed cases
+  1  Unexpected failure
+  2  Runner or engine error
+  3  A bug forced a skip, a known failure passed or no tests could run
+
+Examples
+  ./run.sh --filter pointers --verbose
+  ./run.sh --build 515.1637 --seed 42
+  ./run.sh --suite strings --list
+HELP
+}
+
+fail() {
+    echo "$*" >&2
+    exit 2
+}
+
+platform=linux
+launcher=()
+if [[ $OSTYPE == msys* || $OSTYPE == mingw* || ${OS:-} == Windows_NT ]]; then
+    platform=windows
+    export PATH="/usr/bin:$PATH"
+fi
+
+world=naptime
+build=
+filter=
+params=
+while (( $# )); do
+    option=$1
+    shift
+    case $option in
+        -h|--help) usage; exit 0 ;;
+        --wine) platform=windows; launcher=(wine); continue ;;
+        --list|--trace|--verbose|--exact) params+="${option#--}=1&"; continue ;;
+        --suite|--build|--filter|--seed) [[ -n ${1:-} && $1 != --* ]] || fail "Missing value for $option" ;;
+        *) fail "Unknown option $option. Try --help." ;;
+    esac
+    case $option in
+        --build) build=$1 ;;
+        --filter) filter=$1 ;;
+        --suite)
+            [[ $1 =~ ^[a-z0-9_]+$ && ($1 == diagnostics || $1 == progress || -f isolated/$1.dme) ]] ||
+                fail "Unknown suite $1"
+            world=isolated/$1 ;;
+        --seed)
+            [[ $1 =~ ^(0|[1-9][0-9]{0,4})$ ]] && (( $1 <= 32767 )) || fail "Use a seed from 0 to 32767"
+            params+="seed=$1&" ;;
+    esac
+    shift
+done
+[[ $world == naptime || $params != *seed=* ]] || fail "Only the main suite supports --seed"
+[[ -z $filter || $filter =~ ^[a-z0-9_/]+$ ]] || fail "Invalid filter"
+[[ $params != *exact=1* || -n $filter ]] || fail "--exact requires --filter"
+
+bin=${BYOND_BIN:-}
+if [[ -n $build ]]; then
+    [[ -n ${BYOND_ROOT:-} && $build =~ ^[0-9]+\.[0-9]+$ ]] && grep -Fxq "$build" builds.txt ||
+        fail "Use a build in builds.txt and set BYOND_ROOT"
+    bin="$BYOND_ROOT/$build/$platform/byond/bin"
+fi
+if [[ -n $bin ]]; then bin=$(cd "$bin" && pwd) || exit 2; fi
+if [[ $platform == windows ]]; then
+    compiler=("${launcher[@]}" "${bin:+$bin/}dm.exe")
+    daemon=("${launcher[@]}" "${bin:+$bin/}dd.exe")
+else
+    if [[ -n $bin ]]; then
+        export LD_LIBRARY_PATH="$bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export PATH="$bin:$PATH"
+    fi
+    compiler=("${bin:+$bin/}DreamMaker")
+    daemon=("${bin:+$bin/}DreamDaemon")
+fi
+
+# Compile in a fresh directory so a failed build cannot run an old DMB.
+dir=$(mktemp -d)
+trap 'rm -rf -- "$dir"' EXIT
+cp -R naptime.dme framework compat tests isolated "$dir/"
+cd "$dir"
+
+compile_world() {
+    timeout -k 2 "$2" "${compiler[@]}" "$1.dme" > build.log 2>&1 && [[ -s $1.dmb ]] ||
+        { cat build.log; exit 2; }
+}
+
+before_build() {
+    [[ -n $build && ${build#*.} -lt $1 ]]
+}
+
+compiled=0
+case $world in
+    isolated/files) params+="scratch=1&" ;;
+    isolated/incremental|isolated/diagnostics|isolated/while|isolated/progress) source "$world.sh" ;;
+    isolated/peer)
+        if [[ $params != *list=1* ]]; then compile_world isolated/peer/child 30; fi ;;
+    isolated/http)
+        if ! before_build 1664 && [[ $params != *list=1* ]]; then
+            daemon=("${PYTHON:-python3}" isolated/http_fixture.py "${daemon[@]}")
+        fi ;;
+    isolated/insert)
+        if [[ $platform == linux ]]; then
+            daemon=(prlimit --core=0 --as=134217728 -- "${daemon[@]}")
+            params+="limited=1&"
+        fi ;;
+    isolated/var_ids) before_build 1689 || (cd isolated && bash var_ids.sh) ;;
+    isolated/limits) before_build 1686 || (cd isolated && bash limits.sh) ;;
+    isolated/macros) before_build 1688 || (cd isolated && bash macros.sh) ;;
+esac
+if (( ! compiled )); then compile_world "$world" 60; fi
+if [[ $world == isolated/limits ]] && grep -q "warning (unused_var)" build.log; then cat build.log; exit 1; fi
+timeout -k 2 60 "${daemon[@]}" "$world.dmb" -close -invisible -quiet -safe -ip 127.0.0.1 \
+    -params "${params}filter=$filter" > run.log 2>&1 || { cat run.log; exit 2; }
+
+# Some builds write the test output to a file.
+for path in naptime.log isolated/naptime.log; do
+    if [[ -s $path ]]; then cat "$path" >> run.log; fi
+done
+tr -d '\r' < run.log | sed -E '/^The BYOND hub reports that port [0-9]+ is not reachable\.$/d' > output
+if [[ $world == isolated/logging ]]; then source isolated/logging.sh; fi
+
+invalid_run() {
+    cat output
+    exit 2
+}
+grep -Fq "naptime  DM ${build:+$build  DD $build  }" output || invalid_run
+if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
+    case "$world $diagnostic" in
+        "isolated/http BUG: Http error: HTTP server returned unexpected status: 404")
+            grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output &&
+                grep -q '  1 known ' output || invalid_run ;;
+        "isolated/insert BUG: Out of memory.")
+            grep -q '^1 passed ' output || invalid_run ;;
+        *) invalid_run ;;
+    esac
+fi
+grep -Eq '^([0-9]+ passed .* unavailable|[0-9]+ cases)$' output || invalid_run
+[[ $(tail -1 output) == DONE ]] || invalid_run
+sed -n '/^naptime  DM /,$p' output
+case $(tail -2 output | head -1) in
+    'RESULT PASS') exit 0 ;;
+    'RESULT FAIL') exit 1 ;;
+    'RESULT NEUTRAL') exit 3 ;;
+    *) exit 2 ;;
+esac

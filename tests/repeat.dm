@@ -1,0 +1,2 @@
+#pragma multiple
+    n++

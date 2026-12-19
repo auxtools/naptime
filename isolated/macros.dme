@@ -1,0 +1,22 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+#if DM_BUILD >= 1688
+    test("compiler/macro/stringify", /proc/check_macro, 2990089)
+#else
+    skip("compiler/macro/stringify", "large macro rejected before 516.1688", 2990089)
+#endif
+    finish()
+    del(world)
+
+#if DM_BUILD >= 1688
+#define INIT(X, value) var/list/X = value; CHECK_EQ(#X, "entries")
+/proc/check_macro()
+#include "large.dm"
+    CHECK_EQ(entries.len, 1500)
+    CHECK_EQ(entries["key_01499"], "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+#endif

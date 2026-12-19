@@ -1,0 +1,41 @@
+/world/visibility = 0
+
+/world/New()
+    sleep(60)
+    del(world)
+
+/world/Topic(topic, address, master, keys)
+    if(topic == "locks")
+        var/owner = text2num(world.params["owner"])
+        var/locked = "lock-[owner].sav"
+        var/shared = "read-[owner].sav"
+        if(!fexists(locked) || !fexists(shared))
+            return "missing"
+        var/savefile/a = new(locked, 1)
+        var/savefile/b = new(shared, 1)
+        var/result = "[!a.name]|[b["answer"]]|[b.Lock(1)]"
+        del a
+        del b
+        spawn(2)
+            del(world)
+        return result
+    spawn(2)
+        del(world)
+    if(topic == "ping")
+        return ..()
+    if(topic == "echo")
+        return "[world.params["tag"]]|[world.params["space"]]|[world.params["note"]]|[!length(keys)]|[!world.visibility]|[isnull(world.Import())]"
+    var/data = world.Import()
+    if(!isfile(data))
+        return
+    if(topic == "path")
+        return trimtext(file2text(data))
+    if(topic == "savefile")
+        var/path = "import-[world.process].sav"
+        if(fexists(path) || !fcopy(data, path))
+            return
+        var/savefile/s = new(path)
+        var/result = "[s["count"]]|[s["label"]]|[s["nested/flag"]]"
+        del s
+        if(fdel(path))
+            return result

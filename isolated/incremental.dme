@@ -1,0 +1,20 @@
+#include "../framework/runner.dm"
+#include "incremental_icon.dm"
+
+/proc/known_failures(id)
+    return list("path expected \"second.gif\" got \"first.gif\"")
+
+/world/New()
+    nt_start()
+    test("resources/rsc/rename", /proc/check_rsc_rename, 2966372)
+    finish()
+    del(world)
+
+/proc/check_rsc_rename()
+    CHECK_EQ(INCREMENTAL_STEP, 2)
+    var/obj/rsc_icon/item = new
+    CHECK_EQ(isfile(item.icon), 1)
+    CHECK_EQ(isicon(item.icon), 1)
+    var/path = "[item.icon]"
+    CHECK_EQ(path, "second.gif")
+    del item

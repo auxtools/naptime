@@ -1,0 +1,187 @@
+source isolated/checks.sh
+cd isolated/diagnostics
+compile control.dme
+version=$(sed -n 's/^DM compiler version \([0-9.]*\).*/\1/p' log)
+if [[ $status != 0 || ! -f control.dmb || -z $version || (-n $build && $version != "$build") ]]; then
+    cat log
+    exit 2
+fi
+echo "naptime  DM $version"
+number=${version#*.}
+probe() {
+    local first=$2 expected=$3 report=${4:-}
+    select_case "compiler/diagnostic/$1" "$report" || return 0
+    if ((number < first)) && [[ $1 == implied || $1 == optimize || $1 == macro_astype* || $1 == pragma_compat ]]; then
+        record UNSUPPORTED "requires 516.$first"
+        return
+    fi
+    if ((number < first)) && [[ $1 == void || $1 == cli || $1 == style || $1 == page || $1 == css_unit ]]; then
+        record SKIP "unsafe before 516.$first"
+        return
+    fi
+    if [[ $1 == executor && $platform != linux ]]; then
+        record UNAVAILABLE "requires Linux"
+        return
+    fi
+    if [[ $1 == locked ]]; then
+        source ../locked.sh
+        return
+    fi
+    if [[ $1 == inode ]]; then
+        if [[ $platform != linux ]] || ! command -v unshare >/dev/null; then
+            record UNAVAILABLE "requires Linux user namespaces"
+            return
+        fi
+        mkdir inode
+        status=0
+        timeout -k 2 30 bash ../inode.sh "${compiler[@]}" > log 2>&1 || status=$?
+        if [[ $status == 77 ]] || grep -Eq '^unshare: (unshare failed:|write failed /proc/self/(uid|gid)_map:)' log; then
+            record UNAVAILABLE "requires private overlay mount"
+        elif ! grep -q '^inode [0-9]' log || ! grep -Fq "DM compiler version $version" log; then
+            cat log
+            exit 2
+        elif [[ $status == 0 ]]; then
+            if ((number < first)); then record XPASS; else record PASS; fi
+        elif [[ $status == 255 ]] && ((number < first)) && grep -Fxq 'inode.dme does not exist.' log; then
+            record XFAIL "inode.dme does not exist."
+        else
+            cat log
+            exit 2
+        fi
+        return
+    fi
+    if [[ $1 == cli ]]; then compile -clean; else compile "$1.dme"; fi
+    if (( status == 124 || status >= 128 && status != 255 )); then
+        cat log
+        exit 2
+    fi
+    local result=FAIL
+    case $1 in
+        pragma_ignore|pragma_compat)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
+        pragma_lint)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '3:warning (init_proc): items:' log &&
+               grep -Fq '4:warning (frequent_call): New:' log && grep -Fq '0 errors, 2 warnings' log; then result=PASS; fi ;;
+        pragma_multi|pragma_inherit|pragma_lib)
+            local warning
+            case $1 in
+                pragma_multi) warning='pragma_multi.dme:8:warning (unused_var): downgraded_var:' ;;
+                pragma_inherit) warning='pragma_inherit.dme:6:warning (unused_var): warn_after:' ;;
+                pragma_lib) warning='pragma_lib_inner.dme:2:warning (unused_var): warn_in_lib:' ;;
+            esac
+            if [[ $status == 0 || $status == 255 ]] && grep -Fq "$expected" log &&
+               grep -Fq "$warning" log && grep -Fq '1 error, 1 warning' log; then result=PASS; fi ;;
+        duplicate_def)
+            if [[ $status == 255 ]] && grep -Fxq 'duplicate_def.dme:3:error: final: duplicate definition' log; then
+                if grep -Fxq "$1.dme:$expected" log && grep -Fq '2 errors, 0 warnings' log; then
+                    if ((number < first)); then result=XPASS; else result=PASS; fi
+                elif ((number < first)) && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi
+            fi ;;
+        static_unused)
+            if [[ $status == 0 && -s $1.dmb ]]; then
+                if grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+                elif grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL; fi
+            fi ;;
+        path_operator|indent|builtin_type)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 255 ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XPASS; fi ;;
+        scope_chain|loop_label|macro_astype|macro_astype_dot|macro_space|xref|static_initial)
+            local expect_error=1
+            if [[ $1 == loop_label && ( $number -lt 1690 || $number -ge 1693 ) ]]; then expect_error=0; fi
+            if [[ $1 == scope_chain && $number -ge $first ]]; then expect_error=0; fi
+            if [[ $1 == macro_space && $number -lt 1641 ]]; then expected='5:error: unrecognized token'; fi
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
+                if ((expect_error)); then result=XPASS; else result=PASS; fi
+            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then
+                if ((expect_error)); then result=XFAIL; fi
+            fi ;;
+        implied|optimize)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
+                result=XPASS
+            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log; then
+                if [[ $1 == optimize ]] && grep -Fq '1 error, 0 warnings' log; then
+                    result=XFAIL
+                elif [[ $1 == implied ]] && grep -Fxq 'implied.dme:2:error: value: unknown variable type' log && grep -Fq '2 errors, 0 warnings' log; then
+                    result=XFAIL
+                fi
+            fi ;;
+        css)
+            if [[ $status == 0 && -s css.dmb ]] && grep -Fq "0 errors, 0 warnings" log; then result=PASS; fi ;;
+        executor)
+            if [[ $status == 0 && -s executor.dmb ]] && IFS= read -r header < executor.dmb && [[ $header == "$expected" ]]; then result=PASS; fi ;;
+        warning)
+            if [[ $status == 0 && -s warning.dmb ]] && grep -Fxq "warning.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
+        pragma)
+            if [[ $status == 0 || $status == 255 ]] && grep -Fq "pragma.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=PASS; fi ;;
+        final)
+            if [[ $status == 255 ]] && grep -Fxq "final.dme:$expected" log && grep -Fxq 'final.dme:2:error: n: final definition' log && grep -Fq '2 errors,' log; then result=PASS; fi ;;
+        parent)
+            if [[ $status == 0 && -f parent.dmb ]]; then
+                if ! grep -q 'warning (' log; then
+                    result=PASS
+                    if [[ $number == 1638 ]]; then result=XPASS; fi
+                elif [[ $number == 1638 ]] && grep -q 'warning (empty_parent)' log; then
+                    result=XFAIL
+                fi
+            fi ;;
+        cli)
+            if [[ $platform == windows ]]; then expected='dm.exe [options]'; fi
+            if [[ $status == 1 ]] && grep -Fq "$expected" log; then result=PASS; fi ;;
+        style|page|css_unit)
+            if [[ $status == 255 || $status == 1 ]] && grep -aFq "$expected" log; then result=PASS; fi ;;
+        *)
+            if [[ $status == 255 ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error,' log; then
+                if ((number < first)); then result=XPASS; else result=PASS; fi
+            elif ((number < first && status == 0)) && [[ -f $1.dmb ]]; then
+                result=XFAIL
+            fi ;;
+    esac
+    local reason=
+    if [[ $result == XFAIL ]]; then
+        reason=$(grep -am1 -E ':[0-9]+:(error|warning)' log || true)
+        if [[ -z $reason ]]; then reason="Compiler accepted $1.dme"; fi
+    fi
+    record "$result" "$reason"
+    if [[ $result == FAIL ]]; then echo "Compiler exit $status"; cat log; fi
+}
+probe locked 1637 '' 2955753
+probe inode 1689 '' 2991326
+probe executor 1637 '#!/usr/bin/env DreamDaemon'
+probe warning 1637 '1:warning: #warn naptime'
+probe directive 1637 '1:error: #error naptime'
+probe pragma 1637 '3:error (new_name): lentext:'
+probe implied 1648 '2:error: __IMPLIED_TYPE__: __IMPLIED_TYPE__ macro cannot be used here'
+probe optimize 1690 '1:error: expected on or off'
+probe final 1637 '4:error: n: override not allowed'
+probe parent 1639 ''
+probe initial 1644 '6:error: a.result: cannot use initial() with a proc'
+probe cross 1638 '2:error: a.Cross: undefined proc'
+probe loc 1643 '2:error: returna.loc: undefined var'
+probe key 1670 '1:error: list: numbers are not allowed as associative list keys except in alist()' 2981364
+probe divide 1673 '1:error: null: attempted division by zero' 2983436
+probe void 1682 '5:error: missing expression' 2987326
+probe cli 1682 'DreamMaker [options]' 2987788
+probe css 1637 ''
+probe page 1681 'page.dms:1:error: near ;: invalid color value' 2986678
+probe style 1681 'style.dme:1:error: near ;: invalid color value' 2986678
+probe pragma_ignore 1637 '7:warning (unused_var): warned_var:'
+probe pragma_multi 1637 'pragma_multi.dme:9:error (new_name): lentext:'
+probe pragma_lint 1637 ''
+probe pragma_inherit 1637 'pragma_inherit.dm:2:error (unused_var): err_in_include:'
+probe pragma_lib 1637 'pragma_lib.dme:4:error (unused_var): err_in_main:'
+probe pragma_compat 1648 '3:warning (requires_version): alist:'
+probe static_unused 1637 '5:warning (unused_var): box: variable defined but not used' 2954294
+probe image_click 1638 '1:error: Click: undefined proc' 2963265
+probe xref 1637 '3:error: .child:  compile failed (possible infinite cross-reference loop)' 2958638
+probe static_initial 1637 '3:error: type::val:  compile failed (possible infinite cross-reference loop)'
+probe path_operator 1637 '1:error' 2990024
+probe builtin_type 1637 '3:error' 2980925
+probe indent 1637 '6:error' 2970135
+probe scope_chain 1685 '4:error: ::: bad var or proc() after :: operator' 2989394
+probe loop_label 1637 '9:error: continueouter: label must be associated with a loop' 2993712
+probe macro_space 1637 '5:error: unrecognized token: ::' 2976632
+probe macro_astype 1648 '5:error: unrecognized token: ?.' 2988673
+probe macro_astype_dot 1648 '5:error: .: expected end of statement' 2988673
+probe duplicate_def 1683 '5:error: final: previous definition' 2983339
+probe css_unit 1681 "css_unit.dme:1:error: near 1500ms: invalid number: '1500ms'" 2986950
+finish_checks

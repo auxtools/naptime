@@ -1,0 +1,5 @@
+#define NOTHING
+/datum/test
+    var/value = 3
+/proc/read()
+    return (NOTHING)::value

@@ -1,0 +1,6 @@
+/datum/x
+    var/value
+    proc/result()
+        return value
+/proc/read(datum/x/a)
+    return initial(a.result())

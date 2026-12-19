@@ -1,0 +1,1 @@
+var/list/global_items = list(7 = "a")

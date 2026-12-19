@@ -1,0 +1,134 @@
+name: naptime
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run every supported build
+        type: boolean
+        default: true
+      seed:
+        description: Repeat the main suite in shuffled order (0 to 32767)
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RANGE_FLAG: ${{ (github.event_name == 'push' || inputs.full) && '--full' || '' }}
+  PYTHON: python
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, wine, windows]
+        part: ${{ fromJSON((github.event_name == 'push' || inputs.full) && '[0,1,2,3]' || '[0]') }}
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env:
+      NAPTIME_SEED: ${{ inputs.seed }}
+      PART: ${{ matrix.part }}
+      CACHE_RANGE: ${{ (github.event_name == 'push' || inputs.full) && format('full-{0}', matrix.part) || 'ends' }}
+      PARTS: ${{ (github.event_name == 'push' || inputs.full) && 4 || 1 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/archives
+          key: byond-${{ matrix.platform }}-${{ env.CACHE_RANGE }}-${{ hashFiles('ci/archives.sha256') }}
+          restore-keys: |
+            byond-${{ matrix.platform }}-${{ env.CACHE_RANGE }}-
+            byond-${{ matrix.platform }}-${{ hashFiles('ci/archives.sha256') }}-${{ env.CACHE_RANGE }}
+      - name: Install 32-bit runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          if [ "${{ matrix.platform }}" = wine ]; then
+            sudo apt-get install --no-install-recommends -y wine wine32:i386 xvfb
+          else
+            sudo apt-get install --no-install-recommends -y libc6:i386 libstdc++6:i386 libcurl4t64:i386
+          fi
+      - name: Run tests
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = windows ]; then
+            export NAPTIME_BASH="$(cygpath -w "$BASH")"
+          fi
+          if [ "${{ matrix.platform }}" = wine ]; then
+            export WINEARCH=win32 WINEDEBUG=-all WINEPREFIX="$RUNNER_TEMP/wine"
+            xvfb-run -a bash -ec 'wineboot --init; python -m ci.matrix wine $RANGE_FLAG --part $PART --parts $PARTS'
+          else
+            if [ "${{ matrix.platform }}" = linux ]; then
+              export NAPTIME_TEST_CERT="$RUNNER_TEMP/test.pem" NAPTIME_TEST_KEY="$RUNNER_TEMP/test.key"
+              openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+                -addext subjectAltName=IP:127.0.0.1 -addext basicConstraints=CA:FALSE -keyout "$NAPTIME_TEST_KEY" -out "$NAPTIME_TEST_CERT"
+              cert_link="/etc/ssl/certs/$(openssl x509 -hash -noout -in "$NAPTIME_TEST_CERT").0"
+              sudo ln -s "$NAPTIME_TEST_CERT" "$cert_link"
+              trap 'sudo unlink "$cert_link"' EXIT
+            fi
+            python -m ci.matrix ${{ matrix.platform }} $RANGE_FLAG --part $PART --parts $PARTS
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: logs-${{ matrix.platform }}-${{ matrix.part }}
+          path: results
+          if-no-files-found: error
+
+  report:
+    needs: test
+    if: always() && needs.test.result != 'skipped'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: logs-*
+          merge-multiple: true
+          path: results
+      - name: Combine results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          python -m ci.matrix report $RANGE_FLAG || status=$?
+          if [ "$status" = 3 ]; then
+            gh api --silent --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
+              -f name='naptime results' -f head_sha="$GITHUB_SHA" -f status=completed \
+              -f conclusion=neutral -f 'output[title]=Defect skip, unexpected pass or no runnable tests' \
+              -f 'output[summary]=Open naptime.html in the report artifact.'
+          else
+            exit "$status"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: report
+          path: |
+            naptime.html
+            changes.tsv
+          if-no-files-found: error
+      - name: Test CI tools
+        if: always()
+        run: python -m unittest discover -s ci
+
+  publish:
+    if: (github.event_name == 'push' || inputs.full) && github.ref == 'refs/heads/main'
+    needs: [test, report]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      run: ${{ github.run_id }}

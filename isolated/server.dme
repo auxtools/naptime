@@ -1,0 +1,121 @@
+#include "../framework/runner.dm"
+
+/world
+    visibility = 0
+    sleep_offline = 0
+
+/proc/known_failures(id)
+    if(id == "world/tick/first")
+        return list("first_tick expected 0 got 1")
+    if(id == "server/topic/ping")
+        return list(\
+            "world.Topic(\"ping\") expected 1 got 0",\
+            "world.Topic(\"ping\", \"127.0.0.1:0\", 0, list()) expected 1 got 0")
+    if(id == "server/offline/sleep")
+        return list("world.sleep_offline expected 0 got 1")
+    return null
+
+var/first_tick
+var/ticks = 0
+var/shutdown_requested = 0
+var/del_ran = 0
+var/probe_deleted = 0
+var/datum/shutdown_probe/probe
+
+/datum/shutdown_probe
+    Del()
+        probe_deleted++
+        ..()
+
+/world/Tick()
+    if(!ticks)
+        first_tick = world.time
+    ticks++
+
+/world/New()
+    nt_start()
+    probe = new
+    test("server/shell/safe", /proc/check_server_shell_safe)
+    test("server/topic/ping", /proc/check_server_topic_ping)
+    test("server/topic/default", /proc/check_server_topic_default)
+    test("server/offline/sleep", /proc/check_server_offline_sleep)
+    test("server/offline/status", /proc/check_server_offline_status)
+    test("world/tick/first", /proc/check_first_tick, list(2968158, 2993658))
+    test("server/clock/rate", /proc/check_server_clock_rate)
+    shutdown_requested = 1
+    shutdown()
+
+/world/Del()
+    del_ran++
+    test("server/shutdown", /proc/check_server_shutdown)
+    finish()
+    ..()
+
+/proc/check_server_shell_safe()
+    var/allowed = shell()
+    CHECK_EQ(!allowed, 1)
+
+/proc/check_server_topic_ping()
+    CHECK_EQ(world.Topic("ping"), 1)
+    CHECK_EQ(world.Topic("ping", "127.0.0.1:0", 0, list()), 1)
+
+/proc/check_server_topic_default()
+    CHECK_EQ(world.Topic("naptime-unknown"), null)
+    CHECK_EQ(world.Topic(""), null)
+    CHECK_EQ(!world.Topic("Reboot", "127.0.0.1:0", 0, null), 1)
+    CHECK_EQ(!world.Topic("Del", "127.0.0.1:0", 0, null), 1)
+    CHECK_EQ(del_ran, 0)
+
+/proc/check_server_offline_sleep()
+    CHECK_EQ(world.sleep_offline, 0)
+
+/proc/check_server_offline_status()
+    CHECK_EQ(world.visibility, 0)
+    CHECK_EQ(world.name, "server")
+    CHECK_EQ(world.game_state, 0)
+    world.game_state = 1
+    CHECK_EQ(world.game_state, 1)
+    world.game_state = 0
+    CHECK_EQ(world.game_state, 0)
+    world.status = "offline-test"
+    CHECK_EQ(world.status, "offline-test")
+    world.status = ""
+    CHECK_EQ(world.status, "")
+
+/proc/check_server_clock_rate()
+    CHECK_EQ(world.fps, 10)
+    CHECK_EQ(world.tick_lag, 1)
+    world.fps = 20
+    CHECK_EQ(world.fps, 20)
+    CHECK_EQ(world.tick_lag, 0.5)
+    world.tick_lag = 0.25
+    CHECK_EQ(world.tick_lag, 0.25)
+    CHECK_EQ(world.fps, 40)
+    world.fps = 5
+    CHECK_EQ(world.fps, 5)
+    CHECK_EQ(world.tick_lag, 2)
+    world.tick_lag = 0.5
+    var/t0 = world.time
+    var/k0 = ticks
+    sleep(4 * world.tick_lag)
+    var/t1 = world.time
+    var/k1 = ticks
+    CHECK_EQ(t1 - t0 >= 1, 1)
+    CHECK_EQ(k1 > k0, 1)
+    CHECK_EQ(round((t1 - t0) * 2), (t1 - t0) * 2)
+    world.tick_lag = 1
+    CHECK_EQ(world.tick_lag, 1)
+    CHECK_EQ(world.fps, 10)
+
+/proc/check_server_shutdown()
+    CHECK_EQ(shutdown_requested, 1)
+    CHECK_EQ(del_ran, 1)
+    CHECK_EQ(istype(probe, /datum/shutdown_probe), 1)
+    CHECK_EQ(probe_deleted, 0)
+    del probe
+    CHECK_EQ(probe, null)
+    CHECK_EQ(probe_deleted, 1)
+
+/proc/check_first_tick()
+    sleep(2)
+    CHECK_EQ(first_tick, 0)

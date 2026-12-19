@@ -1,0 +1,61 @@
+name: Publish report
+on:
+  workflow_call:
+    inputs:
+      run:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      run:
+        type: string
+        description: Full matrix run ID (leave blank to check the deploy key)
+
+permissions: {}
+
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: reports
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    concurrency: naptime-archive
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.run
+        with:
+          name: report
+          path: results
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - name: Check publisher setup
+        env:
+          HAS_KEY: ${{ secrets.REPORTS_DEPLOY_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::Set REPORTS_DEPLOY_KEY in the reports environment."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: refs/heads/reports
+          path: site
+          ssh-key: ${{ secrets.REPORTS_DEPLOY_KEY }}
+      - name: Check push access
+        if: ${{ !inputs.run }}
+        run: git -C site push --dry-run origin HEAD:refs/heads/reports
+      - name: Publish report
+        if: inputs.run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.run }}
+        run: python3 ci/archive.py
+      - name: Verify published reports
+        if: inputs.run && github.repository_id == '1502068935' && !github.event.repository.private
+        run: python3 ci/verify_site.py

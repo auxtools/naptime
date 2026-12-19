@@ -1,0 +1,6 @@
+/datum/fe_static_box
+    var/static/list/items = list(1)
+
+/proc/fe_static_read()
+    var/datum/fe_static_box/box = new
+    return 1 in box.items

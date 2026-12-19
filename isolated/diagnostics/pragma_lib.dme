@@ -1,0 +1,4 @@
+#pragma error unused_var
+#include "pragma_lib_inner.dme"
+/proc/in_main()
+    var/err_in_main

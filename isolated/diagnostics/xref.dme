@@ -1,0 +1,6 @@
+/datum/fe_xref
+    New()
+        var/datum/fe_xref/child/child = new .child()
+
+    child
+        New()

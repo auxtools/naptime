@@ -1,0 +1,30 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+#if DM_BUILD >= 1690
+    test("resources/icon/unique", /proc/check_resources, 2993025)
+#else
+    skip("resources/icon/unique", "duplicate IDs before 516.1690", 2993025)
+#endif
+    finish()
+    del(world)
+
+#if DM_BUILD >= 1690
+/proc/check_resources()
+    var/list/seen = list()
+    var/duplicate
+    for(var/i = 1 to 66000)
+        var/icon/image = icon('grid.gif')
+        image.DrawBox(rgb(i & 127, (i >> 7) & 127, (i >> 14) & 127), 1, 1, 2, 3)
+        var/key = "\ref[fcopy_rsc(image)]"
+        if(seen[key])
+            duplicate = seen[key]
+            break
+        seen[key] = i
+    CHECK_EQ(duplicate, null)
+    CHECK_EQ(seen.len, 66000)
+#endif

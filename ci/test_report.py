@@ -1,0 +1,149 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from ci import report
+
+
+def log(version, status="PASS", platform="linux", name="example", detail=""):
+    system = "UNIX" if platform == "linux" else "MS Windows"
+    verdict = status if status in ("FAIL", "ERROR") else "NEUTRAL" if status in (*report.NOT_RUN, "XPASS") else "PASS"
+    counts = [int(key == status) for key in report.STATES]
+    summary = ("{} passed  {} failed  {} errors  {} known  {} unexpected passes  {} skipped"
+               "  {} unsupported  {} unavailable").format(*counts)
+    text = (f"naptime  DM {version}  DD {version}  {system}\n"
+            f"{status} {name}\n{detail}{summary}\nRESULT {verdict}\nDONE\n")
+    return platform, version, text
+
+
+class ReportTests(unittest.TestCase):
+    cases = {name: dict(id=name, bugs=[]) for name in ("example", "other")}
+
+    def test_registration_after_directive(self):
+        case = '    test("demo", /proc/example)'
+        with self.assertRaisesRegex(ValueError, "Registration after a directive"):
+            report.registrations("#endif" + case, "demo.dm")
+        self.assertEqual(report.registrations("#endif\n" + case, "demo.dm"), [("demo", "/proc/example", ")")])
+
+    def test_shared_builds(self):
+        runs = [log("516.1655"), log("516.1653"), log("516.1654", platform="wine")]
+        data, code = report.assemble(self.cases, runs)
+        self.assertEqual(code, 0)
+        self.assertEqual(data["versions"], ["516.1653", "516.1654", "516.1655"])
+        self.assertEqual(data["platforms"]["linux"]["missing"], ["516.1654"])
+        self.assertEqual(data["platforms"]["linux"]["results"][0]["runs"], "p-p")
+        self.assertEqual(data["platforms"]["wine"]["results"][0]["runs"], "-p-")
+
+    @patch.dict("os.environ", GITHUB_REPOSITORY="example/naptime")
+    def test_source_repository(self):
+        data, _ = report.assemble(self.cases, [log("516.1692")])
+        self.assertEqual(data["repository"], "example/naptime")
+
+    @patch.dict("os.environ", GITHUB_REPOSITORY="")
+    @patch("ci.report.subprocess.check_output")
+    def test_local_repository(self, git):
+        for url in ("https://github.com/example/naptime.git", "git@github.com:example/naptime"):
+            git.return_value = url
+            self.assertEqual(report.repository(), "example/naptime")
+        git.return_value = "/home/example/naptime"
+        self.assertEqual(report.repository(), "auxtools/naptime")
+
+    def test_non_runs(self):
+        logs = [log("516.1692", "UNSUPPORTED"), log("516.1692", "UNAVAILABLE", name="other")]
+        data, code = report.assemble(self.cases, logs)
+        self.assertEqual(code, 3)
+        self.assertEqual([r["runs"] for r in data["platforms"]["linux"]["results"]], ["u", "a"])
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            report.parse(logs[0][2].replace("1 unsupported", "0 unsupported"), "linux")
+        old = log("516.1692", "SKIP")[2].replace("  0 unsupported  0 unavailable", "")
+        self.assertEqual(report.parse(old, "linux")[1]["example"], ("s", ""))
+
+    def test_outcomes(self):
+        for status, state, code in [("FAIL", "f", 1), ("ERROR", "e", 2), ("XFAIL", "b", 0),
+                                    ("XPASS", "x", 3), ("SKIP", "s", 3),
+                                    ("UNSUPPORTED", "u", 0), ("UNAVAILABLE", "a", 0)]:
+            detail = "  example.dm:4  x expected 1 got 0\n" if status == "XFAIL" else ""
+            runs = [log("516.1692", status, detail=detail), log("516.1692", name="other")]
+            data, result = report.assemble(self.cases, runs)
+            self.assertEqual(result, code)
+            self.assertEqual(data["platforms"]["linux"]["results"][0]["runs"], state)
+        self.assertEqual(report.assemble(self.cases, [log("516.1692", "SKIP")])[1], 3)
+
+    def test_defect_skip_in_run(self):
+        for status, verdict in [("PASS", "NEUTRAL"), ("XFAIL", "NEUTRAL"), ("FAIL", "FAIL"), ("ERROR", "ERROR")]:
+            with self.subTest(status=status):
+                detail = "  example.dm:4  x expected 1 got 0\n" if status == "XFAIL" else ""
+                platform, _, text = log("516.1692", status, detail=detail)
+                text = text.replace("0 skipped", "1 skipped").replace("RESULT PASS", "RESULT " + verdict)
+                text = text.replace("  UNIX\n", "  UNIX\nSKIP other  known crash\n")
+                self.assertEqual(report.parse(text, platform)[1]["other"], ("s", "known crash"))
+                with self.assertRaisesRegex(ValueError, "Wrong result"):
+                    report.parse(text.replace("RESULT " + verdict, "RESULT PASS"), platform)
+
+    def test_failure_details(self):
+        for detail in ("", "  \n"):
+            platform, _, text = log("516.1692", "XFAIL", detail=detail)
+            with self.assertRaisesRegex(ValueError, "Missing failure details"):
+                report.parse(text, platform)
+        for status in ("PASS", "XPASS", *report.NOT_RUN):
+            platform, _, text = log("516.1692", status, detail="  x expected 1 got 0\n")
+            with self.assertRaisesRegex(ValueError, "Unexpected failure details"):
+                report.parse(text, platform)
+
+    def test_compiler_diagnostic(self):
+        platform, _, text = log("516.1692", "XFAIL")
+        text = text.replace("  DD 516.1692  UNIX", "").replace("XFAIL example", "XFAIL example  invalid expression")
+        _, rows = report.parse(text, platform)
+        self.assertEqual(rows["example"], ("b", "invalid expression"))
+
+    def test_engine_error(self):
+        platform, _, text = log("516.1692", name="lists/insert/memory")
+        text = text.replace("PASS lists", "BUG: Out of memory.\nPASS lists")
+        self.assertEqual(report.parse(text, platform)[1]["lists/insert/memory"], ("p", ""))
+        for bad in (text.replace("lists/insert/memory", "other"),
+                    text.replace("BUG:", "runtime error: bad ref\nBUG:")):
+            with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
+                report.parse(bad, platform)
+
+    def test_engine_error_before_header(self):
+        _, _, text = log("516.1692")
+        with self.assertRaisesRegex(ValueError, "BUG: Bad ref"):
+            report.parse("startup banner\nBUG: Bad ref\n" + text, "linux")
+
+    def test_bad_input(self):
+        platform, version, text = log("516.1692")
+        for bad in [text[:-6], text.replace("PASS example", ""), text.replace("1 passed", "2 passed"),
+                    text.replace("RESULT PASS", "RESULT FAIL"), text.replace("DD 516.1692", "DD 516.1691")]:
+            with self.assertRaises(ValueError):
+                report.parse(bad, platform)
+        with self.assertRaises(ValueError):
+            report.assemble(self.cases, [log(version), log(version)])
+        with self.assertRaises(ValueError):
+            report.parse(text, "wine")
+
+    def test_embedded_data(self):
+        message = "é中 </script>"
+        data, _ = report.assemble(self.cases, [log("516.1692", "FAIL", detail=f"  {message}\n")])
+        with tempfile.TemporaryDirectory() as folder:
+            html = Path(folder) / "report.html"
+            raw = html.with_suffix(".json")
+            report.write_report(data, html)
+            report.write_report(data, raw)
+            payload = html.read_text(encoding="utf-8").split('type="application/json">')[1].split("</script>")[0]
+            self.assertEqual(json.loads(payload), json.loads(raw.read_text(encoding="utf-8")))
+            self.assertEqual(json.loads(payload)["messages"], [message])
+
+    def test_filtered_report_keeps_exact_match(self):
+        cases = report.catalog()
+        data, _ = report.assemble(cases, [log("516.1692", name="calls/arguments")])
+        self.assertEqual(len(data["cases"]), 1)
+        self.assertTrue(data["cases"][0]["exact"])
+        self.assertNotIn("exact", cases["calls/arguments/optional"])
+
+    def test_links(self):
+        cases = report.catalog()
+        self.assertFalse(report.lookup("topics.tsv").keys() - cases.keys())
+        for case in cases.values():
+            self.assertTrue((report.ROOT / case["file"].split("#")[0]).is_file(), case["id"])

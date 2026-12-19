@@ -1,0 +1,2 @@
+/proc/read(mutable_appearance/a)
+    return a.loc

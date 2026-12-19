@@ -1,0 +1,91 @@
+#ifdef __MAIN__
+#define NT_MAIN 1
+#else
+#define NT_MAIN 0
+#endif
+
+#include "compat/features.dm"
+#include "framework/runner.dm"
+#include "compat/known.dm"
+#include "tests/assignment.dm"
+#include "tests/lists.dm"
+#include "tests/pointers.dm"
+#include "tests/flow.dm"
+#include "tests/regressions.dm"
+#include "tests/operators.dm"
+#include "tests/appearance.dm"
+#include "tests/compiler.dm"
+#include "tests/collections.dm"
+#include "tests/filters.dm"
+#include "tests/lifetime.dm"
+#include "tests/language.dm"
+#include "tests/text.dm"
+#include "tests/numbers.dm"
+#include "tests/movement.dm"
+#include "tests/savefiles.dm"
+#include "tests/runtime.dm"
+#include "tests/spatial.dm"
+#include "tests/directives.dm"
+#include "tests/perception.dm"
+#include "tests/collection_edges.dm"
+#include "tests/database.dm"
+#include "tests/numeric_edges.dm"
+#include "tests/text_edges.dm"
+#include "tests/spatial_edges.dm"
+#include "tests/language_edges.dm"
+#include "tests/serialization.dm"
+#include "tests/literals.dm"
+
+/world/New()
+    nt_start()
+    var/seed = world.params["seed"]
+    if(!isnull(seed) && !world.params["list"])
+        var/value = text2num(seed)
+        if(!isnum(value) || value < 0 || value > 32767 || round(value) != value || "[value]" != seed)
+            nt_result("seed", "ERROR", "expected 0 to 32767")
+            finish()
+            del(world)
+            return
+        seed = value
+        nt_log("SEED [seed]")
+    register_stack_start()
+    if(isnum(seed))
+        nt_queue = list()
+    register_assignment()
+    register_lists()
+    register_pointers()
+    register_flow()
+    register_regressions()
+    register_operators()
+    register_appearance()
+    register_compiler()
+    register_collections()
+    register_filters()
+    register_lifetime()
+    register_language()
+    register_text()
+    register_numbers()
+    register_movement()
+    register_savefiles()
+    register_runtime()
+    register_spatial()
+    register_directives()
+    register_perception()
+    register_collection_edges()
+    register_database()
+    register_numeric_edges()
+    register_text_edges()
+    register_spatial_edges()
+    register_language_edges()
+    register_serialization()
+    register_literals()
+    if(nt_queue)
+        for(var/i = nt_queue.len, i > 1, i--)
+            seed = (109 * seed + 1021) % 32768
+            nt_queue.Swap(i, 1 + round(seed * i / 32768))
+        for(var/id in nt_queue)
+            nt_run(id, nt_queue[id])
+        nt_queue = null
+    cleanup_database()
+    finish()
+    del(world)

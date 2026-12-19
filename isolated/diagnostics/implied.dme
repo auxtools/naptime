@@ -1,0 +1,3 @@
+/proc/cast(value)
+    var/obj/item = astype(value, __IMPLIED_TYPE__)
+    return item

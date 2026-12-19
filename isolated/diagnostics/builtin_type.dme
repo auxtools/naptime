@@ -1,0 +1,3 @@
+/obj/fm_parent
+    child
+        fcopy_rsc()

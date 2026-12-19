@@ -1,0 +1,150 @@
+#include "../framework/runner.dm"
+
+/world/cache_lifespan = 0
+
+/proc/known_failures(id)
+    if(id == "world/config/admin")
+        return list("ckey_a in entries expected 1 got 0", "ckey_b in entries expected 1 got 0")
+    if(id == "savefile/version" && DM_BUILD < 1660)
+        return list("marker expected null got \"saved\"")
+    if(id == "files/text/bom" && DM_BUILD < 1649)
+        return list("text2ascii(text) expected 116 got 65279")
+    return null
+
+/world/New()
+    nt_start()
+    test("files/text/bom", /proc/check_bom, 2959019)
+    test("files/text/copy", /proc/check_files)
+    test("world/config/env", /proc/check_env)
+    test("world/config/local", /proc/check_local)
+    test("savefile/lock", /proc/check_lock)
+#if DM_VERSION >= 516
+    test("savefile/version", /proc/check_version, 2969277)
+#else
+    unsupported("savefile/version", "requires 516", 2969277)
+#endif
+    test("world/port/close", /proc/check_port)
+    test("world/config/host", /proc/check_host_config)
+    if(world.params["scratch"] && !fexists("cfg/admin.txt"))
+        test("world/config/admin", /proc/check_admin, 2958929)
+    else
+        unavailable("world/config/admin", "requires an empty test directory", 2958929)
+    finish()
+    del(world)
+
+/proc/check_bom()
+    var/text = file2text('bom.txt')
+    CHECK_EQ(text2ascii(text), 116)
+    CHECK_EQ(copytext(text, -4), "text")
+
+#if DM_VERSION >= 516
+/proc/check_version()
+    var/savefile/file = new('modern.sav')
+    var/marker = file["marker"]
+    if(world.byond_build < 1660)
+        CHECK_EQ(marker, null)
+    else
+        CHECK_EQ(marker, "saved")
+        var/value
+        file["record"] >> value
+        CHECK_EQ(value[7], "word")
+#endif
+
+/proc/check_files()
+    var/path = "naptime-file.txt"
+    var/copy = "naptime-copy.txt"
+    CHECK_EQ(fexists(path), 0)
+    CHECK_EQ(fexists(copy), 0)
+    if(fexists(path) || fexists(copy))
+        return
+    CHECK_EQ(text2file("first", path), 1)
+    var/src_file = file(path)
+    CHECK_EQ(isfile(src_file), 1)
+    CHECK_EQ(fexists(path), 1)
+    CHECK_EQ(ftime(path) > 0, 1)
+    CHECK_EQ(path in flist("naptime-"), 1)
+    CHECK_EQ(fcopy(src_file, copy), 1)
+    var/cached = fcopy_rsc(src_file)
+    CHECK_EQ(isfile(cached), 1)
+    CHECK_EQ(text2file("second", path), 1)
+    CHECK_EQ(trimtext(file2text(copy)), "first")
+    CHECK_EQ(trimtext(file2text(cached)), "first")
+    CHECK_EQ(findtext(file2text(path), "second") > 0, 1)
+    CHECK_EQ(fdel(copy), 1)
+    CHECK_EQ(fdel(path), 1)
+    CHECK_EQ(fexists(path), 0)
+    CHECK_EQ(fexists(copy), 0)
+
+/proc/check_lock()
+    var/path = "naptime-lock.sav"
+    CHECK_EQ(fexists(path), 0)
+    if(fexists(path))
+        return
+    var/savefile/f = new(path)
+    CHECK_EQ(f.name, path)
+    CHECK_EQ(f.Lock(0), 1)
+    f["answer"] << 42
+    f.Flush()
+    f.Unlock()
+    del f
+    var/savefile/reopened = new(path)
+    CHECK_EQ(reopened["answer"], 42)
+    del reopened
+    CHECK_EQ(fdel(path), 1)
+
+/proc/check_env()
+    var/key = "NAPTIME_TEST_[world.process]"
+    world.SetConfig("env", key, "first")
+    CHECK_EQ(world.GetConfig("env", key), "first")
+    world.SetConfig("env", key, "second")
+    CHECK_EQ(world.GetConfig("env", key), "second")
+    world.SetConfig("env", key, null)
+    CHECK_EQ(world.GetConfig("env", key), null)
+
+/proc/check_local()
+    CHECK_EQ(world.hub, null)
+    CHECK_EQ(istext(world.host), 1)
+    CHECK_EQ(istext(world.address), 1)
+    CHECK_EQ(world.url, null)
+    CHECK_EQ(world.visibility, 1)
+    var/message
+    try
+        var/value = world.cache_lifespan
+        message = "[value]"
+    catch(var/exception/e)
+        message = trimtext(e.name)
+    CHECK_EQ(message, "Cannot read from world.cache_lifespan.")
+
+/proc/check_port()
+    sleep(2)
+    CHECK_EQ(world.port > 0, 1)
+    world.OpenPort("none")
+    CHECK_EQ(world.port, 0)
+    CHECK_EQ(world.url, null)
+    CHECK_EQ(world.reachable, 0)
+    var/address = world.internet_address
+    CHECK_EQ(isnull(address) || (istext(address) && length(address) > 0), 1)
+
+/proc/check_host_config()
+    CHECK_EQ(isnull(world.IsBanned("naptimetest", "127.0.0.1", "123", "seeker")), 1)
+    world.hub_password = "first"
+    var/value = world.hub_password
+    CHECK_EQ(length(value) > 0, 1)
+    CHECK_EQ(value == "first", 0)
+    world.hub_password = "second"
+    CHECK_EQ(world.hub_password == value, 0)
+    world.hub_password = null
+
+/proc/check_admin()
+    var/ckey_a = "naptimeadmina"
+    var/ckey_b = "naptimeadminb"
+    world.SetConfig("APP/admin", ckey_a, "note=local")
+    world.SetConfig("APP/admin", ckey_b, "note=local")
+    CHECK_EQ(world.GetConfig("admin", ckey_a), "note=local")
+    CHECK_EQ(world.GetConfig("admin", ckey_b), "note=local")
+    var/list/entries = world.GetConfig("admin")
+    CHECK_EQ(islist(entries), 1)
+    CHECK_EQ(ckey_a in entries, 1)
+    CHECK_EQ(ckey_b in entries, 1)
+    world.SetConfig("APP/admin", ckey_a, null)
+    world.SetConfig("APP/admin", ckey_b, null)

@@ -1,0 +1,62 @@
+#include "../framework/runner.dm"
+
+var/outputs = 0
+
+/proc/known_failures(id)
+    if(id == "operators/output/release" && DM_BUILD < 1689)
+        return list("refcount(value) - n expected 0 got 1")
+    return null
+
+/world/proc/operator<<(value, target)
+    if(value == "hello")
+        outputs++
+    else
+        ..()
+
+/mob/sink
+    var/count = 0
+
+    proc/operator<<(value, target)
+        count++
+        if(istype(value, /datum))
+            ..()
+        return value
+
+/world/New()
+    nt_start()
+    test("operators/output/fallback", /proc/check_fallback)
+#if DM_BUILD >= 1652
+    test("operators/output/return", /proc/check_return, 2961383)
+    test("operators/output/release", /proc/check_release, 2992664)
+#else
+    skip("operators/output/return", "unsafe output overload before 516.1652", 2961383)
+    skip("operators/output/release", "unsafe output overload before 516.1652", 2992664)
+#endif
+    finish()
+    del(world)
+
+/proc/check_fallback()
+    var/mob/m = new
+    outputs = 0
+    m << "hello"
+    CHECK_EQ(outputs, DM_BUILD < 1665 ? 1 : 0)
+    del m
+
+#if DM_BUILD >= 1652
+/proc/check_return()
+    var/mob/sink/m = new
+    for(var/i = 1 to 10)
+        m << i
+    CHECK_EQ(m.count, 10)
+    del m
+
+/proc/check_release()
+    var/mob/sink/m = new
+    var/datum/value = new
+    var/n = refcount(value)
+    m << value
+    CHECK_EQ(m.count, 1)
+    CHECK_EQ(refcount(value) - n, 0)
+    if(DM_BUILD >= 1689)
+        del m
+#endif

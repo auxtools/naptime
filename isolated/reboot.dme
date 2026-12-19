@@ -1,0 +1,44 @@
+#include "../framework/runner.dm"
+
+/world
+    maxx = 80
+    maxy = 80
+    maxz = 1
+
+/proc/known_failures(id)
+    if(DM_BUILD == 1645)
+        return list("reaches(goal) expected 1 got 0")
+    return null
+
+/world/New()
+    if(!world.params["list"] && !fexists("naptime-path.txt"))
+        var/turf/goal = locate(8, 2, 1)
+        for(var/turf/t in orange(1, goal))
+            t.density = 1
+        var/reached = reaches(goal)
+        if(text2file("naptime [reached]", "naptime-path.txt"))
+            world.Reboot()
+            return
+    nt_start()
+    test("movement/path/reboot", /proc/check_reboot)
+    finish()
+    del(world)
+
+/proc/reaches(turf/goal)
+    var/obj/mover = new(locate(2, 2, 1))
+    mover.density = 1
+    for(var/dir in get_steps_to(mover, goal))
+        step(mover, dir)
+    . = mover.loc == goal
+    del mover
+
+/proc/check_reboot()
+    var/previous = file2text("naptime-path.txt")
+    CHECK_EQ(trimtext(previous), "naptime 0")
+    if(trimtext(previous) != "naptime 0")
+        return
+    CHECK_EQ(fdel("naptime-path.txt"), 1)
+    var/turf/goal = locate(8, 2, 1)
+    for(var/turf/t in orange(1, goal))
+        CHECK_EQ(t.density, 0)
+    CHECK_EQ(reaches(goal), 1)

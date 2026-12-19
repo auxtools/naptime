@@ -1,0 +1,5 @@
+#define AS_BOX(x) astype(x, /datum/box)
+/datum/box
+    var/val = 1
+/proc/read_safe(x)
+    return AS_BOX(x)?.val

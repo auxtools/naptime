@@ -1,0 +1,121 @@
+/proc/register_filters()
+    test("appearance/filters/copy", /proc/test_appearance_filters_copy, 2961021)
+    test("appearance/image/offsets", /proc/test_appearance_image_offsets, 2960992)
+    test("appearance/invisibility", /proc/test_appearance_invisibility)
+    test("appearance/filters/outline", /proc/test_appearance_filters_outline)
+#if DM_BUILD >= 1655
+    test("appearance/filters/offset", /proc/test_appearance_filters_offset)
+#else
+    unsupported("appearance/filters/offset", "requires 516.1655")
+#endif
+#if DM_BUILD >= 1643
+    test("appearance/visibility", /proc/test_appearance_visibility, 2961367)
+    test("appearance/filters/flags", /proc/test_appearance_filters_flags)
+#else
+    skip("appearance/visibility", "compiler rejects mutable_appearance.vis_flags before 515.1643", 2961367)
+    unsupported("appearance/filters/flags", "requires 515.1643")
+#endif
+#if DM_BUILD >= 1648
+    test("appearance/filters/names", /proc/test_appearance_filters_names, list(2992239, 2980598))
+    test("appearance/icon/offsets", /proc/test_appearance_icon_offsets)
+#else
+    unsupported("appearance/filters/names", "requires 516", list(2992239, 2980598))
+    unsupported("appearance/icon/offsets", "requires 516")
+#endif
+#if DM_BUILD >= 1667
+    test("appearance/filters/transform", /proc/test_appearance_filters_transform, 2975877)
+#else
+    skip("appearance/filters/transform", "unsafe transform before 516.1667", 2975877)
+#endif
+#if DM_BUILD >= 1648
+    test("appearance/filters/replace", /proc/test_appearance_filters_replace, list(2992239, 2993729))
+#else
+    unsupported("appearance/filters/replace", "requires 516", list(2992239, 2993729))
+#endif
+
+/proc/test_appearance_filters_copy()
+    var/obj/a = new
+    a.filters += filter(type = "blur", size = 3)
+    var/obj/b = new
+    CHECK_CALL(b.filters = a.filters.Copy())
+    a.filters = null
+    CHECK_EQ(length(b.filters), 1)
+    if(length(b.filters))
+        CHECK_EQ(b.filters[1]:size, 3)
+    del a
+    del b
+
+/proc/test_appearance_image_offsets()
+    var/image/i = image(icon(), null, "state", 2, NORTH, 16, 32, 64, 128)
+    CHECK_EQ(i.pixel_x, 16)
+    CHECK_EQ(i.pixel_y, 32)
+    CHECK_EQ(i.pixel_z, 64)
+    CHECK_EQ(i.pixel_w, 128)
+
+/proc/test_appearance_invisibility()
+    var/mutable_appearance/a = new
+    a.invisibility = 31
+    CHECK_EQ(a.invisibility, 31)
+
+/proc/test_appearance_filters_outline()
+    var/outline = filter(type = "outline", size = -2)
+    CHECK_EQ(outline:size, -2)
+
+/proc/test_appearance_filters_offset()
+    var/radial = filter(type = "radial_blur", size = 3, offset = 4)
+    var/angular = filter(type = "angular_blur", size = 3, offset = 5)
+    CHECK_EQ(radial:offset, 4)
+    CHECK_EQ(angular:offset, 5)
+
+#if DM_BUILD >= 1643
+/proc/test_appearance_visibility()
+    var/mutable_appearance/a = new
+    a.vis_flags = VIS_HIDE
+    CHECK_EQ(a.vis_flags, VIS_HIDE)
+
+/proc/test_appearance_filters_flags()
+    var/displace = filter(type = "displace", flags = FILTER_OVERLAY)
+    CHECK_EQ(displace:flags, FILTER_OVERLAY)
+#endif
+
+#if DM_BUILD >= 1648
+/proc/test_appearance_filters_names()
+    var/obj/o = new
+    o.filters += filter(type = "outline", size = 1, name = "edge")
+    CHECK_EQ(o.filters["edge"]:size, 1)
+    o.filters += filter(type = "outline", size = 2, name = "edge")
+    CHECK_EQ(length(o.filters), 1)
+    CHECK_EQ(o.filters["edge"]:size, 2)
+    del o
+
+/proc/test_appearance_icon_offsets()
+    var/obj/o = new
+    o.icon_w = 4
+    o.icon_z = -7
+    CHECK_EQ(o.icon_w, 4)
+    CHECK_EQ(o.icon_z, -7)
+    CHECK_EQ(o.pixel_w, 0)
+    CHECK_EQ(o.pixel_z, 0)
+    del o
+#endif
+
+#if DM_BUILD >= 1667
+/proc/test_appearance_filters_transform()
+    var/matrix/m = matrix().Scale(0.5, 1)
+    var/layer = filter(type = "layer", transform = m)
+    var/matrix/copy = layer:transform
+    CHECK_EQ(copy.a, 0.5)
+    CHECK_EQ(copy.e, 1)
+#endif
+
+#if DM_BUILD >= 1648
+/proc/test_appearance_filters_replace()
+    var/mob/m = new
+    m.filters += filter(type = "outline", size = 1, name = "a")
+    m.filters += filter(type = "outline", size = 3, name = "b")
+    m.filters[1] = filter(type = "outline", size = 2, name = "b")
+    CHECK_EQ(length(m.filters), 1)
+    CHECK_EQ(m.filters[1]:size, 2)
+    CHECK_EQ(m.filters["b"]:size, 2)
+    del m
+#endif

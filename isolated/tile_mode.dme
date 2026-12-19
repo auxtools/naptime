@@ -1,0 +1,193 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 10
+    maxy = 8
+    maxz = 2
+    turf = /turf/mode_floor
+    movement_mode = TILE_MOVEMENT_MODE
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/tile/turf_contents", /proc/test_tile_turf_contents)
+    test("modes/tile/grid_lock", /proc/test_tile_grid_lock)
+    test("modes/tile/multi_tile_bounds", /proc/test_tile_multi_tile_bounds)
+    test("modes/tile/mob_group", /proc/test_tile_mob_group)
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
+    test("modes/tile/vector_snap", /proc/test_tile_vector_snap)
+#else
+    unsupported("modes/tile/vector_snap", "requires 516")
+#endif
+    finish()
+    del(world)
+
+/proc/test_tile_turf_contents()
+    CHECK_EQ(world.movement_mode, TILE_MOVEMENT_MODE)
+    var/turf/mode_floor/t1 = locate(3, 4, 1)
+    var/turf/mode_floor/t2 = locate(4, 4, 1)
+    var/turf/mode_floor/t3 = locate(5, 4, 1)
+    var/obj/mode_mover/m
+    var/obj/mode_gate/exit_gate
+    var/obj/mode_gate/enter_gate
+    var/list/log = list()
+    var/err
+    try
+        m = new(t1)
+        exit_gate = new(t1)
+        enter_gate = new(t2)
+        t1.events = log
+        t2.events = log
+        exit_gate.events = log
+        enter_gate.events = log
+        exit_gate.allow_uncross = 0
+        enter_gate.allow_cross = 0
+        CHECK_EQ(t2.Enter(m, t1), 1)
+        CHECK_EQ("gate_cross:0" in log, 0)
+        CHECK_EQ(t1.Exit(m, t2), 1)
+        CHECK_EQ("gate_uncross:0" in log, 0)
+        log.Cut()
+        CHECK_EQ(m.Move(t2), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ("gate_uncross:0" in log, 1)
+        log.Cut()
+        exit_gate.allow_uncross = 1
+        m.bumps = list()
+        CHECK_EQ(m.Move(t2), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ("gate_cross:0" in log, 1)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], enter_gate)
+        log.Cut()
+        enter_gate.allow_cross = 1
+        CHECK_EQ(!!m.Move(t2), 1)
+        CHECK_EQ(m.loc, t2)
+        CHECK_EQ("gate_uncross:1" in log, 1)
+        CHECK_EQ("gate_cross:1" in log, 1)
+        CHECK_EQ("gate_uncrossed" in log, 1)
+        CHECK_EQ("gate_crossed" in log, 1)
+        CHECK_EQ("turf_exit:3,4" in log, 1)
+        CHECK_EQ("turf_enter:4,4" in log, 1)
+        CHECK_EQ("turf_exited:3,4" in log, 1)
+        CHECK_EQ("turf_entered:4,4" in log, 1)
+        t3.density = 1
+        CHECK_EQ(t3.Enter(m, t2), 0)
+        m.bumps = list()
+        CHECK_EQ(m.Move(t3), 0)
+        CHECK_EQ(m.loc, t2)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], t3)
+    catch(var/e)
+        err = e
+    mode_reset_turf(t1)
+    mode_reset_turf(t2)
+    mode_reset_turf(t3)
+    del enter_gate
+    del exit_gate
+    del m
+    if(err)
+        throw err
+
+/proc/test_tile_grid_lock()
+    var/turf/start = locate(3, 4, 1)
+    var/turf/next = locate(4, 4, 1)
+    var/turf/goal = locate(7, 4, 1)
+    var/turf/jump_z2 = locate(3, 4, 2)
+    var/obj/mode_mover/o
+    var/err
+    try
+        o = new(start)
+        o.step_size = 8
+        o.step_x = 12
+        o.step_y = 12
+        CHECK_EQ(step(o, EAST, 8), 1)
+        CHECK_EQ(o.loc, next)
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(step_towards(o, goal, 8), 1)
+        CHECK_EQ(o.loc, locate(5, 4, 1))
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(step_away(o, goal, 5, 8), 1)
+        CHECK_EQ(o.loc, next)
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(!!o.Move(start, WEST, 6, 8), 1)
+        CHECK_EQ(o.loc, locate(4, 5, 1))
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(o.Move(locate(8, 7, 1)), 1)
+        CHECK_EQ(o.loc, locate(8, 7, 1))
+        CHECK_EQ(o.Move(jump_z2), 1)
+        CHECK_EQ(o.loc, jump_z2)
+        CHECK_EQ(o.z, 2)
+    catch(var/e)
+        err = e
+    del o
+    if(err)
+        throw err
+
+/proc/test_tile_multi_tile_bounds()
+    var/obj/mode_mover/o
+    var/obj/wall
+    var/err
+    try
+        o = new(locate(2, 2, 1))
+        o.bound_width = 64
+        o.bound_height = 64
+        CHECK_EQ(o.locs.len, 4)
+        CHECK_EQ((locate(2, 2, 1)) in o.locs, 1)
+        CHECK_EQ((locate(3, 2, 1)) in o.locs, 1)
+        CHECK_EQ((locate(2, 3, 1)) in o.locs, 1)
+        CHECK_EQ((locate(3, 3, 1)) in o.locs, 1)
+        CHECK_EQ(step(o, EAST), 1)
+        CHECK_EQ(o.loc, locate(3, 2, 1))
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(o.locs.len, 4)
+        CHECK_EQ((locate(4, 3, 1)) in o.locs, 1)
+        CHECK_EQ((locate(2, 2, 1)) in o.locs, 0)
+        wall = new(locate(5, 3, 1))
+        wall.density = 1
+        o.bumps = list()
+        CHECK_EQ(step(o, EAST), 0)
+        CHECK_EQ(o.loc, locate(3, 2, 1))
+        CHECK_EQ(o.bumps.len, 1)
+        CHECK_EQ(o.bumps[1], wall)
+    catch(var/e)
+        err = e
+    del wall
+    del o
+    if(err)
+        throw err
+
+/proc/test_tile_mob_group()
+    check_mode_group(0)
+
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
+/proc/test_tile_vector_snap()
+    var/obj/mode_mover/o
+    var/err
+    try
+        o = new(locate(2, 2, 1))
+        CHECK_EQ(!!o.Move(pixloc(locate(6, 5, 1), 6, 8)), 1)
+        CHECK_EQ(o.loc, locate(7, 6, 1))
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(step(o, vector(32, 0)), 1)
+        CHECK_EQ(o.loc, locate(8, 6, 1))
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+        CHECK_EQ(!!o.Move(vector(0, 32)), 1)
+        CHECK_EQ(o.loc, locate(8, 7, 1))
+        CHECK_EQ(o.step_x, 0)
+        CHECK_EQ(o.step_y, 0)
+    catch(var/e)
+        err = e
+    del o
+    if(err)
+        throw err
+#endif

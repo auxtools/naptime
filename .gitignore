@@ -1,0 +1,13 @@
+*.dmb
+*.rsc
+*.int
+*.log
+*.lk
+*.dyn.rsc
+
+/naptime.html
+/naptime.json
+/changes.tsv
+/results/
+/site/
+__pycache__/

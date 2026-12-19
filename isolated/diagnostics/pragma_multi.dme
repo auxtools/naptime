@@ -1,0 +1,9 @@
+#pragma ignore unused_var, new_name
+/proc/silenced()
+    var/quiet_var
+    return lentext("a")
+#pragma error unused_var, new_name
+#pragma warn unused_var
+/proc/mixed()
+    var/downgraded_var
+    return lentext("b")
