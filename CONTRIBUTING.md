@@ -107,7 +107,7 @@ Put cases that can stop the main suite from compiling or finishing in `isolated/
 
 Download the **report** artifact from GitHub Actions and open `naptime.html` to browse results. Search by test name, forum ID, or reference topic. On the published site, select a result and choose **Copy link** to share it. Use the test status filter to see unsupported or unavailable tests.
 
-The overview counts tests that ran and tests skipped because of a BYOND bug. Orange marks skips. Unsupported features, missing setup, and missing results do not count against a build.
+The overview counts tests that ran and tests skipped because of a BYOND bug. Red marks the first build with a regression. Amber marks existing failures and grey marks skips. Unsupported features, missing setup, and missing results do not count against a build.
 
 A pass followed by a skip or failure counts as a regression. A skip or failure followed by a pass counts as a fix. The first passing build of a new feature shows new support. Missing results and unavailable tests leave gaps.
 
