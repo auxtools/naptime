@@ -5,6 +5,9 @@ on:
       run:
         type: string
         required: true
+    secrets:
+      REPORTS_DEPLOY_KEY:
+        required: true
   workflow_dispatch:
     inputs:
       run:

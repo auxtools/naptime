@@ -132,3 +132,5 @@ jobs:
     uses: ./.github/workflows/publish.yml
     with:
       run: ${{ github.run_id }}
+    secrets:
+      REPORTS_DEPLOY_KEY: ${{ secrets.REPORTS_DEPLOY_KEY }}
