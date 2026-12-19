@@ -11,7 +11,7 @@
  --line:var(--border,light-dark(#dce0e6,#383d49));
  --paper:var(--background,light-dark(#fff,#17191f));--soft:color-mix(in srgb,var(--ink) 5%,transparent);
  --regression:light-dark(#e45648,#fc796b);--regressionText:light-dark(#bd382c,#ff8b80);
- --broken:light-dark(#c44561,#e56b82);--brokenText:light-dark(#a72c47,#ff98a9);
+ --broken:light-dark(#e5a341,#edac58);--brokenText:light-dark(#975708,#f1bb78);
  --green:light-dark(#39af90,#48c5a4);--greenText:light-dark(#087358,#69debf);
  --gray:light-dark(#c0c7d2,#596172);--amber:light-dark(#ce9212,#f6c14d);
  --violet:light-dark(#6452c5,#b0a4ff);--round:var(--radius,9px);
@@ -67,7 +67,7 @@ header.flex{align-items:flex-start}
 .stat b{font-weight:650;font-size:14px}.stat[aria-pressed=true],.tag[aria-pressed=true]{border-color:color-mix(in srgb,var(--tone,var(--ink)) 45%,transparent);background-color:color-mix(in srgb,var(--tone,var(--ink)) 10%,transparent)}
 .stat[aria-pressed=true]{color:var(--text,var(--ink))}
 .stat:disabled{opacity:1;color:var(--dim)}
-.regression{--tone:var(--regression);--text:var(--regressionText)}.broken{--tone:var(--broken);--text:var(--brokenText)}.passing{--tone:var(--green);--text:var(--greenText)}.skipped{--tone:light-dark(#ed8b32,#f9a95b);--text:light-dark(#9a4804,#ffb774)}.unsupported{--tone:var(--gray)}.unavailable{--tone:light-dark(#91a7bf,#758eae)}.unrecorded{--tone:var(--soft)}.neutral{--tone:var(--amber)}.diffTone{--tone:var(--violet);--text:var(--violet)}
+.regression{--tone:var(--regression);--text:var(--regressionText)}.broken{--tone:var(--broken);--text:var(--brokenText)}.passing{--tone:var(--green);--text:var(--greenText)}.skipped{--tone:var(--gray)}.unsupported{--tone:light-dark(#e9ecf1,#313642)}.unavailable{--tone:light-dark(#91a7bf,#758eae)}.unrecorded{--tone:var(--soft)}.neutral{--tone:var(--amber)}.diffTone{--tone:var(--violet);--text:var(--violet)}
 .dot{height:9px;width:9px;flex-shrink:0;border-radius:2px;background:var(--tone)}
 .chart{min-width:0}
 .bars,.matrixRow .rail{display:grid;grid-template-columns:var(--tracks)}
@@ -267,7 +267,7 @@ $('clearSearch').replaceChildren(iconEl('close'));
 const platBox=document.querySelector('.platforms');
 platBox.replaceChildren(...platforms.map(key=>el('button',{dataset:{os:key}},systemName(key))));
 
-const classes={b:'broken',known:'broken',f:'regression',e:'regression',p:'passing',x:'neutral',s:'skipped',u:'unsupported',a:'unavailable','-':'unrecorded',r:'regression',fix:'passing',all:''};
+const classes={b:'broken',known:'broken',f:'broken',e:'broken',p:'passing',x:'neutral',s:'skipped',u:'unsupported',a:'unavailable','-':'unrecorded',r:'regression',fix:'passing',all:''};
 const names={all:'All tests',app:'Applicable',u:'Unsupported',a:'Unavailable','-':'No result',b:'Broken',known:'Known',p:'Passed',s:'Skipped',x:'Unexpected pass',e:'Errors',f:'Failed',r:'Regressions',fix:'Fixes'};
 const stateText={p:'Passed',b:'Known failure',f:'Failed',e:'Error',x:'Unexpected pass',s:'Skipped',u:'Unsupported',a:'Unavailable','-':'No result',r:'Regression'};
 const marker=s=>el('span',{class:'dot '+(classes[s]||'')});
@@ -328,7 +328,7 @@ function prepare({missing=[],results=[]}){
     }
     lastObs=i;
    }
-   c.states[i]=c.changes[i]==='r'&&s!=='s'?'r':s;
+   c.states[i]=c.changes[i]==='r'?'r':s;
   }
   c.msg={};
   for(const [key,list] of Object.entries(c.details||{})){
@@ -340,18 +340,18 @@ function prepare({missing=[],results=[]}){
   }
  });
  const counts=V.map((v,i)=>{
-  const o={missing:missingSet.has(v),all:C.length,app:0,u:0,a:0,'-':0,p:0,b:0,known:0,f:0,e:0,s:0,x:0,r:0,fix:0,urgent:0,added:0,lost:0,resumed:0};
+  const o={missing:missingSet.has(v),all:C.length,app:0,u:0,a:0,'-':0,p:0,b:0,known:0,f:0,e:0,s:0,x:0,r:0,fix:0,ongoingSkips:0,added:0,lost:0,resumed:0};
   for(const c of C){
-   const raw=c.runs[i],st=c.states[i],ch=c.changes[i];
+   const raw=c.runs[i],ch=c.changes[i];
    if(applicable(raw))o.app++;
    if(broken(raw)){
     o.b++;
     if(raw==='f')o.f++;
     if(raw==='e')o.e++;
     if(raw==='b'&&ch!=='r')o.known++;
-    if(ch==='r'||raw==='f'||raw==='e')o.urgent++;
    }else{
-    o[st]++;
+    o[raw]++;
+    if(raw==='s'&&ch!=='r')o.ongoingSkips++;
    }
    if(ch)o[ch]++;
   }
@@ -555,11 +555,11 @@ function redrawAxis(){
 }
 function drawChart(){
  $('bars').replaceChildren(...V.map((v,i)=>{
-  const {b,s,r,urgent,fix,missing}=counts[i],total=b+s;
+  const {b,s,r,ongoingSkips,fix,missing}=counts[i],total=b+s;
   const height=missing?'0px':(100*total/maxY)+'%';
   const parts=[];
-  if(s&&total)parts.push(el('span',{class:'skipped',style:{height:(100*s/total)+'%'}}));
-  if(urgent&&total)parts.push(el('span',{class:'regression',style:{height:(100*urgent/total)+'%'}}));
+  if(r)parts.push(el('span',{class:'regression',style:{height:(100*r/total)+'%'}}));
+  if(ongoingSkips)parts.push(el('span',{class:'skipped',style:{height:(100*ongoingSkips/total)+'%'}}));
   const label=missing?v+', no results':v+', '+b+' broken, '+s+' skipped'+(i?', '+r+' regressions, '+fix+' fixes':'');
   return el('button',{class:'bar',dataset:{build:i},'aria-label':label},el('i',{style:{height}},parts));
  }));
@@ -641,9 +641,9 @@ function chooseBuild(i,{syncRoute=true}={}){
  render();
  if(syncRoute)updateHash(false);
 }
-function stripEl(c,i,states=c.states){
+function stripEl(c,i){
  return el('span',{class:'rail',dataset:{case:c.k},'aria-hidden':'true'},
-  V.map((_,j)=>el('i',{class:classes[states[j]]+(i===j?' sel':'')}))
+  V.map((_,j)=>el('i',{class:classes[c.states[j]]+(i===j?' sel':'')}))
  );
 }
 function changeRank(c){
@@ -818,7 +818,7 @@ function hover(e){
   const detail=modal.open&&rail;
   const nodes=[
    el('b',{class:'mono'},c.id),
-   el('div',{class:'flex',style:{marginTop:'5px'}},marker(detail?c.runs[i]:c.states[i]),V[i]+' · '+(detail?rawStatus(datasets[platform],c,i):status(c,i)))
+   el('div',{class:'flex',style:{marginTop:'5px'}},marker(c.states[i]),V[i]+' · '+(detail?rawStatus(datasets[platform],c,i):status(c,i)))
   ];
   if(!run(c.runs[i])&&c.msg[i])nodes.push(el('small',null,c.msg[i]));
   if(platforms.length>1&&caseDiffs[c.k]?.at[i]){
@@ -999,7 +999,7 @@ function comparisonEl(c,i){
   el('strong',{class:'mono',id:'inspectBuild'},V[i]),
   ...platforms.map(key=>{
    const ds=datasets[key],peer=ds.C[c.k];
-   const dotKey=peer.runs[i];
+   const dotKey=peer.states[i];
    return el('button',{class:'osResult',dataset:{os:key},'aria-pressed':String(key===platform)},
     systemName(key),
     el('span',{class:'cellState '+classes[dotKey]},marker(dotKey),rawStatus(ds,peer,i))
@@ -1037,7 +1037,7 @@ function inspect(c,i,trigger,{syncRoute=true}={}){
  }
  openModal(c.id,[
   comparisonEl(c,i),
-  stripEl(c,i,c.runs),
+  stripEl(c,i),
   el('div',{class:'axis',id:'detailAxis'}),
   analyzeDetailMeta(c,i),
   ...diagNodes,
