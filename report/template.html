@@ -73,7 +73,7 @@ header.flex{align-items:flex-start}
 .bars,.matrixRow .rail{display:grid;grid-template-columns:var(--tracks)}
 .bars{position:relative;height:110px;touch-action:pan-y}
 .bar{position:relative;z-index:1;min-width:0;display:flex;align-items:end;border-radius:2px}
-.bar i{flex:1;margin-inline:var(--bar-inset);background:var(--broken);border-radius:2px 2px 0 0;overflow:hidden;pointer-events:none}
+.bar i{flex:1;display:flex;flex-direction:column;margin-inline:var(--bar-inset);background:var(--broken);border-radius:2px 2px 0 0;overflow:hidden;pointer-events:none}
 .bar .skipped,.bar .regression{display:block;background:var(--tone)}
 .bar .regression{min-height:2px}
 .bar.active{outline:1.5px solid var(--ink);background-color:color-mix(in srgb,var(--broken) 10%,transparent)}
@@ -558,8 +558,8 @@ function drawChart(){
   const {b,s,r,ongoingSkips,fix,missing}=counts[i],total=b+s;
   const height=missing?'0px':(100*total/maxY)+'%';
   const parts=[];
-  if(r)parts.push(el('span',{class:'regression',style:{height:(100*r/total)+'%'}}));
   if(ongoingSkips)parts.push(el('span',{class:'skipped',style:{height:(100*ongoingSkips/total)+'%'}}));
+  if(r)parts.push(el('span',{class:'regression',style:{height:(100*r/total)+'%'}}));
   const label=missing?v+', no results':v+', '+b+' broken, '+s+' skipped'+(i?', '+r+' regressions, '+fix+' fixes':'');
   return el('button',{class:'bar',dataset:{build:i},'aria-label':label},el('i',{style:{height}},parts));
  }));
