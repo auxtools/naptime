@@ -218,6 +218,223 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(data["cases"][0]["bugs"], ["63738", "195162"])
         self.assertEqual(data["reports"], {"63738": "Old 5-digit report", "195162": "6-digit report"})
 
+    def test_standalone_pilot_cases(self):
+        cases = report.catalog()
+        # 1. Simple expression case
+        self.assertIn("standalone", cases["alist/subtract/self"])
+        self.assertIn("/proc/test_alist_subtract_self()", cases["alist/subtract/self"]["standalone"])
+        self.assertIn("items -= alias", cases["alist/subtract/self"]["standalone"])
+        # 2. Small type / helper case
+        self.assertIn("standalone", cases["text/article/gender"])
+        self.assertIn("/datum/noun", cases["text/article/gender"]["standalone"])
+        self.assertIn("/proc/test_text_article_gender()", cases["text/article/gender"]["standalone"])
+        # 3. Fixture-heavy case must retain existing commands only (no standalone)
+        self.assertNotIn("standalone", cases["peer/topic/params"])
+
+    def test_standalone_rejects_directives_and_globals(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "tests").mkdir()
+            (root / "tests/bad_dir.dm").write_text(
+                "/proc/bad_dir()\n#if DM_BUILD >= 1650\n    CHECK_EQ(1, 1)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone("bad/dir", "tests/bad_dir.dm#L1", {"proc": "/proc/bad_dir", "deps": ()}, root)
+            (root / "tests/bad_dir_comment.dm").write_text(
+                "/proc/bad_dir_comment()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n// column-one comment\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_comment",
+                    "tests/bad_dir_comment.dm#L1",
+                    {"proc": "/proc/bad_dir_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_block_comment.dm").write_text(
+                "/proc/bad_dir_block_comment()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n/* multi-line\ncomment */\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_block_comment",
+                    "tests/bad_dir_block_comment.dm#L1",
+                    {"proc": "/proc/bad_dir_block_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_col1_comment.dm").write_text(
+                "/proc/bad_col1_comment()\n    CHECK_EQ(1, 1)\n// column-one comment before indented check\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Ambiguous column-one comment"):
+                report.build_standalone(
+                    "bad/col1_comment",
+                    "tests/bad_col1_comment.dm#L1",
+                    {"proc": "/proc/bad_col1_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_adjacent_comments.dm").write_text(
+                "/proc/bad_dir_adjacent_comments()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n/* a */ /* b */\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_adjacent_comments",
+                    "tests/bad_dir_adjacent_comments.dm#L1",
+                    {"proc": "/proc/bad_dir_adjacent_comments", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_comment_adjacent_comments.dm").write_text(
+                "/proc/bad_comment_adjacent_comments()\n    CHECK_EQ(1, 1)\n// note\n/* a */ /* b */\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Ambiguous column-one comment"):
+                report.build_standalone(
+                    "bad/comment_adjacent_comments",
+                    "tests/bad_comment_adjacent_comments.dm#L1",
+                    {"proc": "/proc/bad_comment_adjacent_comments", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_trailing_code.dm").write_text(
+                "/proc/bad_dir_trailing_code()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n/* a */ CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_trailing_code",
+                    "tests/bad_dir_trailing_code.dm#L1",
+                    {"proc": "/proc/bad_dir_trailing_code", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_nested_comment.dm").write_text(
+                "/proc/bad_dir_nested_comment()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n/* outer\n/* inner\n*/\n*/\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_nested_comment",
+                    "tests/bad_dir_nested_comment.dm#L1",
+                    {"proc": "/proc/bad_dir_nested_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_nested_comment.dm").write_text(
+                "/proc/bad_nested_comment()\n    CHECK_EQ(1, 1)\n/* outer\n/* inner\n*/\n*/\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Ambiguous column-one comment"):
+                report.build_standalone(
+                    "bad/nested_comment",
+                    "tests/bad_nested_comment.dm#L1",
+                    {"proc": "/proc/bad_nested_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_inline_block_comment.dm").write_text(
+                "/proc/bad_dir_inline_block_comment()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650 /* outer\ntext\n*/\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_inline_block_comment",
+                    "tests/bad_dir_inline_block_comment.dm#L1",
+                    {"proc": "/proc/bad_dir_inline_block_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_inline_block_comment_bare.dm").write_text(
+                "/proc/bad_dir_inline_block_comment_bare()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650 /* outer\ntext\n*/\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_inline_block_comment_bare",
+                    "tests/bad_dir_inline_block_comment_bare.dm#L1",
+                    {"proc": "/proc/bad_dir_inline_block_comment_bare", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_disabled_decl.dm").write_text(
+                '/proc/bad_disabled_decl()\n    CHECK_EQ(1, 1)\n#if 0\n/proc/old()\n    return\n#endif\n    CHECK_EQ("c" in items, 0)\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/disabled_decl",
+                    "tests/bad_disabled_decl.dm#L1",
+                    {"proc": "/proc/bad_disabled_decl", "deps": ()},
+                    root,
+                )
+            (root / "tests/ok_commented_decl_in_body.dm").write_text(
+                '/proc/ok_commented_decl_in_body()\n    CHECK_EQ(1, 1)\n    /* outer\n/* nested */\n/proc/old()\n*/\n    CHECK_EQ("c" in items, 0)\n/proc/after()\n    CHECK_EQ(9, 9)\n',
+                encoding="utf-8",
+            )
+            commented_src = report.build_standalone(
+                "ok/commented_decl",
+                "tests/ok_commented_decl_in_body.dm#L1",
+                {"proc": "/proc/ok_commented_decl_in_body", "deps": ()},
+                root,
+            )
+            self.assertIn('CHECK_EQ("c" in items, 0)', commented_src)
+            self.assertNotIn("CHECK_EQ(9, 9)", commented_src)
+            (root / "tests/ok_multiline_string_decl.dm").write_text(
+                '/proc/ok_multiline_string_decl()\n    var/s = {"\n/proc/old()\n"}\n    CHECK_EQ(length(s), 13)\n/proc/after()\n    CHECK_EQ(9, 9)\n',
+                encoding="utf-8",
+            )
+            ml_src = report.build_standalone(
+                "ok/multiline_string_decl",
+                "tests/ok_multiline_string_decl.dm#L1",
+                {"proc": "/proc/ok_multiline_string_decl", "deps": ()},
+                root,
+            )
+            self.assertIn("CHECK_EQ(length(s), 13)", ml_src)
+            self.assertNotIn("CHECK_EQ(9, 9)", ml_src)
+            (root / "tests/ok_after_if_block_decl.dm").write_text(
+                "/proc/ok_after_if_block_decl()\n    CHECK_EQ(1, 1)\n#if DM_VERSION >= 516\n/proc/other()\n    CHECK_EQ(2, 2)\n#endif\n/proc/third()\n    CHECK_EQ(3, 3)\n",
+                encoding="utf-8",
+            )
+            after_if_src = report.build_standalone(
+                "ok/after_if_block",
+                "tests/ok_after_if_block_decl.dm#L1",
+                {"proc": "/proc/ok_after_if_block_decl", "deps": ()},
+                root,
+            )
+            self.assertIn("CHECK_EQ(1, 1)", after_if_src)
+            self.assertNotIn("CHECK_EQ(2, 2)", after_if_src)
+            (root / "tests/ok_after_endif_comment.dm").write_text(
+                "#if DM_BUILD >= 1650\n/proc/ok_after_endif_comment()\n    CHECK_EQ(1, 1)\n#endif\n// next section\n/* a */ /* b */\n/* outer\n/* inner\n*/\n*/\n/proc/other()\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            ok_source = report.build_standalone(
+                "ok/after_endif",
+                "tests/ok_after_endif_comment.dm#L2",
+                {"proc": "/proc/ok_after_endif_comment", "deps": ()},
+                root,
+            )
+            self.assertIn("CHECK_EQ(1, 1)", ok_source)
+            self.assertNotIn("CHECK_EQ(2, 2)", ok_source)
+            (root / "tests/bad_world.dm").write_text(
+                "/proc/bad_world()\n    CHECK_EQ(world.maxx, 1)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Disallowed global/world"):
+                report.build_standalone("bad/world", "tests/bad_world.dm#L1", {"proc": "/proc/bad_world", "deps": ()}, root)
+
+    def test_standalone_escaping_and_old_report_compat(self):
+        tricky = 'world.log << "</script><!-- é \\a [thing] & 1 < 2 && 2 > 1"\n'
+        cases = {
+            "example": dict(id="example", suite="main", file="tests/example.dm#L1", refs=[], bugs=[], standalone=tricky),
+            "legacy": dict(id="legacy", suite="main", file="tests/example.dm#L1", refs=[], bugs=[]),
+        }
+        data, _ = report.assemble(cases, [log("516.1693", name="example"), log("516.1693", name="legacy")])
+        with tempfile.TemporaryDirectory() as folder:
+            html = Path(folder) / "report.html"
+            report.write_report(data, html)
+            text = html.read_text(encoding="utf-8")
+            payload = text.split('type="application/json">')[1].split("</script>")[0]
+            self.assertNotIn("</script>", payload)
+            parsed = json.loads(payload)
+            by_id = {c["id"]: c for c in parsed["cases"]}
+            self.assertEqual(by_id["example"]["standalone"], tricky)
+            self.assertNotIn("standalone", by_id["legacy"])
+
     def test_links(self):
         cases = report.catalog()
         self.assertFalse(report.lookup("topics.tsv").keys() - cases.keys())

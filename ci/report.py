@@ -38,6 +38,340 @@ NOTES = {
     "compiler/diagnostic/parent": "The compiler emits an unexpected empty_parent warning.",
     "flow/labels/while": "DreamMaker rejects continue to the inner loop label on 516.1690 through 516.1692.",
 }
+STANDALONE = {
+    "alist/subtract/self": {
+        "proc": "/proc/test_alist_subtract_self",
+        "deps": (),
+    },
+    "text/article/gender": {
+        "proc": "/proc/test_text_article_gender",
+        "deps": ("/datum/noun",),
+    },
+}
+STANDALONE_MACROS = {"CHECK_EQ", "CHECK_VALUE", "CHECK_CALL"}
+
+
+def _scan_line(line, comment_depth=0, ml_string=None, in_directive=False):
+    pos = 0
+    n = len(line)
+    kind = "directive" if in_directive else "empty"
+    directive_name = None
+    saw_comment = comment_depth > 0
+    saw_comment_before_code = False
+    continuing_directive = in_directive
+    saw_line_comment = False
+    last_code_ch = None
+    in_raw_str = False
+    str_stack = []
+
+    while pos < n:
+        if comment_depth > 0:
+            open_i = line.find("/*", pos)
+            close_i = line.find("*/", pos)
+            if open_i != -1 and (close_i == -1 or open_i < close_i):
+                comment_depth += 1
+                pos = open_i + 2
+            elif close_i != -1:
+                comment_depth -= 1
+                pos = close_i + 2
+            else:
+                pos = n
+                break
+            continue
+
+        if ml_string is not None:
+            kind = "code"
+            if ml_string == '@{"':
+                end_i = line.find('"}', pos)
+                if end_i == -1:
+                    pos = n
+                    break
+                ml_string = None
+                last_code_ch = "}"
+                pos = end_i + 2
+                continue
+            ch = line[pos]
+            if ch == "\\" and pos + 1 < n:
+                last_code_ch = line[pos + 1]
+                pos += 2
+                continue
+            if line.startswith('"}', pos):
+                ml_string = None
+                last_code_ch = "}"
+                pos += 2
+                continue
+            last_code_ch = ch
+            pos += 1
+            continue
+
+        if in_raw_str:
+            end_i = line.find('"', pos)
+            if end_i == -1:
+                pos = n
+                break
+            in_raw_str = False
+            last_code_ch = '"'
+            pos = end_i + 1
+            continue
+
+        if str_stack and str_stack[-1] == 0:
+            ch = line[pos]
+            if ch == "\\" and pos + 1 < n:
+                last_code_ch = line[pos + 1]
+                pos += 2
+                continue
+            if ch == '"':
+                str_stack.pop()
+                last_code_ch = '"'
+                pos += 1
+                continue
+            if ch == "[":
+                str_stack[-1] = 1
+                last_code_ch = "["
+                pos += 1
+                continue
+            last_code_ch = ch
+            pos += 1
+            continue
+
+        ch = line[pos]
+        if ch.isspace():
+            pos += 1
+            continue
+        if line.startswith("//", pos):
+            saw_line_comment = True
+            pos = n
+            break
+        if line.startswith("/*", pos):
+            saw_comment = True
+            comment_depth = 1
+            pos += 2
+            continue
+        if kind == "empty" and ch == "#" and not saw_comment and not str_stack:
+            kind = "directive"
+            continuing_directive = True
+            m = re.match(r"#\s*([A-Za-z_]\w*)", line[pos:])
+            directive_name = m.group(1) if m else ""
+            last_code_ch = line[pos + (m.end() if m else 1) - 1]
+            pos += m.end() if m else 1
+            continue
+        if kind == "empty":
+            kind = "code"
+            if saw_comment:
+                saw_comment_before_code = True
+        if line.startswith('@{"', pos):
+            ml_string = '@{"'
+            last_code_ch = '"'
+            pos += 3
+            continue
+        if line.startswith('{"', pos):
+            ml_string = '{"'
+            last_code_ch = '"'
+            pos += 2
+            continue
+        if line.startswith('@"', pos):
+            in_raw_str = True
+            last_code_ch = '"'
+            pos += 2
+            continue
+        if ch == '"':
+            str_stack.append(0)
+            last_code_ch = '"'
+            pos += 1
+            continue
+        if str_stack:
+            if ch == "[":
+                str_stack[-1] += 1
+            elif ch == "]":
+                str_stack[-1] -= 1
+        last_code_ch = ch
+        pos += 1
+
+    next_directive = (
+        continuing_directive
+        and comment_depth == 0
+        and ml_string is None
+        and not saw_line_comment
+        and last_code_ch == "\\"
+    )
+    return comment_depth, ml_string, next_directive, kind, directive_name, saw_comment_before_code
+
+
+def _is_top_level_decl(line):
+    return line.startswith("var/") or (line.startswith("/") and not line.startswith(("//", "/*")))
+
+
+def _probe_after_block(lines, start_idx, header, path):
+    idx = start_idx
+    comment_depth = 0
+    ml_string = None
+    in_directive = False
+    branch_decl_stack = []
+    saw_directive = False
+
+    def fail():
+        if saw_directive or lines[start_idx].startswith("#"):
+            raise ValueError(f"Preprocessor directive not allowed in standalone block {header} ({path})")
+        raise ValueError(f"Ambiguous column-one comment continuation in standalone block {header} ({path})")
+
+    while idx < len(lines):
+        line = lines[idx]
+        prev_open = comment_depth > 0 or ml_string is not None or in_directive
+        comment_depth, ml_string, in_directive, kind, directive_name, saw_comment_before_code = _scan_line(
+            line, comment_depth, ml_string, in_directive
+        )
+        if prev_open:
+            if kind == "code" and saw_comment_before_code and (not branch_decl_stack or not branch_decl_stack[-1]):
+                fail()
+            idx += 1
+            continue
+        if kind == "empty":
+            idx += 1
+            continue
+        if kind == "directive":
+            saw_directive = True
+            if directive_name in ("if", "ifdef", "ifndef"):
+                branch_decl_stack.append(branch_decl_stack[-1] if branch_decl_stack else False)
+            elif directive_name in ("else", "elif"):
+                if branch_decl_stack:
+                    branch_decl_stack[-1] = branch_decl_stack[-2] if len(branch_decl_stack) > 1 else False
+            elif directive_name == "endif":
+                if branch_decl_stack:
+                    branch_decl_stack.pop()
+            idx += 1
+            continue
+        if saw_comment_before_code:
+            if not branch_decl_stack or not branch_decl_stack[-1]:
+                fail()
+            idx += 1
+            continue
+        if not branch_decl_stack:
+            if line[0].isspace() or not _is_top_level_decl(line):
+                fail()
+            return
+        if not branch_decl_stack[-1]:
+            if line[0].isspace() or not _is_top_level_decl(line):
+                fail()
+            branch_decl_stack[-1] = True
+        idx += 1
+
+    if comment_depth > 0 or ml_string is not None or in_directive or branch_decl_stack:
+        fail()
+
+
+def extract_dm_block(source, header, path):
+    lines = source.splitlines()
+    if header.startswith("/proc/"):
+        starts = [i for i, line in enumerate(lines) if line.startswith(header + "(")]
+    else:
+        starts = [i for i, line in enumerate(lines) if line.rstrip() == header]
+    if len(starts) != 1:
+        raise ValueError(f"Expected 1 definition of {header} in {path}, found {len(starts)}")
+    start = starts[0]
+    comment_depth, ml_string, in_directive, *_ = _scan_line(lines[start])
+    end = start + 1
+    while end < len(lines):
+        line = lines[end]
+        if comment_depth > 0 or ml_string is not None or in_directive:
+            comment_depth, ml_string, in_directive, *_ = _scan_line(line, comment_depth, ml_string, in_directive)
+            end += 1
+            continue
+        if line and not line[0].isspace():
+            if line.startswith(("#", "//", "/*")):
+                # A directive or column-one comment followed by indented lines or non-declaration
+                # text means extraction could silently omit checks from the proc/type body.
+                _probe_after_block(lines, end, header, path)
+            elif not _is_top_level_decl(line):
+                raise ValueError(f"Ambiguous column-one continuation in standalone block {header} ({path})")
+            break
+        comment_depth, ml_string, in_directive, kind, *_ = _scan_line(line)
+        if kind == "directive":
+            raise ValueError(f"Preprocessor directive not allowed in standalone block {header} ({path})")
+        end += 1
+    if comment_depth > 0 or ml_string is not None or in_directive:
+        raise ValueError(f"Unclosed comment or multiline string in standalone block {header} ({path})")
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    block_lines = lines[start:end]
+    if len(block_lines) < 2:
+        raise ValueError(f"Empty standalone block {header} ({path})")
+    for line in block_lines:
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            raise ValueError(f"Preprocessor directive not allowed in standalone block {header} ({path})")
+    return "\n".join(block_lines)
+
+
+def build_standalone(case_id, rel_file, spec, root=ROOT):
+    path = root / rel_file.split("#", 1)[0]
+    source = path.read_text(encoding="utf-8")
+    blocks = [extract_dm_block(source, dep, path) for dep in spec["deps"]]
+    proc_block = extract_dm_block(source, spec["proc"], path)
+    blocks.append(proc_block)
+    combined = "\n\n".join(blocks)
+    used_checks = set(re.findall(r"\bCHECK_[A-Z_]+\b", combined))
+    unsupported_checks = used_checks - STANDALONE_MACROS
+    if unsupported_checks:
+        raise ValueError(f"Unsupported assertion macros in standalone {case_id}: {sorted(unsupported_checks)}")
+    if re.search(r"\b(?:global|world|known_failures)\b", combined):
+        raise ValueError(f"Disallowed global/world reference in standalone {case_id}")
+    proc_name = spec["proc"].removeprefix("/proc/")
+    parts = [
+        f"// Standalone reproduction for {case_id}",
+        "// Save as repro.dme, then run:",
+        "//   DreamMaker repro.dme",
+        "//   DreamDaemon repro.dmb -close -invisible -safe",
+        "",
+    ]
+    if "CHECK_EQ" in used_checks or "CHECK_VALUE" in used_checks or "CHECK_CALL" in used_checks:
+        parts.append("#define CHECK_EQ(actual, expected) nt_check(actual, expected, #actual)")
+    if "CHECK_VALUE" in used_checks:
+        parts.append("#define CHECK_VALUE(actual, expected) if(1) { try { nt_check(actual, expected, #actual) } catch(var/exception/nt_e) { nt_err(nt_e) } }")
+    if "CHECK_CALL" in used_checks:
+        parts.append("#define CHECK_CALL(action) if(1) { try { action; nt_check(1, 1, #action) } catch(var/exception/nt_e) { nt_err(nt_e) } }")
+    parts.extend([
+        "",
+        "var/nt_failed = 0",
+        "",
+        "/proc/nt_val(v)",
+        "    if(isnull(v))",
+        '        return "null"',
+        "    if(istext(v))",
+        "        return json_encode(v)",
+        "    if(isnum(v))",
+        "        return num2text(v, 12)",
+        "    if(islist(v))",
+        '        return "list([length(v)])"',
+        '    return "[v]"',
+        "",
+        "/proc/nt_check(actual, expected, expr)",
+        "    if(isnull(actual) == isnull(expected) && isnum(actual) == isnum(expected) && istext(actual) == istext(expected) && actual == expected)",
+        "        return",
+        "    nt_failed++",
+        '    world.log << "FAIL  [expr] expected [nt_val(expected)] got [nt_val(actual)]"',
+    ])
+    if "CHECK_VALUE" in used_checks or "CHECK_CALL" in used_checks:
+        parts.extend([
+            "",
+            "/proc/nt_err(exception/e)",
+            "    nt_failed++",
+            '    world.log << "ERROR  [trimtext(e.name)]"',
+        ])
+    parts.extend([
+        "",
+        combined,
+        "",
+        "/world/New()",
+        '    world.log << "DM [DM_VERSION].[DM_BUILD]  DD [world.byond_version].[world.byond_build]  [world.system_type]"',
+        "    try",
+        f"        {proc_name}()",
+        "    catch(var/exception/e)",
+        "        nt_failed++",
+        '        world.log << "ERROR  [trimtext(e.name)]"',
+        '    world.log << (nt_failed ? "RESULT FAIL" : "RESULT PASS")',
+        "    del(world)",
+    ])
+    return "\n".join(parts) + "\n"
 
 
 REPORT_ID = re.compile(r"^\d{5,}$")
@@ -146,6 +480,10 @@ def catalog():
             else:
                 file = f"isolated/{suite}.sh"
             add(name, suite, file, dm_reports(args, path))
+            if name in STANDALONE:
+                if STANDALONE[name]["proc"] != proc:
+                    raise ValueError(f"Standalone proc mismatch for {name}: expected {STANDALONE[name]['proc']}, registered {proc}")
+                cases[name]["standalone"] = build_standalone(name, file, STANDALONE[name], ROOT)
 
     for suite in ("diagnostics", "logging", "progress"):
         script = f"isolated/{suite}.sh"
@@ -169,6 +507,9 @@ def catalog():
     missing = {n for case in cases.values() for n in case["bugs"]} - lookup("reports.tsv").keys()
     if missing:
         raise ValueError(f"Missing report titles: {sorted(missing)}")
+    stale_standalone = STANDALONE.keys() - cases.keys()
+    if stale_standalone:
+        raise ValueError(f"Unknown standalone cases: {sorted(stale_standalone)}")
     return cases
 
 

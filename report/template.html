@@ -127,6 +127,10 @@ dialog::backdrop{background:#08112468}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);font-size:12px;padding:12px;margin:8px 0;line-height:1.65;border-radius:7px}
 .command{margin:8px 0;background:var(--soft);border-radius:7px;padding:8px 8px 8px 12px}
 .command code{white-space:pre-wrap;min-width:0;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.standalone{margin:8px 0;background:var(--soft);border-radius:7px;padding:8px 8px 8px 12px}
+.standalone summary{cursor:pointer;list-style:none;font-size:12px;font-weight:550}
+.standalone summary::-webkit-details-marker{display:none}
+.standalone pre{margin:8px 0 0;padding:8px 0 0;background:none;border-top:1px solid var(--line);font-size:11.5px;line-height:1.5}
 .links{font-size:13px;display:grid;gap:7px}
 .links a{width:fit-content;max-width:100%}
 .links .mono{font-size:12px}
@@ -900,6 +904,28 @@ function directCommand(c,version){
  lines.push(dm+' '+world+'.dme',dd+' '+world+'.dmb -close -invisible -safe -ip 127.0.0.1 -params "'+params+'"');
  return lines.join('\n');
 }
+function standaloneEl(text){
+ const code=el('code',null,text);
+ const copy=el('button',{type:'button',class:'copy','aria-label':'Copy standalone DM'},'Copy standalone DM');
+ const details=el('details',{class:'standalone'},
+  el('summary',{class:'flex apart'},el('span',null,'Standalone DM'),copy),
+  el('pre',null,code)
+ );
+ copy.onclick=async e=>{
+  e.preventDefault();
+  e.stopPropagation();
+  try{await navigator.clipboard.writeText(text);copy.textContent='Copied'}
+  catch{
+   details.open=true;
+   const range=document.createRange();
+   range.selectNodeContents(code);
+   getSelection().removeAllRanges();
+   getSelection().addRange(range);
+   copy.textContent='Selected';
+  }
+ };
+ return details;
+}
 function commandRows(c,i){
  if(!run(c.runs[i]))return [];
  const version=V[i];
@@ -922,6 +948,7 @@ function commandRows(c,i){
   if(version==='516.1665')rows.push(el('p',null,'Read naptime.log for the result.'));
  }
  rows.push(commandEl(helperCommand(c,version),'helper command'));
+ if(version!=='516.1665'&&typeof c.standalone==='string'&&c.standalone)rows.push(standaloneEl(c.standalone));
  return rows;
 }
 function buildChip(idx){
