@@ -45,6 +45,12 @@
         if("appearance/copy/release")
             if(DM_BUILD < 1690)
                 return list("refcount(look) - n expected 0 got 1")
+        if("appearance/copy/release_sources")
+            if(DM_BUILD < 1690)
+                return list(\
+                    "refcount(img_look) - img_n expected 0 got 1",\
+                    "refcount(raw_look) - raw_n expected 0 got 1",\
+                    "refcount(ma_look) - ma_n expected 0 got 1")
         if("appearance/filters/copy")
             if(DM_BUILD >= 1648 && DM_BUILD < 1652)
                 return list(\
@@ -61,9 +67,20 @@
                     "m.filters\[\"b\"]:size expected 2 got 3")
             if(DM_BUILD < 1693)
                 return list("length(m.filters) expected 1 got 2")
+        if("appearance/filters/replace_type")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1689)
+                return list(\
+                    "length(o.filters) expected 3 got 4",\
+                    "middle_count expected 1 got 2")
         if("appearance/image/offsets")
             if(DM_BUILD < 1652)
                 return list("i.pixel_w expected 128 got 0")
+        if("appearance/image/offsets_named")
+            if(DM_BUILD < 1652)
+                return list(\
+                    "both.pixel_w expected 128 got 0",\
+                    "w_only.pixel_z expected 0 got 128",\
+                    "w_only.pixel_w expected 128 got 0")
         if("appearance/image/vars_pixloc")
             if(DM_BUILD == 1660 && world.system_type == "MS Windows")
                 return list("\"icon_state\" in img.vars expected 1 got 0")
@@ -808,6 +825,11 @@
                 return list(\
                     "4294967296 expected 4294967296 got 2147483648",\
                     "-4294967296 expected -4294967296 got -2147483648")
+        if("math/literals/large_member")
+            if(DM_BUILD < 1644)
+                return list(\
+                    "holder.as_int expected 6.0000001065e+12 got 2147483648",\
+                    "holder.as_int > 2 ** 31 expected 1 got 0")
         if("math/matrix/constructors")
             if(DM_BUILD == 1674)
                 return list("r ~= r_ref expected 1 got 0")
@@ -890,6 +912,25 @@
                     "o.dir expected 5 got 2")
             if(DM_BUILD >= 1650 && DM_BUILD < 1660)
                 return list("o.dir expected 5 got 10")
+        if("movement/vector/step_direction")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1650)
+                return list(\
+                    "o.dir expected 5 got 2",\
+                    "o.dir expected 5 got 4",\
+                    "o.dir expected 5 got 4",\
+                    "o.dir expected 5 got 1",\
+                    "o.dir expected 5 got 1",\
+                    "o.dir expected 5 got 4")
+            if(DM_BUILD >= 1650 && DM_BUILD < 1660)
+                return list(\
+                    "o.dir expected 5 got 8",\
+                    "o.dir expected 5 got 2",\
+                    "o.dir expected 5 got 8")
+        if("movement/vector/walk_direction")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1650)
+                return list("bad_dirs expected 0 got 3")
+            if(DM_BUILD >= 1650 && DM_BUILD < 1660)
+                return list("bad_dirs expected 0 got 2")
         if("operators/assign/shift")
             if(DM_BUILD < 1690)
                 return list(\
@@ -949,6 +990,20 @@
                 return list(\
                     "refcount(a) - before_a expected 0 got 3",\
                     "refcount(b) - before_b expected 0 got 3")
+        if("operators/io/infix_error_release")
+            if(DM_BUILD == 1665)
+                return list(\
+                    "caught expected 3 got 0",\
+                    "refcount(sink) - before_sink expected 0 got 3")
+            if(DM_BUILD >= 1652 && DM_BUILD < 1690)
+                return list(\
+                    "uncaught bad output value",\
+                    "uncaught bad output value",\
+                    "uncaught bad output value",\
+                    "caught expected 3 got 0",\
+                    "refcount(sink) - before_sink expected 0 got 3")
+            if(DM_BUILD >= 1690 && DM_BUILD < 1693)
+                return list("refcount(sink) - before_sink expected 0 got 3")
         if("operators/output/value_error")
             if(DM_BUILD == 1665)
                 return list("message expected \"bad output value\" got null")
@@ -1551,6 +1606,9 @@
         if("savefile/default")
             if(DM_BUILD < 1674)
                 return list("result.unchanged expected \"default\" got null")
+        if("savefile/default/null_vs_missing")
+            if(DM_BUILD < 1674)
+                return list("result.unchanged expected \"default\" got null")
         if("savefile/dir/mutations")
             if(DM_BUILD >= 1674 && DM_BUILD < 1680)
                 return list(\
@@ -1573,6 +1631,14 @@
                 "istype(fr, /vector) expected 1 got 0",\
                 "fr.x expected 0.75 got -30.25",\
                 "fr.y expected 0.25 got -30.75")
+        if("spatial/query/release_range")
+            return list("refcount(subject) - base expected 0 got 1")
+        if("spatial/query/release_subtract_loop")
+            return list("refcount(subject) - base expected 0 got 1")
+        if("spatial/query/release_view")
+            return list("refcount(subject) - base expected 0 got 1")
+        if("spatial/query/release_viewers")
+            return list("refcount(subject) - base expected 0 got 1")
         if("spatial/vector/movement")
             if(DM_BUILD < 1650)
                 return list(\
@@ -1676,6 +1742,11 @@
                 return list("bad vector string")
         if("vector/turn")
             return list("copy.y expected 2 got -2", "v.y expected -2 got 2")
+        if("vector/write_compound")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1665)
+                return list(\
+                    "bad vector size",\
+                    "bad vector size")
         if("world/defaults")
             return list("world.sleep_offline expected 0 got 1")
         if("vector/write")

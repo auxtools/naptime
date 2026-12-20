@@ -5,6 +5,8 @@ var/outputs = 0
 /proc/known_failures(id)
     if(id == "operators/output/release" && DM_BUILD < 1689)
         return list("refcount(value) - n expected 0 got 1")
+    if(id == "operators/output/release_sound" && DM_BUILD < 1689)
+        return list("refcount(value) - n expected 0 got 1")
     if(id == "operators/output/resource_error" && DM_BUILD < 1693)
         return list("refcount(target) - before expected 0 got 1")
     return null
@@ -17,9 +19,11 @@ var/outputs = 0
 
 /mob/sink
     var/count = 0
+    var/last_value
 
     proc/operator<<(value, target)
         count++
+        last_value = "[value]"
         if(istype(value, /datum))
             ..()
         return value
@@ -29,16 +33,22 @@ var/outputs = 0
     test("operators/output/fallback", /proc/check_fallback)
 #if DM_BUILD >= 1652
     test("operators/output/return", /proc/check_return, 2961383)
+    test("operators/output/return_explicit", /proc/check_return_explicit, 2961383)
     test("operators/output/release", /proc/check_release, 2992664)
+    test("operators/output/release_sound", /proc/check_release_sound, 2992664)
 #else
     skip("operators/output/return", "unsafe output overload before 516.1652", 2961383)
+    skip("operators/output/return_explicit", "unsafe output overload before 516.1652", 2961383)
     skip("operators/output/release", "unsafe output overload before 516.1652", 2992664)
+    skip("operators/output/release_sound", "unsafe output overload before 516.1652", 2992664)
 #endif
     test("operators/output/resource_error", /proc/check_resource_error, 2993781)
 #if DM_BUILD >= 1693
     test("operators/input/overload", /proc/check_input_overload, 2993733)
+    test("operators/input/fallback_release", /proc/check_input_fallback_release, 2992664)
 #else
     skip("operators/input/overload", "input overload can crash before 516.1693", 2993733)
+    skip("operators/input/fallback_release", "input overload can crash before 516.1693", 2992664)
 #endif
     finish()
     del(world)
@@ -58,9 +68,31 @@ var/outputs = 0
     CHECK_EQ(m.count, 10)
     del m
 
+/proc/check_return_explicit()
+    var/mob/sink/m = new
+    var/loops = 0
+    for(var/i in 1 to 10)
+        m << output("Iteration [i]", "announce")
+        loops++
+    CHECK_EQ(loops, 10)
+    CHECK_EQ(m.count, 10)
+    CHECK_EQ(m.last_value, "Iteration 10")
+    if(DM_BUILD >= 1689)
+        del m
+
 /proc/check_release()
     var/mob/sink/m = new
     var/datum/value = new
+    var/n = refcount(value)
+    m << value
+    CHECK_EQ(m.count, 1)
+    CHECK_EQ(refcount(value) - n, 0)
+    if(DM_BUILD >= 1689)
+        del m
+
+/proc/check_release_sound()
+    var/mob/sink/m = new
+    var/sound/value = sound(null)
     var/n = refcount(value)
     m << value
     CHECK_EQ(m.count, 1)
@@ -100,4 +132,37 @@ var/outputs = 0
     CHECK_EQ(value, "x")
     CHECK_EQ(values.len, 1000)
     CHECK_EQ(values[1000], "s1000")
+
+/datum/input_fallback_wrap
+    var/savefile/sf
+    var/calls = 0
+
+    proc/operator>>(value, source)
+        calls++
+        return ..(value, sf)
+
+/proc/check_input_fallback_release()
+    var/path = "naptime-in-fb-[world.process].sav"
+    var/savefile/sf = new(path)
+    sf["k"] << "hello_sf"
+    sf.cd = "/k"
+    var/datum/input_fallback_wrap/wrap = new
+    wrap.sf = sf
+    var/datum/held = new
+    var/before_wrap = refcount(wrap)
+    var/before_held = refcount(held)
+    var/out = held
+    var/err = null
+    try
+        wrap >> out
+    catch(var/exception/e)
+        err = trimtext(e.name)
+    CHECK_EQ(wrap.calls, 1)
+    CHECK_EQ(err, null)
+    CHECK_EQ(out, "hello_sf")
+    CHECK_EQ(refcount(wrap) - before_wrap, 0)
+    CHECK_EQ(refcount(held) - before_held, 0)
+    wrap.sf = null
+    del sf
+    fdel(path)
 #endif

@@ -3,6 +3,18 @@
     test("calls/arglist/new", /proc/test_calls_arglist_new, 2988770)
     test("calls/arglist/release", /proc/test_calls_arglist_release, 2993499)
     test("appearance/copy/release", /proc/test_appearance_copy_release, 2992948)
+    test("appearance/copy/release_sources", /proc/test_appearance_copy_release_sources, 2992948)
+    test("lists/cut/append_by_len_release", /proc/test_lists_cut_append_by_len_release, 1983385)
+    test("calls/arguments/named_zero_arg", /proc/test_calls_arguments_named_zero_arg, 1500172)
+    test("spatial/query/release_range", /proc/test_spatial_query_release_range, 2842295)
+    test("spatial/query/release_view", /proc/test_spatial_query_release_view, 2842295)
+    test("spatial/query/release_viewers", /proc/test_spatial_query_release_viewers, 2842295)
+    test("spatial/query/release_subtract_loop", /proc/test_spatial_query_release_subtract_loop, 2842295)
+#if DM_BUILD != 1678
+    test("objects/delete/assoc_list", /proc/test_objects_delete_assoc_list, 2985920)
+#else
+    skip("objects/delete/assoc_list", "deleting an associative list key or value can crash on 516.1678", 2985920)
+#endif
 #if DM_BUILD >= 1653
     test("appearance/animate/command_single", /proc/test_appearance_animate_command_single)
 #else
@@ -70,6 +82,152 @@
     new /mutable_appearance(source)
     CHECK_EQ(refcount(look) - n, 0)
     del source
+
+/proc/test_appearance_copy_release_sources()
+    var/image/img = new
+    img.icon_state = "img_body"
+    var/img_look = img.appearance
+    var/img_n = refcount(img_look)
+    new /mutable_appearance(img)
+    CHECK_EQ(refcount(img_look) - img_n, 0)
+
+    var/obj/raw_src = new
+    raw_src.icon_state = "raw_body"
+    var/raw_look = raw_src.appearance
+    var/raw_n = refcount(raw_look)
+    new /mutable_appearance(raw_look)
+    CHECK_EQ(refcount(raw_look) - raw_n, 0)
+    del raw_src
+
+    var/mutable_appearance/ma = new
+    ma.icon_state = "ma_body"
+    var/ma_look = ma.appearance
+    var/ma_n = refcount(ma_look)
+    new /mutable_appearance(ma)
+    CHECK_EQ(refcount(ma_look) - ma_n, 0)
+
+#if DM_BUILD != 1678
+/proc/test_objects_delete_assoc_list()
+    var/datum/key_del = new
+    var/datum/val_del = new
+    var/datum/kept = new
+    var/list/assoc = list()
+    assoc[key_del] = "removed_key"
+    assoc["val_slot"] = val_del
+    assoc[kept] = "still_here"
+    CHECK_EQ(assoc[key_del], "removed_key")
+    CHECK_EQ(assoc["val_slot"], val_del)
+    CHECK_EQ(assoc[kept], "still_here")
+    del key_del
+    del val_del
+    CHECK_EQ(assoc[kept], "still_here")
+    CHECK_EQ("val_slot" in assoc, 1)
+    CHECK_EQ(assoc["val_slot"], null)
+    CHECK_EQ(kept in assoc, 1)
+#endif
+
+/proc/test_lists_cut_append_by_len_release()
+    var/datum/item = new
+    var/n_item = refcount(item)
+    var/list/sub = list("tag")
+    var/n_sub = refcount(sub)
+    var/list/queue = list()
+    for(var/round = 1 to 2)
+        for(var/i = 1 to 20)
+            queue[++queue.len] = item
+            queue[++queue.len] = sub
+        CHECK_EQ(queue.len, 40)
+        CHECK_EQ(queue[39], item)
+        CHECK_EQ(queue[40], sub)
+        for(var/j = 1 to 40)
+            if(!queue.len)
+                break
+            queue.Cut(1, 2)
+        CHECK_EQ(queue.len, 0)
+    CHECK_EQ(refcount(item) - n_item, 0)
+    CHECK_EQ(refcount(sub) - n_sub, 0)
+
+/datum/named_zero_arg_target
+    proc/no_args()
+        return "ok"
+
+/proc/test_calls_arguments_named_zero_arg()
+    var/datum/named_zero_arg_target/target = new
+    var/caught = 0
+    for(var/i = 1 to 4)
+        try
+            target.no_args(extra = i)
+        catch(var/exception/e)
+            caught += (findtext(e.name, "bad arg") > 0)
+    CHECK_EQ(caught, 4)
+    CHECK_EQ(target.no_args(), "ok")
+
+/proc/spatial_query_noop_local(turf/center, atom/movable/target)
+    var/list/l = list(target)
+    return (target in l)
+
+/proc/spatial_query_range_local(turf/center, obj/target)
+    var/list/l = range(1, center)
+    return (target in l)
+
+/proc/spatial_query_view_local(turf/center, obj/target)
+    var/list/l = view(1, center)
+    return (target in l)
+
+/proc/spatial_query_viewers_local(turf/center, mob/target)
+    var/list/l = viewers(1, center)
+    return (target in l)
+
+/proc/spatial_query_view_subtract_loop(turf/center, obj/target)
+    var/seen = 0
+    for(var/obj/o in view(1, center) - center)
+        if(o == target)
+            seen = 1
+    return seen
+
+/proc/test_spatial_query_release_range()
+    var/turf/c = locate(2, 2, 1)
+    var/obj/subject = new(c)
+    var/base = refcount(subject)
+    CHECK_EQ(spatial_query_noop_local(c, subject), 1)
+    var/control_delta = refcount(subject) - base
+    CHECK_EQ(control_delta, 0)
+    CHECK_EQ(spatial_query_range_local(c, subject), 1)
+    CHECK_EQ(refcount(subject) - base, 0)
+    del subject
+
+/proc/test_spatial_query_release_view()
+    var/turf/c = locate(2, 2, 1)
+    var/obj/subject = new(c)
+    var/base = refcount(subject)
+    CHECK_EQ(spatial_query_noop_local(c, subject), 1)
+    var/control_delta = refcount(subject) - base
+    CHECK_EQ(control_delta, 0)
+    CHECK_EQ(spatial_query_view_local(c, subject), 1)
+    CHECK_EQ(refcount(subject) - base, 0)
+    del subject
+
+/proc/test_spatial_query_release_viewers()
+    var/turf/c = locate(2, 2, 1)
+    var/mob/subject = new(c)
+    var/base = refcount(subject)
+    CHECK_EQ(spatial_query_noop_local(c, subject), 1)
+    var/control_delta = refcount(subject) - base
+    CHECK_EQ(control_delta, 0)
+    CHECK_EQ(spatial_query_viewers_local(c, subject), 1)
+    CHECK_EQ(refcount(subject) - base, 0)
+    del subject
+
+/proc/test_spatial_query_release_subtract_loop()
+    var/turf/c = locate(2, 2, 1)
+    var/obj/subject = new(c)
+    var/base = refcount(subject)
+    CHECK_EQ(spatial_query_noop_local(c, subject), 1)
+    var/control_delta = refcount(subject) - base
+    CHECK_EQ(control_delta, 0)
+    CHECK_EQ(spatial_query_view_subtract_loop(c, subject), 1)
+    CHECK_EQ(refcount(subject) - base, 0)
+    del subject
 
 #if DM_BUILD >= 1653
 /proc/test_appearance_animate_command_single()

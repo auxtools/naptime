@@ -1,5 +1,22 @@
+63738	Cannot use datum members as first argument of call()
+1500172	Dream Deamon crash, proc arguments
+1983385	Two BYOND 'threads' exchanging lots of references to objects through a queue causes bad ref output
+2025680	Altering the color matrix of a plane master results in the plane disappearing
+2152255	Zero-probability entries in pick() crash if they are not first
 2306577	Calling procs from world/Error during stack overflow runtimes causes the proc to never return.
+2369089	DreamDaemon Crash on world/Reboot or /Del
+2385361	Filters crash
+2661447	rgb2num() returns invalid values when converting color spaces
+2816779	max(0,null) is null, max(null,0) is 0
+2818405	calling gradient with only 1 argument causes crash
+2840215	rgb2num doesn't accept nulls
+2842295	Temporary list from a loop statement is kept alive post proc cleanup
+2864591	cos(90) returns a float error
+2910985	Regression: isnum no longer guards NaN
+2918495	Saving a list with "" in it writes it as null
+2945052	Compiled numbers capped at int_max unless explicitly float
 2946444	Initial of proc doesn't always lint on compiletime, and causes a crash when called
+2950020	Excessively high sleeps in a while overflows into a negative bricks the scheduler.
 2954294	Accessing a static var does not consider the variable used
 2955753	"RSC locked" error no longer appears
 2957146	compiler tokenization failure: undefined type path
@@ -105,6 +122,7 @@
 2990089	Preprocessor mangles large macro arguments containing a #X stringify arg
 2990507	values_cut procs leak refs in normal assoc lists
 2990774	Alists hang hardreferences to their keys seemingly forever
+2990844	using vectors as keys doesnt work
 2991029	bad list writes leak refs
 2991326	dreammaker on linux fails to compile any .dme on a filesystem with 64-bit inode numbers
 2991514	call()() to a non-existent global proc leaks arg refs

@@ -62,7 +62,7 @@
     unsupported("math/pixloc/arithmetic", "requires 516")
     unsupported("math/lerp/edges", "requires 516")
 #endif
-    test("math/color/spaces", /proc/ne_color_spaces)
+    test("math/color/spaces", /proc/ne_color_spaces, 2840215)
     test("math/color/gradient_modes", /proc/ne_color_gradient_modes)
     test("math/random/overloads", /proc/ne_random_overloads)
     test("math/random/generator_ops", /proc/ne_generator_ops)

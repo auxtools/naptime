@@ -1,9 +1,9 @@
 /proc/register_language_edges()
 #if DM_BUILD >= 1648
-    test("compiler/pragma/math_precision", /proc/test_le_pragma_math_precision)
+    test("compiler/pragma/math_precision", /proc/test_le_pragma_math_precision, 2864591)
     test("compiler/pragma/syntax_selective", /proc/test_le_pragma_syntax_selective)
 #else
-    unsupported("compiler/pragma/math_precision", "requires 516.1648")
+    unsupported("compiler/pragma/math_precision", "requires 516.1648", 2864591)
     unsupported("compiler/pragma/syntax_selective", "requires 516.1648")
 #endif
 #ifdef HAS_POWER_PRAGMA

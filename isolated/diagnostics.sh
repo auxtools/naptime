@@ -159,6 +159,7 @@ probe cross 1638 '2:error: a.Cross: undefined proc'
 probe loc 1643 '2:error: returna.loc: undefined var'
 probe key 1670 '1:error: list: numbers are not allowed as associative list keys except in alist()' 2981364
 probe divide 1673 '1:error: null: attempted division by zero' 2983436
+probe gradient 1637 '2:error: gradient: expected 2 or more arguments (found 1)' 2818405
 probe void 1682 '5:error: missing expression' 2987326
 probe cli 1682 'DreamMaker [options]' 2987788
 probe css 1637 ''

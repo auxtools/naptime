@@ -1,6 +1,12 @@
 /proc/register_operators()
     test("operators/io/error_arg_release", /proc/test_flatest_io_error_arg_release, 2993734)
+#if DM_BUILD >= 1652
+    test("operators/io/infix_error_release", /proc/test_io_infix_error_release, 2993734)
+#else
+    skip("operators/io/infix_error_release", "unsafe output overload before 516.1652", 2993734)
+#endif
     test("operators/output/value_error", /proc/test_output_value_error, 2993781)
+    test("operators/eval/shortcircuit_counts", /proc/test_eval_shortcircuit_counts)
     test("operators/compare/instance_rhs", /proc/test_fl_compare_instance, list(2983414, 2989336))
     test("operators/assign/shift", /proc/test_shift_assign, 2992876)
     test("operators/compare/equivalence", /proc/test_equivalence, 2992793)
@@ -258,6 +264,48 @@
     CHECK_EQ(refcount(a) - before_a, 0)
     CHECK_EQ(refcount(b) - before_b, 0)
 
+#if DM_BUILD >= 1652
+/datum/flatest_io_writer
+    proc/operator<<(value, target)
+        return ..(world, value)
+
+/proc/test_io_infix_error_release()
+    var/datum/flatest_io_writer/writer = new
+    var/list/sink = list(world.log)
+    var/before_sink = refcount(sink)
+    var/after_first_writer = 0
+    var/caught = 0
+    for(var/i = 1 to 3)
+        try
+            writer << sink
+        catch(var/exception/e)
+            if(trimtext(e.name) == "bad output value")
+                caught++
+        if(i == 1)
+            after_first_writer = refcount(writer)
+    CHECK_EQ(caught, 3)
+    CHECK_EQ(refcount(writer) - after_first_writer, 0)
+    CHECK_EQ(refcount(sink) - before_sink, 0)
+#if DM_BUILD >= 1693
+    var/datum/flatest_io_reader/reader = new
+    var/datum/held = new
+    var/value = held
+    var/before_reader = refcount(reader)
+    var/before_held = refcount(held)
+    var/caught_in = 0
+    for(var/i = 1 to 3)
+        try
+            reader >> value
+        catch(var/exception/e2)
+            if(trimtext(e2.name) == "bad input src")
+                caught_in++
+    CHECK_EQ(caught_in, 3)
+    CHECK_EQ(value, held)
+    CHECK_EQ(refcount(reader) - before_reader, 0)
+    CHECK_EQ(refcount(held) - before_held, 0)
+#endif
+#endif
+
 /proc/test_output_value_error()
     var/list/control_null = list(world.log)
     var/before_null = refcount(control_null)
@@ -288,3 +336,93 @@
         message = trimtext(e.name)
     CHECK_EQ(message, "bad output value")
     CHECK_EQ(refcount(target) - before, 0)
+
+/datum/eval_counter_box
+    var/val = 0
+
+/proc/eval_count_val(list/log, tag, ret)
+    log += tag
+    return ret
+
+/proc/eval_count_box(list/log, tag, datum/eval_counter_box/box)
+    log += tag
+    return box
+
+/proc/eval_count_list(list/log, tag, list/target)
+    log += tag
+    return target
+
+/proc/test_eval_shortcircuit_counts()
+    var/list/log = list()
+    var/zero = 0
+    var/one = 1
+
+    CHECK_EQ(0 && eval_count_val(log, "and_const_f", 9), 0)
+    CHECK_EQ(zero && eval_count_val(log, "and_rt_f", 9), 0)
+    CHECK_EQ(1 && eval_count_val(log, "and_const_t", 7), 7)
+    CHECK_EQ(one && eval_count_val(log, "and_rt_t", 8), 8)
+    CHECK_EQ(log.Join(","), "and_const_t,and_rt_t")
+
+    log.Cut()
+    CHECK_EQ(5 || eval_count_val(log, "or_const_t", 9), 5)
+    var/five = 5
+    CHECK_EQ(five || eval_count_val(log, "or_rt_t", 9), 5)
+    CHECK_EQ(0 || eval_count_val(log, "or_const_f", 11), 11)
+    CHECK_EQ(zero || eval_count_val(log, "or_rt_f", 12), 12)
+    CHECK_EQ(log.Join(","), "or_const_f,or_rt_f")
+
+    log.Cut()
+    CHECK_EQ(1 ? eval_count_val(log, "tc_t", "A") : eval_count_val(log, "tc_f", "B"), "A")
+    CHECK_EQ(0 ? eval_count_val(log, "fc_t", "A") : eval_count_val(log, "fc_f", "B"), "B")
+    CHECK_EQ(one ? eval_count_val(log, "tr_t", "C") : eval_count_val(log, "tr_f", "D"), "C")
+    CHECK_EQ(zero ? eval_count_val(log, "fr_t", "C") : eval_count_val(log, "fr_f", "D"), "D")
+    CHECK_EQ(log.Join(","), "tc_t,fc_f,tr_t,fr_f")
+
+    var/datum/eval_counter_box/b = new
+    b.val = 10
+    log.Cut()
+    eval_count_box(log, "or_skip_recv", b).val ||= eval_count_val(log, "or_skip_rhs", 20)
+    CHECK_EQ(b.val, 10)
+    CHECK_EQ(log.Join(","), "or_skip_recv")
+
+    b.val = 0
+    log.Cut()
+    eval_count_box(log, "or_write_recv", b).val ||= eval_count_val(log, "or_write_rhs", 25)
+    CHECK_EQ(b.val, 25)
+    CHECK_EQ(log.Join(","), "or_write_recv,or_write_rhs")
+
+    log.Cut()
+    eval_count_box(log, "and_write_recv", b).val &&= eval_count_val(log, "and_write_rhs", 30)
+    CHECK_EQ(b.val, 30)
+    CHECK_EQ(log.Join(","), "and_write_recv,and_write_rhs")
+
+    b.val = 0
+    log.Cut()
+    eval_count_box(log, "and_skip_recv", b).val &&= eval_count_val(log, "and_skip_rhs", 35)
+    CHECK_EQ(b.val, 0)
+    CHECK_EQ(log.Join(","), "and_skip_recv")
+
+    var/list/items = list(0, 40)
+    log.Cut()
+    eval_count_list(log, "l_or_w", items)[eval_count_val(log, "i_or_w", 1)] ||= eval_count_val(log, "r_or_w", 15)
+    CHECK_EQ(items[1], 15)
+    CHECK_EQ(log.Join(","), "l_or_w,i_or_w,r_or_w")
+
+    log.Cut()
+    eval_count_list(log, "l_or_s", items)[eval_count_val(log, "i_or_s", 2)] ||= eval_count_val(log, "r_or_s", 99)
+    CHECK_EQ(items[2], 40)
+    CHECK_EQ(log.Join(","), "l_or_s,i_or_s")
+
+    var/datum/eval_counter_box/missing = null
+    log.Cut()
+    CHECK_EQ(eval_count_box(log, "safe_null", missing)?.val, null)
+    b.val = 42
+    CHECK_EQ(eval_count_box(log, "safe_hit", b)?.val, 42)
+    CHECK_EQ(log.Join(","), "safe_null,safe_hit")
+
+    var/list/nolist = null
+    log.Cut()
+    CHECK_EQ(eval_count_list(log, "si_null", nolist)?[eval_count_val(log, "si_idx_skip", 1)], null)
+    CHECK_EQ(eval_count_list(log, "si_hit", items)?[eval_count_val(log, "si_idx_hit", 2)], 40)
+    CHECK_EQ(log.Join(","), "si_null,si_hit,si_idx_hit")
+    del b

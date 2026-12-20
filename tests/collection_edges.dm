@@ -17,9 +17,11 @@
 #if DM_BUILD >= 1648
     test("lists/pairs/snapshot", /proc/ce_lists_pairs_snapshot)
     test("alist/keys/types", /proc/ce_alist_keys_types)
+    test("alist/keys/vector_identity", /proc/ce_alist_keys_vector_identity, 2990844)
 #else
     unsupported("lists/pairs/snapshot", "requires 516")
     unsupported("alist/keys/types", "requires 516")
+    unsupported("alist/keys/vector_identity", "requires 516", 2990844)
 #endif
 #if DM_BUILD >= 1659
     test("alist/copy/methods", /proc/ce_alist_copy_methods)
@@ -578,6 +580,33 @@
     CHECK_EQ(a["null_val"], null)
     a -= "null_val"
     CHECK_EQ("null_val" in a, 0)
+
+/proc/ce_alist_keys_vector_identity()
+    var/vector/v1 = vector(1, 2)
+    var/vector/v2 = vector(1, 2)
+    CHECK_EQ(v1 ~= v2, 1)
+    CHECK_EQ(v1 == v2, 0)
+    var/alist/a = alist("seed" = 0)
+    a[v1] = "first"
+    a[v2] = "second"
+    a -= "seed"
+    CHECK_EQ(length(a), 2)
+    CHECK_EQ(v1 in a, 1)
+    CHECK_EQ(v2 in a, 1)
+    CHECK_EQ(a[v1], "first")
+    CHECK_EQ(a[v2], "second")
+    a[v1] = "updated"
+    CHECK_EQ(length(a), 2)
+    CHECK_EQ(a[v1], "updated")
+    CHECK_EQ(a[v2], "second")
+    v1.x = 9
+    CHECK_EQ(length(a), 2)
+    CHECK_EQ(v1 in a, 1)
+    CHECK_EQ(a[v1], "updated")
+    CHECK_EQ(a[v2], "second")
+    var/vector/v3 = vector(9, 2)
+    CHECK_EQ(v3 in a, 0)
+    CHECK_EQ(a[v3], null)
 #endif
 
 #if DM_BUILD >= 1659

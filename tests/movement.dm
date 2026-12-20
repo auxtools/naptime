@@ -1,17 +1,22 @@
 /proc/register_movement()
     test("movement/pixel/alignment", /proc/test_pixel_alignment, 2980476)
+    test("movement/pixel/alignment_accum", /proc/test_pixel_alignment_accum, 2980476)
     test("movement/area/exit", /proc/test_movement_area_exit, 2988798)
     test("movement/bounds/contains", /proc/test_movement_bounds_contains)
     test("movement/path/diagonal", /proc/test_movement_path_diagonal, 2985650)
     test("movement/path/obstacle", /proc/test_movement_path_obstacle)
 #if DM_BUILD >= 1648
     test("movement/vector/direction", /proc/test_movement_vector_direction, list(2967401, 2958016))
+    test("movement/vector/step_direction", /proc/test_movement_vector_step_direction, 2958016)
+    test("movement/vector/walk_direction", /proc/test_movement_vector_walk_direction, 2967401)
     test("movement/pixloc/bounds", /proc/test_movement_pixloc_bounds, 2957976)
     test("movement/pixloc/assign", /proc/test_movement_pixloc_assign, 2959655)
     test("movement/pixloc/normalize", /proc/test_movement_pixloc_normalize, 2969753)
     test("math/lerp/pixloc", /proc/test_math_lerp_pixloc)
 #else
     unsupported("movement/vector/direction", "requires 516", list(2967401, 2958016))
+    unsupported("movement/vector/step_direction", "requires 516", 2958016)
+    unsupported("movement/vector/walk_direction", "requires 516", 2967401)
     unsupported("movement/pixloc/bounds", "requires 516", 2957976)
     unsupported("movement/pixloc/assign", "requires 516", 2959655)
     unsupported("movement/pixloc/normalize", "requires 516", 2969753)
@@ -163,10 +168,13 @@
     keyed[original] = "second"
     var/obj/holder = new
     holder.vis_contents += original
+    var/image/picture = new
+    picture.vis_contents += original
     var/turf/replacement = new /turf/changed(original)
     CHECK_EQ(regular[replacement], "first")
     CHECK_EQ(keyed[replacement], "second")
     CHECK_EQ(replacement in holder.vis_contents, 1)
+    CHECK_EQ(replacement in picture.vis_contents, 1)
     del holder
     new /turf(replacement)
 
@@ -209,3 +217,92 @@
         throw e
     del a
     del b
+/proc/test_pixel_alignment_accum()
+    var/obj/a = new(locate(5, 5, 1))
+    var/obj/b = new(locate(6, 6, 1))
+    a.step_x = 0.5
+    a.step_y = 0.5
+    b.step_x = 0.5 - world.icon_size
+    b.step_y = 0.5 - world.icon_size
+    try
+        var/offset = 0.5
+        for(var/i = 1 to 16)
+            var/d = i <= 8 ? 4.125 : -4.125
+            offset += d
+            a.Move(a.loc, 0, a.step_x + d, a.step_y + d)
+            b.Move(b.loc, 0, b.step_x + d, b.step_y + d)
+            CHECK_EQ((a.x - 5) * world.icon_size + a.step_x, offset)
+            CHECK_EQ((a.y - 5) * world.icon_size + a.step_y, offset)
+            CHECK_EQ((b.x - 5) * world.icon_size + b.step_x, offset)
+            CHECK_EQ((b.y - 5) * world.icon_size + b.step_y, offset)
+        for(var/i = 1 to 16)
+            var/d = i <= 8 ? -4.125 : 4.125
+            offset += d
+            a.Move(a.loc, 0, a.step_x + d, a.step_y + d)
+            b.Move(b.loc, 0, b.step_x + d, b.step_y + d)
+            CHECK_EQ((a.x - 5) * world.icon_size + a.step_x, offset)
+            CHECK_EQ((a.y - 5) * world.icon_size + a.step_y, offset)
+            CHECK_EQ((b.x - 5) * world.icon_size + b.step_x, offset)
+            CHECK_EQ((b.y - 5) * world.icon_size + b.step_y, offset)
+    catch(var/e)
+        del a
+        del b
+        throw e
+    del a
+    del b
+
+#if DM_BUILD >= 1648
+/proc/test_movement_vector_step_direction()
+    var/obj/o = new(locate(2, 2, 1))
+    o.step_x = 20
+    o.step_y = 4
+    o.dir = SOUTH
+    try
+        for(var/i = 1 to 6)
+            step(o, vector(8, 8))
+            CHECK_EQ(o.dir, NORTHEAST)
+        CHECK_EQ(o.x, 4)
+        CHECK_EQ(o.y, 3)
+        CHECK_EQ(o.step_x, 4)
+        CHECK_EQ(o.step_y, 20)
+    catch(var/e)
+        del o
+        throw e
+    del o
+
+/obj/vector_walker
+    var/list/dirs
+    var/moves = 0
+
+    Move()
+        . = ..()
+        if(.)
+            moves++
+            dirs += dir
+            if(x >= 4 && y >= 4)
+                walk(src, 0)
+
+/proc/test_movement_vector_walk_direction()
+    var/obj/vector_walker/o = new(locate(2, 2, 1))
+    o.dirs = list()
+    o.dir = SOUTH
+    try
+        walk(o, vector(10, 10), 1)
+        var/ticks = 0
+        while(ticks < 30 && !(o.x >= 4 && o.y >= 4))
+            sleep(1)
+            ticks++
+        walk(o, 0)
+        CHECK_EQ(o.moves >= 4, 1)
+        CHECK_EQ(o.x >= 4 && o.y >= 4, 1)
+        var/bad_dirs = 0
+        for(var/d in o.dirs)
+            if(d != NORTHEAST)
+                bad_dirs++
+        CHECK_EQ(bad_dirs, 0)
+    catch(var/e)
+        walk(o, 0)
+        del o
+        throw e
+    del o
+#endif

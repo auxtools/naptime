@@ -1,6 +1,6 @@
 /proc/register_text()
     test("text/encoding/url_newline", /proc/test_fl_url_newline, 2989601)
-    test("text/convert/nan_null", /proc/test_fl_text2num_nan, 2983379)
+    test("text/convert/nan_null", /proc/test_fl_text2num_nan, list(2910985, 2983379))
     test("text/index/bounds", /proc/test_fm_text_index_bounds, 2970629)
     test("text/article/proper", /proc/test_text_article_proper, 2983668)
     test("text/article/gender", /proc/test_text_article_gender, 2983317)

@@ -4,6 +4,7 @@
     test("appearance/mutable/overlay_remove", /proc/test_fe_mutable_overlay_remove, 2964212)
     test("appearance/color/alpha", /proc/test_color_alpha, 2992321)
     test("appearance/color/animate_alpha", /proc/test_color_animate_alpha, 2992321)
+    test("appearance/copy/overlays_independence", /proc/test_copy_overlays_independence)
 #if DM_BUILD >= 1690
     test("appearance/copy/render_text", /proc/test_copy_render_text, 2992949)
 #else
@@ -138,3 +139,56 @@
     CHECK_EQ("icon_state" in img.vars, 1)
     CHECK_EQ(img.vars["icon_state"], "sample")
     del img
+
+/proc/test_copy_overlays_independence()
+    var/obj/src_obj = new
+    src_obj.overlays += "ov_a"
+    src_obj.overlays += "ov_b"
+    src_obj.underlays += "un_a"
+
+    var/list/snap = src_obj.overlays.Copy()
+    var/obj/dst_obj = new
+    dst_obj.appearance = src_obj
+    CHECK_EQ(dst_obj.overlays.len, 2)
+    CHECK_EQ(dst_obj.overlays[1]:icon_state, "ov_a")
+    CHECK_EQ(dst_obj.overlays[2]:icon_state, "ov_b")
+    CHECK_EQ(dst_obj.underlays.len, 1)
+    CHECK_EQ(dst_obj.underlays[1]:icon_state, "un_a")
+
+    dst_obj.overlays += "ov_dst"
+    dst_obj.overlays -= "ov_a"
+    dst_obj.underlays = null
+    CHECK_EQ(dst_obj.overlays.len, 2)
+    CHECK_EQ(dst_obj.underlays.len, 0)
+    CHECK_EQ(src_obj.overlays.len, 2)
+    CHECK_EQ(src_obj.overlays[1]:icon_state, "ov_a")
+    CHECK_EQ(src_obj.overlays[2]:icon_state, "ov_b")
+    CHECK_EQ(src_obj.underlays.len, 1)
+    CHECK_EQ(src_obj.underlays[1]:icon_state, "un_a")
+
+    src_obj.overlays += "ov_src"
+    src_obj.underlays += "un_src"
+    CHECK_EQ(dst_obj.overlays.len, 2)
+    CHECK_EQ(dst_obj.underlays.len, 0)
+    CHECK_EQ(snap.len, 2)
+    CHECK_EQ(snap[1]:icon_state, "ov_a")
+
+#ifdef SAFE_APPEARANCE_COPY
+    var/mutable_appearance/ma = new(src_obj)
+    ma.overlays += "ov_ma"
+    CHECK_EQ(ma.overlays.len, 4)
+    CHECK_EQ(src_obj.overlays.len, 3)
+    var/obj/third_obj = new
+    third_obj.appearance = ma
+    del ma
+    CHECK_EQ(third_obj.overlays.len, 4)
+    CHECK_EQ(third_obj.overlays[4]:icon_state, "ov_ma")
+    CHECK_EQ(src_obj.overlays.len, 3)
+    CHECK_EQ(src_obj.overlays[3]:icon_state, "ov_src")
+    third_obj.overlays = null
+    CHECK_EQ(third_obj.overlays.len, 0)
+    CHECK_EQ(src_obj.overlays.len, 3)
+    del third_obj
+#endif
+    del dst_obj
+    del src_obj
