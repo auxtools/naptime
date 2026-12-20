@@ -1327,11 +1327,25 @@ var/nt_sleep_evals = 0
     del m
 
 /proc/check_time_clock_around_zero()
-    if(world.timeofday < 10)
+    var/t0 = null
+    var/t1 = null
+    var/tm1 = null
+    var/stable = 0
+    for(var/attempt = 1 to 5)
+        var/t_before = world.timeofday
+        t0 = time2text(0, "hh:mm:ss", 0)
+        t1 = time2text(1, "hh:mm:ss", 0)
+        tm1 = time2text(-1, "hh:mm:ss", 0)
+        var/t_after = world.timeofday
+        if(t_before >= 10 && t_after >= 10 && t_after >= t_before)
+            stable = 1
+            break
         sleep(11)
-    CHECK_EQ(time2text(0, "hh:mm:ss", 0) == "00:00:00", 1)
-    CHECK_EQ(time2text(1, "hh:mm:ss", 0) == "00:00:00", 1)
-    CHECK_EQ(time2text(-1, "hh:mm:ss", 0) == "00:00:00", 1)
+    CHECK_EQ(stable, 1)
+    if(stable)
+        CHECK_EQ(t0 == "00:00:00", 1)
+        CHECK_EQ(t1 == "00:00:00", 1)
+        CHECK_EQ(tm1 == "00:00:00", 1)
     CHECK_EQ(time2text(10, "hh:mm:ss", 0) == "00:00:01", 1)
     CHECK_EQ(time2text(-10, "hh:mm:ss", 0) == "23:59:59", 1)
 

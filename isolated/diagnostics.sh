@@ -8,6 +8,22 @@ if [[ $status != 0 || ! -f control.dmb || -z $version || (-n $build && $version 
 fi
 echo "naptime  DM $version"
 number=${version#*.}
+match_diagnostics() {
+    local fixture=$1 summary=$2
+    shift 2
+    local summary_count exact_summary actual_diags expected_diags
+    summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' log || true)
+    [[ $summary_count == 1 ]] || return 1
+    exact_summary=$(grep -aEc "^${fixture}\.dmb - ${summary} \([^()]*[0-9]:[0-9][^()]*\)$" log || true)
+    [[ $exact_summary == 1 ]] || return 1
+    actual_diags=$(grep -aE '^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:' log | LC_ALL=C sort || true)
+    if (($#)); then
+        expected_diags=$(printf '%s\n' "$@" | LC_ALL=C sort)
+    else
+        expected_diags=
+    fi
+    [[ $actual_diags == "$expected_diags" ]]
+}
 probe() {
     local first=$2 expected=$3 report=${4:-}
     select_case "compiler/diagnostic/$1" "$report" || return 0
@@ -152,19 +168,22 @@ probe() {
             fi ;;
         use_before_decl)
             if [[ ( $status == 255 || $status == 1 || ( $platform == windows && ( $status == 0 || ( ${#launcher[@]} == 0 && $status == 127 ) ) ) ) && ! -s $1.dmb ]] &&
-               grep -Fxq "$1.dme:$expected" log &&
-               grep -Fxq 'use_before_decl.dme:3:warning (var_before_def): x: definition is here' log &&
-               grep -Fxq 'error: invalid variable' log && grep -Fq 'use_before_decl.dmb - 1 error, 2 warnings' log; then
+               match_diagnostics "$1" '1 error, 2 warnings' \
+                   "$1.dme:$expected" \
+                   'use_before_decl.dme:3:warning (var_before_def): x: definition is here' \
+                   'error: invalid variable'; then
                 result=PASS
             fi ;;
         directive_quote|safe_call_wrong_type)
-            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq "$1.dmb - 1 error, 0 warnings" log; then
+            if [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
                 result=PASS
             fi ;;
         direct_call_wrong_type)
-            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
-               grep -Fxq 'direct_call_wrong_type.dme:4:warning (unused_var): o: variable defined but not used' log &&
-               grep -Fq 'direct_call_wrong_type.dmb - 1 error, 1 warning' log; then
+            if [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 1 warning' \
+                   "$1.dme:$expected" \
+                   'direct_call_wrong_type.dme:4:warning (unused_var): o: variable defined but not used'; then
                 result=PASS
             fi ;;
         banner_green_scope)
@@ -179,13 +198,19 @@ probe() {
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
             elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi ;;
         colon_cross_branch_var)
-            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
-            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
-               grep -Fxq 'colon_cross_branch_var.dme:5:warning (unused_var): other_typed: variable defined but not used' log &&
-               grep -Fq 'colon_cross_branch_var.dmb - 1 error, 1 warning' log; then result=XFAIL; fi ;;
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 1 warning' \
+                   "$1.dme:$expected" \
+                   'colon_cross_branch_var.dme:5:warning (unused_var): other_typed: variable defined but not used'; then
+                result=XFAIL
+            fi ;;
         vars_same_name_as_next_type|self_modified_type)
-            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
-            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq "$1.dmb - 1 error, 0 warnings" log; then result=XFAIL; fi ;;
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                result=XFAIL
+            fi ;;
         scope_chain|loop_label|macro_astype|macro_astype_dot|macro_space|xref|static_initial)
             local expect_error=1
             if [[ $1 == loop_label && ( $number -lt 1690 || $number -ge 1693 ) ]]; then expect_error=0; fi

@@ -1980,9 +1980,9 @@
         if("time/clock/around_zero")
             if(DM_BUILD < 1668)
                 return list(\
-                    "time2text(0, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
-                    "time2text(1, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
-                    "time2text(-1, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0")
+                    "t0 == \"00:00:00\" expected 1 got 0",\
+                    "t1 == \"00:00:00\" expected 1 got 0",\
+                    "tm1 == \"00:00:00\" expected 1 got 0")
         if("time/clock/calendar")
             if(world.system_type == "MS Windows" && (DM_BUILD in 1668 to 1669))
                 return list(\

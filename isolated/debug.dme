@@ -539,22 +539,45 @@ var/debug_self_del_after = 0
             var/cs_pos = findtextEx(ddesc, "call stack:")
             CHECK_EQ(cs_pos > 0, 1)
             var/list/tokens = list()
+            var/trace_ok = 1
+            var/in_footer = 0
             if(cs_pos > 0)
                 var/list/lines = splittext(copytext(ddesc, cs_pos + 11), "\n")
                 for(var/raw in lines)
                     var/line = trimtext(raw)
-                    if(line == "")
+                    if(!line)
+                        if(tokens.len > 0)
+                            in_footer = 1
+                        continue
+                    if(line == "check debug deep throw stack()" || findtextEx(line, "usr:") == 1 || findtextEx(line, "src:") == 1)
+                        if(tokens.len == 0)
+                            trace_ok = 0
+                        else
+                            in_footer = 1
+                        continue
+                    if(in_footer)
+                        trace_ok = 0
                         continue
                     if(line == "..." || line == "\[...]")
                         tokens += "..."
-                    else if(findtextEx(line, "nt df") == 1 && length(line) >= 8 && copytext(line, 8, 9) == "(")
-                        var/n = text2num(copytext(line, 6, 8))
-                        if(isnum(n) && n >= 1 && n <= 25)
-                            tokens += n
-                    else if(tokens.len > 0)
-                        break
+                    else if(findtextEx(line, "nt df") == 1)
+                        if(length(line) == 9 && copytext(line, 8, 10) == "()")
+                            var/c1 = text2ascii(line, 6)
+                            var/c2 = text2ascii(line, 7)
+                            if(c1 >= 48 && c1 <= 57 && c2 >= 48 && c2 <= 57)
+                                var/n = (c1 - 48) * 10 + (c2 - 48)
+                                if(n >= 1 && n <= 25)
+                                    tokens += n
+                                else
+                                    trace_ok = 0
+                            else
+                                trace_ok = 0
+                        else
+                            trace_ok = 0
+                    else
+                        trace_ok = 0
             var/top_frame = (tokens.len >= 1 && isnum(tokens[1])) ? tokens[1] : 0
-            var/order_ok = (top_frame == 25)
+            var/order_ok = (trace_ok && top_frame == 25)
             var/shown_frames = 0
             var/prev_num = 0
             var/saw_gap = 0
@@ -576,11 +599,10 @@ var/debug_self_del_after = 0
                             unmarked_gaps += "[prev_num]->[tok]"
                     prev_num = tok
                     saw_gap = 0
-            if(prev_num > 1)
-                if(!saw_gap)
-                    unmarked_gaps += "[prev_num]->end"
-            else if(prev_num == 1 && saw_gap)
+            if(saw_gap)
                 order_ok = 0
+            else if(prev_num > 1)
+                unmarked_gaps += "[prev_num]->end"
             CHECK_EQ(top_frame, 25)
             CHECK_EQ(order_ok, 1)
             CHECK_EQ(shown_frames >= 2, 1)
