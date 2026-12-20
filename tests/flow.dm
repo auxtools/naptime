@@ -1717,7 +1717,7 @@ var/flow_del_list_was_null = -1
     test("flow/src_and_builtins", /proc/flow_src_and_builtins)
     test("flow/post_reads", /proc/flow_post_reads)
     test("flow/scoped_statics", /proc/flow_scoped_statics)
-    test("flow/safe_statics_and_nonstatic_scoped", /proc/flow_safe_statics_and_nonstatic_scoped)
+    test("flow/safe_statics_and_nonstatic_scoped", /proc/flow_safe_statics_and_nonstatic_scoped, 2993673)
 #ifdef SAFE_CHAINS
     test("flow/safe_statics_and_nonstatic_scoped/inc", /proc/flow_safe_statics_and_nonstatic_scoped_inc)
 #else

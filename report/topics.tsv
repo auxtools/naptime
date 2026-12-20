@@ -10,20 +10,25 @@ alist/operators/xor	/operator/^ /operator/^= /proc/alist
 alist/pick	/proc/alist /proc/pick
 alist/release/key	/proc/alist
 alist/subtract/self	/proc/alist
+alist/subtract/self_direct	/proc/alist /proc/json_encode
 alist/values	/proc/alist /proc/values_cut_over /proc/values_cut_under /proc/values_dot /proc/values_product /proc/values_sum
 alist/visual/contents	/atom/var/vis_contents /proc/alist
+alist/visual/contents_assign	/atom/var/vis_contents /proc/alist
 appearance/animate/basic	/atom/var/alpha /atom/var/pixel_x /proc/animate
 appearance/animate/command	/proc/animate
 appearance/animate/command_single	/proc/animate
 appearance/animate/named	/atom/var/alpha /atom/var/icon_state /atom/var/pixel_x /atom/var/pixel_y /mutable_appearance /proc/animate
 appearance/color/alpha	/atom/var/alpha /atom/var/color /{notes}/color-matrix
+appearance/color/animate_alpha	/atom/var/alpha /atom/var/color /proc/animate /{notes}/color-matrix
 appearance/constructor/override	/datum/proc/New /mutable_appearance
 appearance/copy/assignment	/atom/var/appearance /mutable_appearance
+appearance/copy/assign_render_text	/atom/var/appearance /atom/var/render_source /atom/var/render_target /mutable_appearance
 appearance/copy/batch	/atom/var/overlays
 appearance/copy/clear	/atom/var/render_source /atom/var/render_target
 appearance/copy/constructor	/mutable_appearance /proc/new
 appearance/copy/overlays	/atom/var/icon_state /atom/var/overlays
 appearance/copy/release	/atom/var/appearance /mutable_appearance /proc/refcount
+appearance/copy/render_text	/atom/var/render_source /atom/var/render_target /mutable_appearance
 appearance/filters/copy	/atom/var/filters /proc/filter /{notes}/filters/blur
 appearance/filters/early	/atom/var/filters /proc/filter /{notes}/filters /{notes}/filters/angular_blur /{notes}/filters/color /{notes}/filters/displace /{notes}/filters/layer /{notes}/filters/outline /{notes}/filters/radial_blur
 appearance/filters/flags	/proc/filter /{notes}/filters/displace
@@ -68,6 +73,7 @@ assignment/rhs/static_const_scoped	/operator/:: /operator/||= /var/const
 assignment/safe/list_copy	/list/proc/Copy /operator/%3f%2e /operator/+=
 assignment/safe/receiver	/operator/%3f%2e /operator/+= /operator/=
 assignment/safe/right_call	/operator/%3f%2e /operator/=
+assignment/safe/right_list	/operator/%3f%2e /operator/= /operator/[]
 assignment/safe_builtin_logical/chain_null	/operator/%3f%2e
 assignment/safe_builtin_logical/chain_target	/operator/%3f%2e
 assignment/safe_builtin_logical/null	/operator/%3f%2e /operator/&&= /operator/||=
@@ -353,6 +359,7 @@ math/matrix/arithmetic	/matrix /matrix/proc/Add /matrix/proc/Multiply /matrix/pr
 math/matrix/constructors	/matrix /matrix/proc/Scale /matrix/proc/Translate /proc/matrix /proc/turn/matrix
 math/matrix/degenerate	/matrix/proc/Invert /proc/matrix
 math/matrix/equality	/matrix/operators
+math/matrix/equality_fields	/matrix/operators
 math/matrix/interpolate	/matrix/proc/Interpolate
 math/matrix/inverse	/matrix/proc/Invert /matrix/proc/Scale /matrix/proc/Translate /proc/matrix
 math/matrix/operators	/matrix /matrix/operators
@@ -430,6 +437,7 @@ operators/arithmetic	/operator /operator/% /operator/%25%25 /operator/%25%25= /o
 operators/assign/shift	/operator/%3c%3c= /operator/%3e%3e= /operator/overload
 operators/bits	/operator/%3c%3c /operator/%3c%3c/shift /operator/%3e%3e /operator/%3e%3e/shift /operator/& /operator/^ /operator/| /operator/~
 operators/compare/equivalence	/operator/overload /operator/~! /operator/~=
+operators/compare/equivalence_dispatch	/operator/overload /operator/~! /operator/~=
 operators/compare/instance_rhs	/operator/%3c /operator/%3c= /operator/%3c=%3e /operator/%3e /operator/%3e=
 operators/compare/order	/operator/%3c=%3e
 operators/input/overload	/operator/%3e%3e/input /operator/overload
@@ -439,6 +447,7 @@ operators/output/fallback	/operator/%3c%3c/output
 operators/output/release	/operator/%3c%3c/output /operator/overload /proc/refcount
 operators/output/resource_error	/proc/browse_rsc /proc/refcount
 operators/output/return	/operator/%3c%3c/output
+operators/output/value_error	/operator/%3c%3c/output /proc/output /proc/refcount
 operators/overload/equiv_and_order	/operator/%3c=%3e /operator/overload /operator/~! /operator/~=
 operators/overload/semantics	/operator/% /operator/%25%25 /operator/%3c%3c/shift /operator/%3e%3e/shift /operator/%3f[] /operator/++ /operator/- /operator/-- /operator/:= /operator/[] /operator/overload /operator/~
 operators/precedence/shortcircuit	/DM/null /operator/% /operator/%25%25 /operator/%3c%3c/shift /operator/%3f /operator/%3f%2e /operator/%3f: /operator/%3f[] /operator/&& /operator/&&= /operator/= /operator/in /operator/|| /operator/||= /operator/~

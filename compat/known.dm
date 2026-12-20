@@ -27,11 +27,21 @@
                     "length(items) expected 0 got 2",\
                     "\"b\" in items expected 0 got 1",\
                     "\"c\" in items expected 0 got 1")
+        if("alist/subtract/self_direct")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1683)
+                return list(\
+                    "length(items) expected 0 got 2",\
+                    "\"b\" in items expected 0 got 1",\
+                    "\"c\" in items expected 0 got 1",\
+                    "json_encode(items) expected \"{}\" got \"{\\\"b\\\":null,\\\"c\\\":null}\"")
         if("appearance/color/alpha")
             if(DM_BUILD < 1689)
                 return list(\
                     "a.alpha expected 102 got 255",\
                     "a.alpha expected 37 got 255")
+        if("appearance/color/animate_alpha")
+            if(DM_BUILD < 1689)
+                return list("tinted.alpha expected 0 got 255")
         if("appearance/copy/release")
             if(DM_BUILD < 1690)
                 return list("refcount(look) - n expected 0 got 1")
@@ -247,6 +257,9 @@
         if("assignment/safe/right_call")
             if(DM_BUILD < 1690)
                 return list("a.value expected 5 got 1", "b.value expected 2 got 5")
+        if("assignment/safe/right_list")
+            if(DM_BUILD < 1690)
+                return list("ai.x expected 5 got 1", "bi.x expected 2 got 5")
         if("assignment/safe_builtin_logical/chain_null")
             if(DM_BUILD < 1673)
                 return list(\
@@ -803,6 +816,15 @@
                 return list(\
                     "a ~= b expected 1 got 0",\
                     "a ~! b expected 0 got 1")
+        if("math/matrix/equality_fields")
+            if(DM_BUILD == 1674)
+                var/list/expected = list()
+                for(var/i = 1 to 6)
+                    expected += "left ~= right expected 1 got 0"
+                    expected += "right ~= left expected 1 got 0"
+                    expected += "left ~! right expected 0 got 1"
+                    expected += "right ~! left expected 0 got 1"
+                return expected
         if("math/matrix/operators")
             if(DM_BUILD == 1674)
                 return list(\
@@ -880,6 +902,31 @@
                 return list(\
                     "a ~= 5 expected 0 got 1",\
                     "a ~! 3 expected 0 got 1")
+        if("operators/compare/equivalence_dispatch")
+            if(DM_VERSION == 515)
+                return list(\
+                    "eq_t.calls expected 1 got 5",\
+                    "eq_t.calls expected 2 got 6",\
+                    "eq_f.calls expected 1 got 4",\
+                    "eq_f.calls expected 2 got 5",\
+                    "neq_t.calls expected 2 got 6",\
+                    "neq_f.calls expected 2 got 5",\
+                    "both_one.trace expected \"E\" got \"EEEEE\"",\
+                    "both_one.trace expected \"EN\" got \"EEEEEN\"",\
+                    "both_zero.trace expected \"E\" got \"EEEE\"",\
+                    "both_zero.trace expected \"EN\" got \"EEEEN\"")
+            if(DM_BUILD >= 1674 && DM_BUILD < 1689)
+                return list(\
+                    "eq_t ~= 3 expected 1 got 0",\
+                    "eq_t ~! 3 expected 0 got 1",\
+                    "neq_t ~! 3 expected 1 got 0",\
+                    "neq_t ~= 3 expected 0 got 1",\
+                    "both_one.trace expected \"E\" got \"N\"",\
+                    "both_one.trace expected \"EN\" got \"NE\"",\
+                    "both_zero ~= 3 expected 0 got 1",\
+                    "both_zero.trace expected \"E\" got \"N\"",\
+                    "both_zero ~! 3 expected 0 got 1",\
+                    "both_zero.trace expected \"EN\" got \"NE\"")
         if("operators/compare/instance_rhs")
             var/list/errors = list(\
                 "fl_expect_cmp_error(3, empty, \"<\") expected \"ERR\" got \"VAL:3\"",\
@@ -902,6 +949,11 @@
                 return list(\
                     "refcount(a) - before_a expected 0 got 3",\
                     "refcount(b) - before_b expected 0 got 3")
+        if("operators/output/value_error")
+            if(DM_BUILD == 1665)
+                return list("message expected \"bad output value\" got null")
+            if(DM_BUILD < 1693)
+                return list("refcount(target) - before expected 0 got 1")
         if("operators/step/statement")
             if(DM_BUILD < 1691)
                 return list(\

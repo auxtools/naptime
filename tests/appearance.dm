@@ -3,12 +3,20 @@
     test("icons/mapcolors/rgba16", /proc/test_fe_mapcolors_rgba16, 2964093)
     test("appearance/mutable/overlay_remove", /proc/test_fe_mutable_overlay_remove, 2964212)
     test("appearance/color/alpha", /proc/test_color_alpha, 2992321)
+    test("appearance/color/animate_alpha", /proc/test_color_animate_alpha, 2992321)
+#if DM_BUILD >= 1690
+    test("appearance/copy/render_text", /proc/test_copy_render_text, 2992949)
+#else
+    skip("appearance/copy/render_text", "unsafe render text reference before 516.1690", 2992949)
+#endif
 #ifdef SAFE_APPEARANCE_COPY
     test("appearance/copy/constructor", /proc/test_copy_constructor, 2992949)
     test("appearance/copy/assignment", /proc/test_copy_assignment, 2992947)
+    test("appearance/copy/assign_render_text", /proc/test_copy_assign_render_text, 2993670)
 #else
     skip("appearance/copy/constructor", "unsafe appearance references before 516.1691", 2992949)
     skip("appearance/copy/assignment", "unsafe appearance references before 516.1691", 2992947)
+    skip("appearance/copy/assign_render_text", "unsafe appearance references before 516.1691", 2993670)
 #endif
 
 /proc/test_color_alpha()
@@ -21,6 +29,52 @@
     CHECK_EQ(round(channels[16] * 255, 1), 37)
     CHECK_EQ(channels[5], 0.2)
     del a
+
+/proc/test_color_animate_alpha()
+    var/obj/plain = new
+    plain.alpha = 255
+    animate(plain, alpha = 0, time = 0)
+    CHECK_EQ(plain.alpha, 0)
+    var/obj/tinted = new
+    tinted.alpha = 255
+    tinted.color = list(0.15, 0.15, 0.15, 0, 0.295, 0.295, 0.295, 0, 0.055, 0.055, 0.055, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+    animate(tinted, alpha = 0, time = 0)
+    CHECK_EQ(tinted.alpha, 0)
+    var/list/channels = tinted.color
+    CHECK_EQ(channels[16], 0)
+    CHECK_EQ(channels[5], 0.295)
+    del plain
+    del tinted
+
+#if DM_BUILD >= 1690
+/proc/test_copy_render_text()
+    var/n = world.time + 1
+    var/mutable_appearance/ma = new
+    ma.render_target = "*target_[n]"
+    ma.render_source = "*source_[n]"
+    var/list/others = list()
+    for(var/i = 1 to 10)
+        others += "other_[n]_[i]"
+    CHECK_EQ(ma.render_target, "*target_[n]")
+    CHECK_EQ(ma.render_source, "*source_[n]")
+#endif
+
+#ifdef SAFE_APPEARANCE_COPY
+/proc/test_copy_assign_render_text()
+    var/n = world.time + 1
+    var/obj/source = new
+    source.render_target = "*target_[n]"
+    source.render_source = "*source_[n]"
+    var/mutable_appearance/copy = new
+    copy.appearance = source
+    copy.layer = 3
+    source = null
+    var/list/others = list()
+    for(var/i = 1 to 10)
+        others += "other_[n]_[i]"
+    CHECK_EQ(copy.render_target, "*target_[n]")
+    CHECK_EQ(copy.render_source, "*source_[n]")
+#endif
 
 /proc/make_appearance(alpha)
     var/mutable_appearance/a = new()

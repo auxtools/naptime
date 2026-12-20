@@ -142,6 +142,82 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(data["cases"][0]["exact"])
         self.assertNotIn("exact", cases["calls/arguments/optional"])
 
+    def test_dm_report_id_extraction(self):
+        self.assertEqual(report.dm_reports(")", "demo.dm"), [])
+        self.assertEqual(report.dm_reports(", null)", "demo.dm"), [])
+        self.assertEqual(report.dm_reports(", 63738)", "demo.dm"), ["63738"])
+        self.assertEqual(report.dm_reports(", 195162)", "demo.dm"), ["195162"])
+        self.assertEqual(report.dm_reports(", 2993781)", "demo.dm"), ["2993781"])
+        self.assertEqual(report.dm_reports(", 12345678)", "demo.dm"), ["12345678"])
+        self.assertEqual(
+            report.dm_reports(", list(63738, 195162, 2993781))", "demo.dm"),
+            ["63738", "195162", "2993781"],
+        )
+        # Must ignore numbers in later arguments and trailing comments
+        self.assertEqual(
+            report.dm_reports(', 63738, "fails after 65536 items (2999999)", "SKIP") // 123456', "demo.dm"),
+            ["63738"],
+        )
+        self.assertEqual(
+            report.dm_reports(', null, "requires 516.1652 (65536)", "SKIP")', "demo.dm"),
+            [],
+        )
+        self.assertEqual(report.dm_reports(") // see 63738 and 2993781", "demo.dm"), [])
+        for bad in (", 42)", ', "63738")', ", list(63738, 42))", ", 63738"):
+            with self.assertRaises(ValueError):
+                report.dm_reports(bad, "demo.dm")
+
+    def test_shell_report_id_extraction(self):
+        self.assertEqual(
+            report.shell_reports("probe old_bug 1637 '1:error: near 65536' 63738", "probe", "diagnostics.sh"),
+            ["63738"],
+        )
+        self.assertEqual(
+            report.shell_reports('probe mid_bug 1681 "1:error: 15000ms" 195162 # 999999', "probe", "diagnostics.sh"),
+            ["195162"],
+        )
+        self.assertEqual(
+            report.shell_reports("probe multi 1637 '1:warning: #warn 65536' '63738 2993781'", "probe", "diagnostics.sh"),
+            ["63738", "2993781"],
+        )
+        self.assertEqual(
+            report.shell_reports("probe no_report 1637 '1:error: limit 65536'", "probe", "diagnostics.sh"),
+            [],
+        )
+        self.assertEqual(
+            report.shell_reports("select_case world/log 63738 || finish_checks", "select_case", "logging.sh"),
+            ["63738"],
+        )
+        self.assertEqual(
+            report.shell_reports("select_case world/log 195162||finish_checks", "select_case", "logging.sh"),
+            ["195162"],
+        )
+        self.assertEqual(
+            report.shell_reports("select_case world/log || finish_checks", "select_case", "logging.sh"),
+            [],
+        )
+        self.assertEqual(
+            report.shell_reports("probe sample 1637 '' '' 65536", "probe", "diagnostics.sh"),
+            [],
+        )
+        self.assertEqual(
+            report.shell_reports("select_case sample 195162 65536 || finish_checks", "select_case", "logging.sh"),
+            ["195162"],
+        )
+        with self.assertRaises(ValueError):
+            report.shell_reports("probe bad 1637 '' 42", "probe", "diagnostics.sh")
+
+    def test_short_report_ids_in_assembled_report(self):
+        cases = {
+            "example": dict(id="example", suite="main", file="tests/example.dm#L1", refs=[], bugs=["63738", "195162"]),
+        }
+        fake_reports = {"63738": "Old 5-digit report", "195162": "6-digit report", "2993781": "Unused"}
+        with patch("ci.report.lookup", return_value=fake_reports):
+            data, code = report.assemble(cases, [log("516.1693")])
+        self.assertEqual(code, 0)
+        self.assertEqual(data["cases"][0]["bugs"], ["63738", "195162"])
+        self.assertEqual(data["reports"], {"63738": "Old 5-digit report", "195162": "6-digit report"})
+
     def test_links(self):
         cases = report.catalog()
         self.assertFalse(report.lookup("topics.tsv").keys() - cases.keys())

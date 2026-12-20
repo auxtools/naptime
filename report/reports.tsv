@@ -1,4 +1,5 @@
 2306577	Calling procs from world/Error during stack overflow runtimes causes the proc to never return.
+2946444	Initial of proc doesn't always lint on compiletime, and causes a crash when called
 2954294	Accessing a static var does not consider the variable used
 2955753	"RSC locked" error no longer appears
 2957146	compiler tokenization failure: undefined type path
@@ -158,3 +159,4 @@
 2993743	p.name ||= b.val and p.name &&= b.val overwrite b.name on 516.1692
 2993744	*a?.p = b.x and *a?.p += b.x write through b.p on 516.1692
 2993746	Reading the vector returned by icon.Size() a second time gives "bad vector"
+2993781	Explicit output() and  browse_rsc() leak references on exception

@@ -8,9 +8,9 @@
 /world/New()
     nt_start()
 #if DM_BUILD >= 1690
-    test("flow/labels/while", /proc/test_while_continue)
+    test("flow/labels/while", /proc/test_while_continue, 2993174)
 #else
-    skip("flow/labels/while", "unsafe nested labels before 516.1690")
+    skip("flow/labels/while", "unsafe nested labels before 516.1690", 2993174)
 #endif
     finish()
     del(world)

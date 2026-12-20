@@ -154,7 +154,7 @@ probe implied 1648 '2:error: __IMPLIED_TYPE__: __IMPLIED_TYPE__ macro cannot be 
 probe optimize 1690 '1:error: expected on or off'
 probe final 1637 '4:error: n: override not allowed'
 probe parent 1639 ''
-probe initial 1644 '6:error: a.result: cannot use initial() with a proc'
+probe initial 1644 '6:error: a.result: cannot use initial() with a proc' 2946444
 probe cross 1638 '2:error: a.Cross: undefined proc'
 probe loc 1643 '2:error: returna.loc: undefined var'
 probe key 1670 '1:error: list: numbers are not allowed as associative list keys except in alist()' 2981364

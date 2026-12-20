@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -39,6 +40,10 @@ NOTES = {
 }
 
 
+REPORT_ID = re.compile(r"^\d{5,}$")
+SHELL_CONTROL = {"||", "&&", ";", "|"}
+
+
 def lookup(name):
     return dict(line.split("\t", 1) for line in (ASSETS / name).read_text(encoding="utf-8").splitlines())
 
@@ -49,15 +54,85 @@ def registrations(source, path):
     return re.findall(r'\b(?:test|\w+_TEST)\("([^"]+)", (/proc/\w+)(.*)', source)
 
 
+def dm_reports(args, path):
+    text = args.lstrip()
+    if text.startswith(")"):
+        return []
+    if not text.startswith(","):
+        raise ValueError(f"Unexpected registration arguments {args!r} in {path}")
+    depth = 0
+    in_string = False
+    escape = False
+    chars = []
+    closed = False
+    for ch in text[1:]:
+        if in_string:
+            chars.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+            chars.append(ch)
+        elif ch == "(":
+            depth += 1
+            chars.append(ch)
+        elif ch == ")":
+            if depth == 0:
+                closed = True
+                break
+            depth -= 1
+            chars.append(ch)
+        elif ch == "," and depth == 0:
+            closed = True
+            break
+        else:
+            chars.append(ch)
+    if not closed or depth != 0:
+        raise ValueError(f"Unclosed registration arguments {args!r} in {path}")
+    expr = "".join(chars).strip()
+    if not expr or expr == "null":
+        return []
+    if REPORT_ID.fullmatch(expr):
+        return [expr]
+    match = re.fullmatch(r"list\(\s*(\d+(?:\s*,\s*\d+)*)\s*\)", expr)
+    if match:
+        ids = re.findall(r"\d+", match[1])
+        if all(REPORT_ID.fullmatch(i) for i in ids):
+            return ids
+    raise ValueError(f"Invalid report argument {expr!r} in {path}")
+
+
+def shell_reports(line, kind, path):
+    lexer = shlex.shlex(line, posix=True, punctuation_chars="|&;")
+    lexer.whitespace_split = True
+    tokens = list(lexer)
+    index = 4 if kind == "probe" else 2
+    if len(tokens) <= index or tokens[index] in SHELL_CONTROL:
+        return []
+    ids = []
+    for part in re.split(r"[\s,]+", tokens[index].strip()):
+        if not part:
+            continue
+        if not REPORT_ID.fullmatch(part):
+            raise ValueError(f"Invalid report ID {part!r} in {path}: {line}")
+        ids.append(part)
+    return ids
+
+
 def catalog():
     topics = lookup("topics.tsv")
     cases = {}
 
-    def add(name, suite, path, args):
+    def add(name, suite, path, bugs):
         if name in cases:
             raise ValueError(f"Duplicate test {name}")
         cases[name] = dict(id=name, suite=suite, file=path, refs=topics.get(name, "").split(),
-                           bugs=re.findall(r"\b\d{7}\b", args))
+                           bugs=list(bugs))
         if name in NOTES:
             cases[name]["note"] = NOTES[name]
 
@@ -70,7 +145,7 @@ def catalog():
                 file = f"{path.relative_to(ROOT).as_posix()}#L{lines[proc]}"
             else:
                 file = f"isolated/{suite}.sh"
-            add(name, suite, file, args)
+            add(name, suite, file, dm_reports(args, path))
 
     for suite in ("diagnostics", "logging", "progress"):
         script = f"isolated/{suite}.sh"
@@ -78,9 +153,10 @@ def catalog():
             if line.startswith("probe "):
                 key = line.split()[1]
                 file = f"isolated/diagnostics/{key}.dme"
-                add("compiler/diagnostic/" + key, suite, file if (ROOT / file).exists() else script, line)
+                add("compiler/diagnostic/" + key, suite, file if (ROOT / file).exists() else script,
+                    shell_reports(line, "probe", script))
             elif line.startswith("select_case "):
-                add(line.split()[1], suite, script, line)
+                add(line.split()[1], suite, script, shell_reports(line, "select_case", script))
     for name, case in cases.items():
         parent = name.rpartition("/")[0]
         while parent:
