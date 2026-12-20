@@ -7,7 +7,7 @@
         return null
     if(id == "icons/gif/dimensions" && DM_BUILD < 1690)
         return list("frames.Width() expected 2 got 4")
-    if(id == "icons/size/saved")
+    if(id == "icons/size/saved" && DM_BUILD < 1693)
         return list("saved.x expected 2 got 7", "saved.y expected 3 got 13")
     return null
 

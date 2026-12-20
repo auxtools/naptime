@@ -153,6 +153,7 @@
 2993712	Loop labels still broken in 1692
 2993729	Named filters don't overwrite one another properly via filters[]
 2993731	Reaching ~65500 vars causes unused_var compiler warning
+2993733	operator>> overload memory corruption after 1689
 2993734	operators<< & >> still leak refs after 1689
 2993743	p.name ||= b.val and p.name &&= b.val overwrite b.name on 516.1692
 2993744	*a?.p = b.x and *a?.p += b.x write through b.p on 516.1692

@@ -48,7 +48,8 @@ Run an isolated suite with `./run.sh --suite NAME` or `./run.ps1 -Suite NAME`. A
 
 | Suite | Checks |
 | --- | --- |
-| `constructor`, `output` | Overrides that affect the whole world |
+| `constructor` | Constructor overrides that affect the whole world |
+| `output` | Input and output overloads and resource errors |
 | `debug`, `overflow` | Error handling and call stacks |
 | `diagnostics`, `progress` | Compiler errors, warnings, and map progress |
 | `files`, `icons`, `map` | Files, icons, maps, and world lifecycle |

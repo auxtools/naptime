@@ -5,7 +5,9 @@
 #include "../framework/runner.dm"
 
 /proc/known_failures(id)
-    return list("check_var_ids() expected 0 got 1")
+    if(DM_BUILD < 1693)
+        return list("check_var_ids() expected 0 got 1")
+    return null
 
 /world/New()
     nt_start()

@@ -432,10 +432,12 @@ operators/bits	/operator/%3c%3c /operator/%3c%3c/shift /operator/%3e%3e /operato
 operators/compare/equivalence	/operator/overload /operator/~! /operator/~=
 operators/compare/instance_rhs	/operator/%3c /operator/%3c= /operator/%3c=%3e /operator/%3e /operator/%3e=
 operators/compare/order	/operator/%3c=%3e
+operators/input/overload	/operator/%3e%3e/input /operator/overload
 operators/io/error_arg_release	/operator/overload /proc/refcount
 operators/order	/operator/!= /operator/%3c /operator/%3c= /operator/%3e /operator/%3e=
 operators/output/fallback	/operator/%3c%3c/output
 operators/output/release	/operator/%3c%3c/output /operator/overload /proc/refcount
+operators/output/resource_error	/proc/browse_rsc /proc/refcount
 operators/output/return	/operator/%3c%3c/output
 operators/overload/equiv_and_order	/operator/%3c=%3e /operator/overload /operator/~! /operator/~=
 operators/overload/semantics	/operator/% /operator/%25%25 /operator/%3c%3c/shift /operator/%3e%3e/shift /operator/%3f[] /operator/++ /operator/- /operator/-- /operator/:= /operator/[] /operator/overload /operator/~

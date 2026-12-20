@@ -5,6 +5,8 @@ var/outputs = 0
 /proc/known_failures(id)
     if(id == "operators/output/release" && DM_BUILD < 1689)
         return list("refcount(value) - n expected 0 got 1")
+    if(id == "operators/output/resource_error" && DM_BUILD < 1693)
+        return list("refcount(target) - before expected 0 got 1")
     return null
 
 /world/proc/operator<<(value, target)
@@ -31,6 +33,12 @@ var/outputs = 0
 #else
     skip("operators/output/return", "unsafe output overload before 516.1652", 2961383)
     skip("operators/output/release", "unsafe output overload before 516.1652", 2992664)
+#endif
+    test("operators/output/resource_error", /proc/check_resource_error)
+#if DM_BUILD >= 1693
+    test("operators/input/overload", /proc/check_input_overload, 2993733)
+#else
+    skip("operators/input/overload", "input overload can crash before 516.1693", 2993733)
 #endif
     finish()
     del(world)
@@ -59,4 +67,37 @@ var/outputs = 0
     CHECK_EQ(refcount(value) - n, 0)
     if(DM_BUILD >= 1689)
         del m
+#endif
+
+/proc/check_resource_error()
+    var/datum/target = new
+    var/datum/invalid = new
+    var/before = refcount(target)
+    var/message
+    try
+        target << browse_rsc(invalid, "test.txt")
+    catch(var/exception/e)
+        message = trimtext(e.name)
+    CHECK_EQ(message, "bad resource file")
+    CHECK_EQ(refcount(target) - before, 0)
+
+#if DM_BUILD >= 1693
+/datum/reader
+    var/calls = 0
+
+    proc/operator>>(v)
+        calls++
+        return "x"
+
+/proc/check_input_overload()
+    var/datum/reader/reader = new
+    var/value
+    var/list/values = list()
+    for(var/i in 1 to 1000)
+        values += "s[i]"
+        reader >> value
+    CHECK_EQ(reader.calls, 1000)
+    CHECK_EQ(value, "x")
+    CHECK_EQ(values.len, 1000)
+    CHECK_EQ(values[1000], "s1000")
 #endif
