@@ -38,6 +38,152 @@ NOTES = {
     "compiler/diagnostic/parent": "The compiler emits an unexpected empty_parent warning.",
     "flow/labels/while": "DreamMaker rejects continue to the inner loop label on 516.1690 through 516.1692.",
 }
+STANDALONE = {
+    "alist/subtract/self": {
+        "proc": "/proc/test_alist_subtract_self",
+        "deps": (),
+    },
+    "text/article/gender": {
+        "proc": "/proc/test_text_article_gender",
+        "deps": ("/datum/noun",),
+    },
+}
+STANDALONE_MACROS = {"CHECK_EQ", "CHECK_VALUE", "CHECK_CALL"}
+
+
+def _skip_non_code_lines(lines, idx):
+    in_block_comment = False
+    while idx < len(lines):
+        stripped = lines[idx].strip()
+        if in_block_comment:
+            if "*/" in stripped:
+                rest = stripped[stripped.index("*/") + 2:].strip()
+                in_block_comment = False
+                if rest and not rest.startswith("//"):
+                    return idx
+            idx += 1
+            continue
+        if not stripped or stripped.startswith("//") or stripped.startswith("#"):
+            idx += 1
+            continue
+        if stripped.startswith("/*"):
+            if "*/" in stripped[2:]:
+                rest = stripped[stripped.index("*/", 2) + 2:].strip()
+                if rest and not rest.startswith("//"):
+                    return idx
+            else:
+                in_block_comment = True
+            idx += 1
+            continue
+        break
+    return idx
+
+
+def extract_dm_block(source, header, path):
+    lines = source.splitlines()
+    if header.startswith("/proc/"):
+        starts = [i for i, line in enumerate(lines) if line.startswith(header + "(")]
+    else:
+        starts = [i for i, line in enumerate(lines) if line.rstrip() == header]
+    if len(starts) != 1:
+        raise ValueError(f"Expected 1 definition of {header} in {path}, found {len(starts)}")
+    start = starts[0]
+    end = start + 1
+    while end < len(lines):
+        line = lines[end]
+        if line and not line[0].isspace():
+            if line.startswith(("#", "//", "/*")):
+                # A directive or column-one comment followed by indented lines means
+                # extraction could silently omit checks from the proc/type body.
+                probe = _skip_non_code_lines(lines, end)
+                if probe == end or (probe < len(lines) and lines[probe][0].isspace()):
+                    if line.startswith("#") or any(l.lstrip().startswith("#") for l in lines[end:probe]):
+                        raise ValueError(f"Preprocessor directive not allowed in standalone block {header} ({path})")
+                    raise ValueError(f"Ambiguous column-one comment continuation in standalone block {header} ({path})")
+            break
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    block_lines = lines[start:end]
+    if len(block_lines) < 2:
+        raise ValueError(f"Empty standalone block {header} ({path})")
+    for line in block_lines:
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            raise ValueError(f"Preprocessor directive not allowed in standalone block {header} ({path})")
+    return "\n".join(block_lines)
+
+
+def build_standalone(case_id, rel_file, spec, root=ROOT):
+    path = root / rel_file.split("#", 1)[0]
+    source = path.read_text(encoding="utf-8")
+    blocks = [extract_dm_block(source, dep, path) for dep in spec["deps"]]
+    proc_block = extract_dm_block(source, spec["proc"], path)
+    blocks.append(proc_block)
+    combined = "\n\n".join(blocks)
+    used_checks = set(re.findall(r"\bCHECK_[A-Z_]+\b", combined))
+    unsupported_checks = used_checks - STANDALONE_MACROS
+    if unsupported_checks:
+        raise ValueError(f"Unsupported assertion macros in standalone {case_id}: {sorted(unsupported_checks)}")
+    if re.search(r"\b(?:global|world|known_failures)\b", combined):
+        raise ValueError(f"Disallowed global/world reference in standalone {case_id}")
+    proc_name = spec["proc"].removeprefix("/proc/")
+    parts = [
+        f"// Standalone reproduction for {case_id}",
+        "// Save as repro.dme, then run:",
+        "//   DreamMaker repro.dme",
+        "//   DreamDaemon repro.dmb -close -invisible -safe",
+        "",
+    ]
+    if "CHECK_EQ" in used_checks or "CHECK_VALUE" in used_checks or "CHECK_CALL" in used_checks:
+        parts.append("#define CHECK_EQ(actual, expected) nt_check(actual, expected, #actual)")
+    if "CHECK_VALUE" in used_checks:
+        parts.append("#define CHECK_VALUE(actual, expected) if(1) { try { nt_check(actual, expected, #actual) } catch(var/exception/nt_e) { nt_err(nt_e) } }")
+    if "CHECK_CALL" in used_checks:
+        parts.append("#define CHECK_CALL(action) if(1) { try { action; nt_check(1, 1, #action) } catch(var/exception/nt_e) { nt_err(nt_e) } }")
+    parts.extend([
+        "",
+        "var/nt_failed = 0",
+        "",
+        "/proc/nt_val(v)",
+        "    if(isnull(v))",
+        '        return "null"',
+        "    if(istext(v))",
+        "        return json_encode(v)",
+        "    if(isnum(v))",
+        "        return num2text(v, 12)",
+        "    if(islist(v))",
+        '        return "list([length(v)])"',
+        '    return "[v]"',
+        "",
+        "/proc/nt_check(actual, expected, expr)",
+        "    if(isnull(actual) == isnull(expected) && isnum(actual) == isnum(expected) && istext(actual) == istext(expected) && actual == expected)",
+        "        return",
+        "    nt_failed++",
+        '    world.log << "FAIL  [expr] expected [nt_val(expected)] got [nt_val(actual)]"',
+    ])
+    if "CHECK_VALUE" in used_checks or "CHECK_CALL" in used_checks:
+        parts.extend([
+            "",
+            "/proc/nt_err(exception/e)",
+            "    nt_failed++",
+            '    world.log << "ERROR  [trimtext(e.name)]"',
+        ])
+    parts.extend([
+        "",
+        combined,
+        "",
+        "/world/New()",
+        '    world.log << "DM [DM_VERSION].[DM_BUILD]  DD [world.byond_version].[world.byond_build]  [world.system_type]"',
+        "    try",
+        f"        {proc_name}()",
+        "    catch(var/exception/e)",
+        "        nt_failed++",
+        '        world.log << "ERROR  [trimtext(e.name)]"',
+        '    world.log << (nt_failed ? "RESULT FAIL" : "RESULT PASS")',
+        "    del(world)",
+    ])
+    return "\n".join(parts) + "\n"
 
 
 REPORT_ID = re.compile(r"^\d{5,}$")
@@ -146,6 +292,10 @@ def catalog():
             else:
                 file = f"isolated/{suite}.sh"
             add(name, suite, file, dm_reports(args, path))
+            if name in STANDALONE:
+                if STANDALONE[name]["proc"] != proc:
+                    raise ValueError(f"Standalone proc mismatch for {name}: expected {STANDALONE[name]['proc']}, registered {proc}")
+                cases[name]["standalone"] = build_standalone(name, file, STANDALONE[name], ROOT)
 
     for suite in ("diagnostics", "logging", "progress"):
         script = f"isolated/{suite}.sh"
@@ -169,6 +319,9 @@ def catalog():
     missing = {n for case in cases.values() for n in case["bugs"]} - lookup("reports.tsv").keys()
     if missing:
         raise ValueError(f"Missing report titles: {sorted(missing)}")
+    stale_standalone = STANDALONE.keys() - cases.keys()
+    if stale_standalone:
+        raise ValueError(f"Unknown standalone cases: {sorted(stale_standalone)}")
     return cases
 
 
