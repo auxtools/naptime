@@ -351,6 +351,53 @@ class ReportTests(unittest.TestCase):
                     {"proc": "/proc/bad_dir_inline_block_comment_bare", "deps": ()},
                     root,
                 )
+            (root / "tests/bad_disabled_decl.dm").write_text(
+                '/proc/bad_disabled_decl()\n    CHECK_EQ(1, 1)\n#if 0\n/proc/old()\n    return\n#endif\n    CHECK_EQ("c" in items, 0)\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/disabled_decl",
+                    "tests/bad_disabled_decl.dm#L1",
+                    {"proc": "/proc/bad_disabled_decl", "deps": ()},
+                    root,
+                )
+            (root / "tests/ok_commented_decl_in_body.dm").write_text(
+                '/proc/ok_commented_decl_in_body()\n    CHECK_EQ(1, 1)\n    /* outer\n/* nested */\n/proc/old()\n*/\n    CHECK_EQ("c" in items, 0)\n/proc/after()\n    CHECK_EQ(9, 9)\n',
+                encoding="utf-8",
+            )
+            commented_src = report.build_standalone(
+                "ok/commented_decl",
+                "tests/ok_commented_decl_in_body.dm#L1",
+                {"proc": "/proc/ok_commented_decl_in_body", "deps": ()},
+                root,
+            )
+            self.assertIn('CHECK_EQ("c" in items, 0)', commented_src)
+            self.assertNotIn("CHECK_EQ(9, 9)", commented_src)
+            (root / "tests/ok_multiline_string_decl.dm").write_text(
+                '/proc/ok_multiline_string_decl()\n    var/s = {"\n/proc/old()\n"}\n    CHECK_EQ(length(s), 13)\n/proc/after()\n    CHECK_EQ(9, 9)\n',
+                encoding="utf-8",
+            )
+            ml_src = report.build_standalone(
+                "ok/multiline_string_decl",
+                "tests/ok_multiline_string_decl.dm#L1",
+                {"proc": "/proc/ok_multiline_string_decl", "deps": ()},
+                root,
+            )
+            self.assertIn("CHECK_EQ(length(s), 13)", ml_src)
+            self.assertNotIn("CHECK_EQ(9, 9)", ml_src)
+            (root / "tests/ok_after_if_block_decl.dm").write_text(
+                "/proc/ok_after_if_block_decl()\n    CHECK_EQ(1, 1)\n#if DM_VERSION >= 516\n/proc/other()\n    CHECK_EQ(2, 2)\n#endif\n/proc/third()\n    CHECK_EQ(3, 3)\n",
+                encoding="utf-8",
+            )
+            after_if_src = report.build_standalone(
+                "ok/after_if_block",
+                "tests/ok_after_if_block_decl.dm#L1",
+                {"proc": "/proc/ok_after_if_block_decl", "deps": ()},
+                root,
+            )
+            self.assertIn("CHECK_EQ(1, 1)", after_if_src)
+            self.assertNotIn("CHECK_EQ(2, 2)", after_if_src)
             (root / "tests/ok_after_endif_comment.dm").write_text(
                 "#if DM_BUILD >= 1650\n/proc/ok_after_endif_comment()\n    CHECK_EQ(1, 1)\n#endif\n// next section\n/* a */ /* b */\n/* outer\n/* inner\n*/\n*/\n/proc/other()\n    CHECK_EQ(2, 2)\n",
                 encoding="utf-8",
