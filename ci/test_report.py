@@ -274,8 +274,41 @@ class ReportTests(unittest.TestCase):
                     {"proc": "/proc/bad_col1_comment", "deps": ()},
                     root,
                 )
+            (root / "tests/bad_dir_adjacent_comments.dm").write_text(
+                "/proc/bad_dir_adjacent_comments()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n/* a */ /* b */\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_adjacent_comments",
+                    "tests/bad_dir_adjacent_comments.dm#L1",
+                    {"proc": "/proc/bad_dir_adjacent_comments", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_comment_adjacent_comments.dm").write_text(
+                "/proc/bad_comment_adjacent_comments()\n    CHECK_EQ(1, 1)\n// note\n/* a */ /* b */\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Ambiguous column-one comment"):
+                report.build_standalone(
+                    "bad/comment_adjacent_comments",
+                    "tests/bad_comment_adjacent_comments.dm#L1",
+                    {"proc": "/proc/bad_comment_adjacent_comments", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_trailing_code.dm").write_text(
+                "/proc/bad_dir_trailing_code()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n/* a */ CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_trailing_code",
+                    "tests/bad_dir_trailing_code.dm#L1",
+                    {"proc": "/proc/bad_dir_trailing_code", "deps": ()},
+                    root,
+                )
             (root / "tests/ok_after_endif_comment.dm").write_text(
-                "#if DM_BUILD >= 1650\n/proc/ok_after_endif_comment()\n    CHECK_EQ(1, 1)\n#endif\n// next section\n/proc/other()\n    CHECK_EQ(2, 2)\n",
+                "#if DM_BUILD >= 1650\n/proc/ok_after_endif_comment()\n    CHECK_EQ(1, 1)\n#endif\n// next section\n/* a */ /* b */\n/proc/other()\n    CHECK_EQ(2, 2)\n",
                 encoding="utf-8",
             )
             ok_source = report.build_standalone(

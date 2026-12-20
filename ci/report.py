@@ -52,31 +52,44 @@ STANDALONE_MACROS = {"CHECK_EQ", "CHECK_VALUE", "CHECK_CALL"}
 
 
 def _skip_non_code_lines(lines, idx):
-    in_block_comment = False
+    comment_depth = 0
     while idx < len(lines):
-        stripped = lines[idx].strip()
-        if in_block_comment:
-            if "*/" in stripped:
-                rest = stripped[stripped.index("*/") + 2:].strip()
-                in_block_comment = False
-                if rest and not rest.startswith("//"):
-                    return idx
-            idx += 1
-            continue
-        if not stripped or stripped.startswith("//") or stripped.startswith("#"):
-            idx += 1
-            continue
-        if stripped.startswith("/*"):
-            if "*/" in stripped[2:]:
-                rest = stripped[stripped.index("*/", 2) + 2:].strip()
-                if rest and not rest.startswith("//"):
-                    return idx
-            else:
-                in_block_comment = True
-            idx += 1
-            continue
-        break
-    return idx
+        line = lines[idx]
+        pos = 0
+        n = len(line)
+        saw_comment = comment_depth > 0
+        while pos < n:
+            if comment_depth > 0:
+                open_i = line.find("/*", pos)
+                close_i = line.find("*/", pos)
+                if close_i == -1:
+                    pos = n
+                    break
+                if open_i != -1 and open_i < close_i:
+                    comment_depth += 1
+                    pos = open_i + 2
+                else:
+                    comment_depth -= 1
+                    pos = close_i + 2
+                continue
+            while pos < n and line[pos].isspace():
+                pos += 1
+            if pos >= n:
+                break
+            if line.startswith("//", pos):
+                pos = n
+                break
+            if line.startswith("/*", pos):
+                saw_comment = True
+                comment_depth = 1
+                pos += 2
+                continue
+            if line.startswith("#", pos) and not saw_comment:
+                pos = n
+                break
+            return idx, saw_comment
+        idx += 1
+    return idx, comment_depth > 0
 
 
 def extract_dm_block(source, header, path):
@@ -95,8 +108,8 @@ def extract_dm_block(source, header, path):
             if line.startswith(("#", "//", "/*")):
                 # A directive or column-one comment followed by indented lines means
                 # extraction could silently omit checks from the proc/type body.
-                probe = _skip_non_code_lines(lines, end)
-                if probe == end or (probe < len(lines) and lines[probe][0].isspace()):
+                probe, ambiguous = _skip_non_code_lines(lines, end)
+                if ambiguous or (probe < len(lines) and lines[probe][0].isspace()):
                     if line.startswith("#") or any(l.lstrip().startswith("#") for l in lines[end:probe]):
                         raise ValueError(f"Preprocessor directive not allowed in standalone block {header} ({path})")
                     raise ValueError(f"Ambiguous column-one comment continuation in standalone block {header} ({path})")
