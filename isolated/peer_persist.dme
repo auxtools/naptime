@@ -1,0 +1,75 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+var/persist_seq = 0
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    if(world.params["child"])
+        sleep(60)
+        del(world)
+        return
+    nt_start()
+    if(world.byond_version == 516 && world.byond_build == 1678)
+        skip("peer/export/persist_concurrent", "startup crash on 516.1678", list(115176, 2162075))
+    else
+        if(!world.params["list"])
+            sleep(2)
+        test("peer/export/persist_concurrent", /proc/check_peer_persist_concurrent, list(115176, 2162075))
+    finish()
+    del(world)
+
+/world/Topic(topic, address, master, keys)
+    if(!world.params["child"])
+        return ..()
+    if(findtextEx(topic, "pecho=") == 1)
+        persist_seq++
+        return "[copytext(topic, 7)]#[persist_seq]"
+    return ..()
+
+/proc/peer_persist_sender(port, token, persist, key, list/out)
+    set waitfor = 0
+    out[key] = world.Export("byond://127.0.0.1:[port]?pecho=[token]", null, persist)
+    out["done"]++
+
+/proc/check_peer_persist_concurrent()
+    var/addr1 = startup("peer_persist.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "child=1&owner=[world.process]")
+    var/addr2 = startup("peer_persist.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "child=1&owner=[world.process]")
+    CHECK_EQ(istext(addr1), 1)
+    CHECK_EQ(istext(addr2), 1)
+    var/port1 = istext(addr1) ? text2num(copytext(addr1, findlasttext(addr1, ":") + 1)) : 0
+    var/port2 = istext(addr2) ? text2num(copytext(addr2, findlasttext(addr2, ":") + 1)) : 0
+    CHECK_EQ(port1 > 0 && port1 <= 65535, 1)
+    CHECK_EQ(port2 > 0 && port2 <= 65535, 1)
+    if(port1 > 0 && port1 <= 65535 && port2 > 0 && port2 <= 65535)
+        CHECK_EQ(port1 != port2, 1)
+        // Sequential persistent session on child 1 followed by clean close and non-persistent control
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port1]?pecho=s1", null, 1), "s1#1")
+        sleep(2)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port1]?pecho=s2", null, 1), "s2#2")
+        sleep(2)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port1]?pecho=s3", null, 0), "s3#3")
+        sleep(2)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port1]?pecho=n1", null, 0), "n1#4")
+        sleep(2)
+        // Concurrent persistent sends across two independent peers
+        var/list/res = list("done" = 0)
+        peer_persist_sender(port1, "ca", 1, "a", res)
+        peer_persist_sender(port2, "cb", 1, "b", res)
+        var/waited = 0
+        while(res["done"] < 2 && waited < 40)
+            sleep(1)
+            waited++
+        CHECK_EQ(res["done"], 2)
+        CHECK_EQ(res["a"], "ca#5")
+        CHECK_EQ(res["b"], "cb#1")
+        sleep(2)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port1]?pecho=end1", null, 0), "end1#6")
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port2]?pecho=end2", null, 0), "end2#2")
+    if(istext(addr1))
+        CHECK_EQ(shutdown(addr1, 1), 0)
+    if(istext(addr2))
+        CHECK_EQ(shutdown(addr2, 1), 0)

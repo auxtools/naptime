@@ -1,0 +1,42 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    if(id == "savefile/paths/modified_type")
+        return list("write_err expected null got \"bad output\"")
+    return null
+
+/obj/nt_mp_target
+    name = "default_name"
+    desc = "default_desc"
+
+/world/New()
+    nt_start()
+    test("savefile/paths/modified_type", /proc/check_savefile_modified_type, 2194530)
+    finish()
+    del(world)
+
+/proc/check_savefile_modified_type()
+    var/savefile/f = new
+    // Control: unmodified type path round-trips cleanly
+    f["plain"] << /obj/nt_mp_target
+    var/plain_got
+    f["plain"] >> plain_got
+    CHECK_EQ(plain_got, /obj/nt_mp_target)
+
+    // Modified type path round-trip
+    var/mod_path = /obj/nt_mp_target{name = "Frank"; desc = "saved"}
+    var/write_err
+    try
+        f["mod"] << mod_path
+    catch(var/exception/e)
+        write_err = trimtext(e.name)
+    CHECK_EQ(write_err, null)
+    if(isnull(write_err))
+        var/got
+        f["mod"] >> got
+        CHECK_EQ(ispath(got), 1)
+        if(ispath(got))
+            var/obj/o = new got()
+            CHECK_EQ(o.name, "Frank")
+            CHECK_EQ(o.desc, "saved")
+            del o

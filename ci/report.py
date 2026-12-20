@@ -485,7 +485,7 @@ def catalog():
                     raise ValueError(f"Standalone proc mismatch for {name}: expected {STANDALONE[name]['proc']}, registered {proc}")
                 cases[name]["standalone"] = build_standalone(name, file, STANDALONE[name], ROOT)
 
-    for suite in ("diagnostics", "logging", "progress"):
+    for suite in ("diagnostics", "logging", "progress", "world_del"):
         script = f"isolated/{suite}.sh"
         for line in (ROOT / script).read_text(encoding="utf-8").splitlines():
             if line.startswith("probe "):
@@ -550,13 +550,50 @@ def parse(text, platform):
             raise ValueError(f"Unexpected failure details for {name}")
         rows[name] = (STATES[status], message)
         counts[status] += 1
-    if diagnostics:
+    http_map = {
+        "BUG: Http error: HTTP server returned unexpected status: 404": "http/status",
+        "BUG: Http error: HTTP server returned unexpected status: 204": "http/status_204",
+        "BUG: Http error: HTTP server returned unexpected status: 403": "http/status_403",
+    }
+    expected_http = (
+        {case for case in http_map.values() if rows.get(case, (None,))[0] == "b"}
+        if version == "516.1664"
+        else set()
+    )
+    if diagnostics or expected_http:
         memory = (diagnostics == ["BUG: Out of memory."] and platform == "linux"
                   and rows == {"lists/insert/memory": ("p", "")})
-        http = (diagnostics == ["BUG: Http error: HTTP server returned unexpected status: 404"]
-                and version == "516.1664" and rows.get("http/status", (None,))[0] == "b")
-        if not (memory or http):
-            raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
+        http = False
+        if (version == "516.1664"
+                and bool(rows) and all(name.startswith("http/") for name in rows)
+                and len(diagnostics) == len(set(diagnostics))
+                and all(line in http_map for line in diagnostics)):
+            seen_cases = set()
+            pending = None
+            http = True
+            for line in lines:
+                if line in http_map:
+                    if pending is not None:
+                        http = False
+                        break
+                    pending = http_map[line]
+                elif match := re.match(r"^(PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)(?:  .*)?$", line):
+                    if pending is not None:
+                        if match[1] != "XFAIL" or match[2] != pending:
+                            http = False
+                            break
+                        seen_cases.add(pending)
+                        pending = None
+            if pending is not None or seen_cases != expected_http:
+                http = False
+        modpath = (diagnostics == ["BUG: Attempted to write ref type 41"]
+                   and set(rows) == {"savefile/paths/modified_type"}
+                   and rows["savefile/paths/modified_type"][0] == "b")
+        if not (memory or http or modpath):
+            if diagnostics:
+                raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
+            missing = ", ".join(sorted(expected_http))
+            raise ValueError(f"Missing expected HTTP diagnostic for {missing}")
     summaries = SUMMARY.findall(text)
     if not rows or len(summaries) != 1 or tuple(int(n or 0) for n in summaries[0]) != tuple(counts[k] for k in STATES):
         raise ValueError("Missing or inconsistent results. Use --verbose")

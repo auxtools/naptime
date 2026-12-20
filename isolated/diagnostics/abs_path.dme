@@ -1,0 +1,2 @@
+/datum/abs_path_marker
+	var/ok = 1

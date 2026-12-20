@@ -1,0 +1,2 @@
+/mob/proc/bad_param_double_call(src.Move()())
+	return 1

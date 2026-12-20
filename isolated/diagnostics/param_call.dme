@@ -1,0 +1,2 @@
+/mob/proc/bad_param_call(src.Login())
+	return 1

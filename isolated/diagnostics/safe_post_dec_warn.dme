@@ -1,0 +1,4 @@
+/datum/safe_warn_dec
+	var/field = 1
+	proc/drop()
+		src?.field--

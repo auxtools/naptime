@@ -1,0 +1,6 @@
+/proc/check_switch_var_hi(x)
+	var/hi = 5
+	switch(x)
+		if(1 to hi)
+			return 1
+	return 0

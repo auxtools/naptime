@@ -144,21 +144,70 @@ for path in naptime.log isolated/naptime.log; do
 done
 tr -d '\r' < run.log | sed -E '/^The BYOND hub reports that port [0-9]+ is not reachable\.$/d' > output
 if [[ $world == isolated/logging ]]; then source isolated/logging.sh; fi
+if [[ $world == isolated/world_del ]]; then source isolated/world_del.sh; fi
 
 invalid_run() {
     cat output
     exit 2
 }
 grep -Fq "naptime  DM ${build:+$build  DD $build  }" output || invalid_run
-if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
+diagnostic=$(grep -E "^(BUG:|runtime error:)" output || true)
+if [[ -n $diagnostic ]]; then
     case "$world $diagnostic" in
-        "isolated/http BUG: Http error: HTTP server returned unexpected status: 404")
-            grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output &&
-                grep -q '  1 known ' output || invalid_run ;;
+        "isolated/http "*)
+            [[ $params != *list=1* ]] || invalid_run
+            grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output || invalid_run
+            expected_diags=()
+            for pair in "http/status:404" "http/status_204:204" "http/status_403:403"; do
+                case_id=${pair%%:*}
+                code=${pair#*:}
+                if [[ -z $filter || $case_id == "$filter" || ($params != *exact=1* && $case_id == "$filter/"*) ]]; then
+                    expected_diags+=("BUG: Http error: HTTP server returned unexpected status: $code")
+                fi
+            done
+            (( ${#expected_diags[@]} )) || invalid_run
+            expected_diag_text=$(printf '%s\n' "${expected_diags[@]}")
+            [[ $diagnostic == "$expected_diag_text" ]] || invalid_run
+            grep -Fq "  ${#expected_diags[@]} known " output || invalid_run
+            if [[ $params == *verbose=1* ]] || grep -Eq '^XFAIL ' output; then
+                pending=
+                matched=0
+                while IFS= read -r line; do
+                    case $line in
+                        "BUG: Http error: HTTP server returned unexpected status: 404")
+                            [[ -z $pending ]] || invalid_run
+                            pending=http/status ;;
+                        "BUG: Http error: HTTP server returned unexpected status: 204")
+                            [[ -z $pending ]] || invalid_run
+                            pending=http/status_204 ;;
+                        "BUG: Http error: HTTP server returned unexpected status: 403")
+                            [[ -z $pending ]] || invalid_run
+                            pending=http/status_403 ;;
+                        "XFAIL http/status"|"XFAIL http/status  "*|"XFAIL http/status_204"|"XFAIL http/status_204  "*|"XFAIL http/status_403"|"XFAIL http/status_403  "*)
+                            [[ -n $pending && ($line == "XFAIL $pending" || $line == "XFAIL $pending  "*) ]] || invalid_run
+                            pending=
+                            matched=$((matched + 1)) ;;
+                        PASS\ *|FAIL\ *|ERROR\ *|XFAIL\ *|XPASS\ *|SKIP\ *|UNSUPPORTED\ *|UNAVAILABLE\ *)
+                            [[ -z $pending ]] || invalid_run ;;
+                    esac
+                done < output
+                [[ -z $pending && $matched == "${#expected_diags[@]}" ]] || invalid_run
+            fi ;;
         "isolated/insert BUG: Out of memory.")
             grep -q '^1 passed ' output || invalid_run ;;
+        "isolated/modpath_save BUG: Attempted to write ref type 41")
+            grep -q '  1 known ' output || invalid_run ;;
         *) invalid_run ;;
     esac
+elif [[ $world == isolated/http && $params != *list=1* ]] &&
+     grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output; then
+    if [[ $params == *verbose=1* ]] || grep -Eq '^XFAIL ' output; then
+        if grep -Eq '^XFAIL http/(status|status_204|status_403)($|  )' output; then
+            invalid_run
+        fi
+    elif ! grep -Fq '  0 known ' output; then
+        invalid_run
+    fi
 fi
 grep -Eq '^([0-9]+ passed .* unavailable|[0-9]+ cases)$' output || invalid_run
 [[ $(tail -1 output) == DONE ]] || invalid_run

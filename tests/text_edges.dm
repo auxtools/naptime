@@ -17,23 +17,32 @@
     test("text/regex/replace_char_state", /proc/check_te_regex_replace_char_state)
     test("text/regex/replacement_forms", /proc/check_te_regex_replacement_forms)
     test("text/regex/replace_callback_usr", /proc/check_te_regex_replace_callback_usr, 2785246)
-    test("text/regex/features", /proc/check_te_regex_features)
+    test("text/regex/features", /proc/check_te_regex_features, 2340645)
     test("text/regex/zero_width_global", /proc/check_te_regex_zero_width_global, 2051705)
     test("text/regex/lookbehind_escape", /proc/check_te_regex_lookbehind_escape, 2291810)
     test("text/regex/case_unicode_alternation", /proc/check_te_regex_case_unicode_alternation, 2776427)
     test("text/regex/global_find_start", /proc/check_te_regex_global_find_start, 2885674)
     test("text/regex/latin1_range", /proc/check_te_regex_latin1_range, 2578488)
     test("text/regex/quantifier_lookahead_case", /proc/check_te_regex_quantifier_lookahead_case, 2472413)
+    test("text/regex/anchored_alternation", /proc/check_te_regex_anchored_alternation, 2338673)
+    test("text/regex/noncapturing_nested_plus", /proc/check_te_regex_noncapturing_nested_plus, 2338289)
+    test("text/regex/group_list_type", /proc/check_te_regex_group_list_type, 2233113)
+    test("text/regex/replace_text_return", /proc/check_te_regex_replace_text_return, 2027070)
+    test("text/regex/negated_class_newline", /proc/check_te_regex_negated_class_newline, 2046718)
+    test("text/replace/empty_and_md5_needle", /proc/check_te_replace_empty_and_md5_needle, 2525611)
     test("text/split/regex_nested_group", /proc/check_te_split_regex_nested_group, 2554601)
     test("text/split/empty_delimiter", /proc/check_te_split_empty_delimiter, 2553696)
     test("text/split/empty_regex", /proc/check_te_split_empty_regex, 2553696)
     test("text/format/jointext_bounds", /proc/check_te_format_jointext_bounds, 2449459)
     test("text/convert/numbers", /proc/check_te_convert_numbers)
+    test("text/convert/text2path_builtins", /proc/check_te_convert_text2path_builtins, 2336738)
     test("text/compare/edges", /proc/check_te_compare_edges, 2539498)
     test("text/compare/cyrillic_sort", /proc/check_te_compare_cyrillic_sort, 2526713)
     test("text/encoding/html_edges", /proc/check_te_encoding_html_edges)
+    test("text/encoding/html_nontext", /proc/check_te_encoding_html_nontext, 2359834)
     test("text/encoding/url_params", /proc/check_te_encoding_url_params)
     test("text/encoding/url_period", /proc/check_te_encoding_url_period, 2702498)
+    test("text/encoding/url_macros", /proc/check_te_encoding_url_macros, 2359097)
     test("text/encoding/digests_file", /proc/check_te_encoding_digests_file, list(2526118, 2662996))
     test("json/flags", /proc/check_te_json_flags, 2520870)
     test("json/strict_special_numbers", /proc/check_te_json_strict_special_numbers)
@@ -42,6 +51,12 @@
     test("json/unicode/cyrillic", /proc/check_te_json_unicode_cyrillic, 2648073)
     test("json/unicode/codepoints_roundtrip", /proc/check_te_json_unicode_codepoints_roundtrip, 2517569)
     test("json/encode/mixed_numeric_keys", /proc/check_te_json_encode_mixed_numeric_keys, 2459160)
+    test("json/encode/vars_object", /proc/check_te_json_encode_vars_object, 2370368)
+    test("json/encode/nested_depth", /proc/check_te_json_encode_nested_depth, 2988195)
+    test("json/decode/trailing_whitespace", /proc/check_te_json_decode_trailing_whitespace, 2305098)
+    test("json/encode/unicode_valid", /proc/check_te_json_encode_unicode_valid, list(2124748, 2215619))
+    test("json/decode/single_quotes_in_string", /proc/check_te_json_decode_single_quotes_in_string, 2100053)
+    test("json/decode/strict_vs_permissive", /proc/check_te_json_decode_strict_vs_permissive, 2301891)
 
 /datum/te_named
     var/name = "widget"
@@ -747,3 +762,223 @@ var/te_regex_cb_seen_usr
     var/list/text_ctrl = json_decode(json_encode(list("test" = 123, "2" = null)), JSON_STRICT)
     CHECK_EQ(text_ctrl["test"], 123)
     CHECK_EQ("2" in text_ctrl, 1)
+
+/mob/te_json_vars_mob
+    var/custom_score = 73
+
+/proc/check_te_json_encode_vars_object()
+    var/mob/te_json_vars_mob/m = new
+    var/raw = json_encode(m.vars)
+    CHECK_EQ(copytext(raw, 1, 2), "{")
+    var/list/decoded = json_decode(raw)
+    CHECK_EQ(islist(decoded), 1)
+    CHECK_EQ(decoded["custom_score"], 73)
+    var/list/copied = m.vars.Copy()
+    m.custom_score = 99
+    var/list/decoded_copy = json_decode(json_encode(copied))
+    CHECK_EQ(islist(decoded_copy), 1)
+    CHECK_EQ(decoded_copy["custom_score"], 73)
+    copied = null
+    m = null
+
+/proc/check_te_encoding_html_nontext()
+    var/wrapped = "([html_encode(50)])"
+    CHECK_EQ(wrapped, "(50)")
+    CHECK_EQ(length(wrapped), 4)
+    var/other1 = html_encode(999)
+    var/other2 = html_encode("a<b")
+    CHECK_EQ(other1, "999")
+    CHECK_EQ(other2, "a&lt;b")
+    CHECK_EQ(wrapped, "(50)")
+    CHECK_EQ(length(wrapped), 4)
+    var/base = html_encode(50)
+    var/combined = "[base]_field"
+    CHECK_EQ(combined, "50_field")
+
+/proc/check_te_encoding_url_macros()
+    CHECK_EQ(url_encode("\a Test"), "Test")
+    CHECK_EQ(url_encode("\the Test"), "Test")
+    CHECK_EQ(url_decode(url_encode("\a Test")), "Test")
+    CHECK_EQ(url_decode(url_encode("\the Test")), "Test")
+
+/proc/check_te_regex_anchored_alternation()
+    var/regex/trim_q = regex({"^\[\\s\n\]+"?|"?\[\\s\n\]+$|^"|"$"}, "g")
+    var/trimmed = trim_q.Replace(" \"name\" ", "")
+    CHECK_EQ(trimmed, "name")
+    var/datum/te_named/d = new
+    d.vars[trimmed] = "updated_name"
+    CHECK_EQ(d.name, "updated_name")
+    del d
+
+    var/regex/path_rx = regex(@"^(?:\x2F(?:_|\l)\w*)+$", "gm")
+    var/phrase = "/obj\n/obj/some\n/obj/some/thing"
+    var/list/matches = list()
+    for(var/i in 1 to 4)
+        if(path_rx.Find(phrase))
+            matches += path_rx.match
+        else
+            matches += "NONE"
+    CHECK_EQ(matches.Join("|"), "/obj|/obj/some|/obj/some/thing|NONE")
+
+/proc/check_te_regex_noncapturing_nested_plus()
+    var/regex/noncap = regex("(?:.+)+")
+    CHECK_EQ(noncap.Find("abc"), 1)
+    CHECK_EQ(noncap.match, "abc")
+    var/regex/cap = regex("(.+)+")
+    CHECK_EQ(cap.Find("abc"), 1)
+    CHECK_EQ(cap.match, "abc")
+
+/proc/check_te_json_decode_trailing_whitespace()
+    var/list/variants = list(
+        "none" = "{\"test\":42}",
+        "lf" = "{\"test\":42}\n",
+        "crlf" = "{\"test\":42}[ascii2text(13)]\n",
+        "space" = "{\"test\":42}  "
+    )
+    var/path = "naptime-json-ws-[world.process].json"
+    if(fexists(path))
+        fdel(path)
+    var/err
+    try
+        for(var/label in variants)
+            var/list/direct = json_decode(variants[label])
+            CHECK_EQ(islist(direct), 1)
+            CHECK_EQ(direct["test"], 42)
+            if(fexists(path))
+                fdel(path)
+            CHECK_EQ(text2file(variants[label], path), 1)
+            var/content = file2text(path)
+            var/list/decoded = json_decode(content)
+            CHECK_EQ(islist(decoded), 1)
+            CHECK_EQ(decoded["test"], 42)
+    catch(var/e)
+        err = e
+    if(fexists(path))
+        fdel(path)
+    CHECK_EQ(fexists(path), 0)
+    if(err)
+        throw err
+
+/proc/check_te_regex_group_list_type()
+    var/regex/r = regex("(foo)-(bar)")
+    CHECK_EQ(r.Find("foo-bar"), 1)
+    CHECK_EQ(r.group.len, 2)
+    var/list/copied = r.group.Copy()
+    CHECK_EQ(copied.len, 2)
+    CHECK_EQ(copied[1], "foo")
+    CHECK_EQ(copied[2], "bar")
+    copied[1] = "mutated"
+    CHECK_EQ(r.group[1], "foo")
+
+/proc/check_te_json_encode_unicode_valid()
+    var/latin = json_encode(list("foo" = "Toupé"))
+    CHECK_EQ(findtext(latin, "\\x"), 0)
+    var/list/latin_back = json_decode(latin, JSON_STRICT)
+    CHECK_EQ(latin_back["foo"], "Toupé")
+    var/cyr_word = "[ascii2text(1055)][ascii2text(1088)][ascii2text(1080)][ascii2text(1074)][ascii2text(1077)][ascii2text(1090)]"
+    var/cyr = json_encode(list("msg" = cyr_word))
+    CHECK_EQ(findtext(cyr, "\\x"), 0)
+    var/list/cyr_back = json_decode(cyr, JSON_STRICT)
+    CHECK_EQ(cyr_back["msg"], cyr_word)
+
+/proc/check_te_json_decode_single_quotes_in_string()
+    var/expected = "<h1 style='color:green'>Hey</h1>"
+    var/raw = "{\"ReturnData\":\"<h1 style='color:green'>Hey</h1>\"}"
+    var/list/decoded = json_decode(raw)
+    CHECK_EQ(islist(decoded), 1)
+    CHECK_EQ(decoded["ReturnData"], expected)
+    var/list/roundtrip = json_decode(json_encode(decoded))
+    CHECK_EQ(roundtrip["ReturnData"], expected)
+
+/proc/check_te_regex_replace_text_return()
+    var/input = "the Ses in this string should look all hissey"
+    var/expected = "the Sesss in thisss ssstring ssshould look all hisssey"
+    var/regex/r = regex("s{1,2}(?!s)", "g")
+    var/via_method = r.Replace(input, "sss")
+    CHECK_EQ(istext(via_method), 1)
+    CHECK_EQ(via_method, expected)
+    var/via_proc = replacetext(input, regex("s{1,2}(?!s)", "g"), "sss")
+    CHECK_EQ(istext(via_proc), 1)
+    CHECK_EQ(via_proc, expected)
+    var/regex/ctrl = regex("b+")
+    CHECK_EQ(ctrl.Replace("abbbc", "d"), "adc")
+
+/proc/check_te_json_encode_nested_depth()
+    var/list/cur = list("leaf" = "deep_sentinel")
+    var/expected = "{\"leaf\":\"deep_sentinel\"}"
+    for(var/d in 1 to 8)
+        cur = list("l[d]" = cur)
+        expected = "{\"l[d]\":[expected]}"
+    CHECK_EQ(json_encode(cur), expected)
+
+/proc/check_te_regex_negated_class_newline()
+    var/cr = ascii2text(13)
+    CHECK_EQ(findtext("X Y", regex("X \[^Z\]")), 1)
+    CHECK_EQ(findtext("X \n", regex("X \[^Z\]")), 1)
+    CHECK_EQ(findtext("X [cr]", regex("X \[^Z\]")), 1)
+    CHECK_EQ(findtext("X Z", regex("X \[^Z\]")), 0)
+    CHECK_EQ(findtext("X Y", regex("X (?!Z)")), 1)
+    CHECK_EQ(findtext("X \n", regex("X (?!Z)")), 1)
+    CHECK_EQ(findtext("X [cr]", regex("X (?!Z)")), 1)
+    CHECK_EQ(findtext("X Z", regex("X (?!Z)")), 0)
+    CHECK_EQ(findtext("X Y", regex("X \[^Z\]", "m")), 1)
+    CHECK_EQ(findtext("X \n", regex("X \[^Z\]", "m")), 0)
+    CHECK_EQ(findtext("X [cr]", regex("X \[^Z\]", "m")), 0)
+    CHECK_EQ(findtext("X Z", regex("X \[^Z\]", "m")), 0)
+
+/proc/check_te_replace_empty_and_md5_needle()
+    var/h1 = md5("1")
+    var/h2 = md5("12")
+    CHECK_EQ(replacetext("a", md5("1"), "b"), "a")
+    CHECK_EQ(replacetext("a", h1, "b"), "a")
+    CHECK_EQ(replacetext("a", md5("12"), "b"), "a")
+    CHECK_EQ(replacetext("a", h2, "b"), "a")
+    var/stored_foo = md5("foo")
+    CHECK_EQ("[md5("foo")]", stored_foo)
+    CHECK_EQ(replacetext("a", "", "b"), "a")
+    CHECK_EQ(replacetext("ab", "", "X"), "aXb")
+
+/proc/check_te_convert_text2path_builtins()
+    var/s_list = "/list"
+    var/s_world = "/world"
+    var/s_datum = "/datum"
+    var/s_bad = "/nonexistent_type_xyz"
+    CHECK_EQ(text2path(s_datum), /datum)
+    CHECK_EQ(text2path(s_bad), null)
+    CHECK_EQ(ispath(text2path(s_world)), 0)
+    CHECK_EQ(text2path(s_list), /list)
+
+/proc/te_json_err_check(raw, flags)
+    try
+        var/v = isnull(flags) ? json_decode(raw) : json_decode(raw, flags)
+        return isnull(v) ? "NULL" : "OK"
+    catch(var/exception/e)
+        return istype(e) ? "ERR" : "NOEXC"
+
+/proc/check_te_json_decode_strict_vs_permissive()
+    var/list/valid_ctrl = json_decode("\[1,true\]", JSON_STRICT)
+    CHECK_EQ(islist(valid_ctrl) && valid_ctrl.len == 2 && valid_ctrl[1] == 1 && valid_ctrl[2] == 1, 1)
+    CHECK_EQ(te_json_err_check("\[1,2}", null), "ERR")
+    CHECK_EQ(te_json_err_check("\[1,2}", JSON_STRICT), "ERR")
+    CHECK_EQ(te_json_err_check("\[1 true\]", null), "ERR")
+    CHECK_EQ(te_json_err_check("\[1 true\]", JSON_STRICT), "ERR")
+    CHECK_EQ(te_json_err_check("\[1,\]", null), "ERR")
+    CHECK_EQ(te_json_err_check("\[1,\]", JSON_STRICT), "ERR")
+    CHECK_EQ(te_json_err_check("\[1,,2\]", null), "ERR")
+    CHECK_EQ(te_json_err_check("\[1,,2\]", JSON_STRICT), "ERR")
+    CHECK_EQ(te_json_err_check("\[`a`\]", null), "ERR")
+    CHECK_EQ(te_json_err_check("\[`a`\]", JSON_STRICT), "ERR")
+    CHECK_EQ(te_json_err_check("\"ok\" junk", null), "NULL")
+    CHECK_EQ(te_json_err_check("\"ok\" junk", JSON_STRICT), "NULL")
+    var/list/nan_l = json_decode("\[NaN\]")
+    CHECK_EQ(islist(nan_l) && nan_l.len == 1 && isnum(nan_l[1]) && nan_l[1] != nan_l[1], 1)
+    CHECK_EQ(te_json_err_check("\[NaN\]", JSON_STRICT), "ERR")
+    var/list/pinf_l = json_decode("\[Infinity\]")
+    CHECK_EQ(islist(pinf_l) && pinf_l.len == 1 && isnum(pinf_l[1]) && pinf_l[1] > 1e30, 1)
+    CHECK_EQ(te_json_err_check("\[Infinity\]", JSON_STRICT), "ERR")
+    var/list/ninf_l = json_decode("\[-Infinity\]")
+    CHECK_EQ(islist(ninf_l) && ninf_l.len == 1 && isnum(ninf_l[1]) && ninf_l[1] < -1e30, 1)
+    CHECK_EQ(te_json_err_check("\[-Infinity\]", JSON_STRICT), "ERR")
+    var/list/sq_l = json_decode("\['a'\]")
+    CHECK_EQ(islist(sq_l) && sq_l.len == 1 && sq_l[1] == "a", 1)
+    CHECK_EQ(te_json_err_check("\['a'\]", JSON_STRICT), "ERR")

@@ -1,0 +1,4 @@
+/datum/p_in_v_tab
+	var
+		proc/bad()
+			return 1

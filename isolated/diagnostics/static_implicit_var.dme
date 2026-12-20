@@ -1,0 +1,5 @@
+/datum/st_imp_var
+	var/field = 5
+	proc/f()
+		var/static/x = field
+		return x

@@ -3,6 +3,10 @@
 /proc/known_failures(id)
     if(id == "http/status" && DM_BUILD == 1664)
         return list("islist(response) expected 1 got 0")
+    if(id == "http/status_204" && DM_BUILD == 1664)
+        return list("islist(response) expected 1 got 0")
+    if(id == "http/status_403" && DM_BUILD == 1664)
+        return list("islist(response) expected 1 got 0")
     return null
 
 /world/New()
@@ -12,6 +16,9 @@
     unsupported("http/status", "requires 516.1664", 2973389)
     unsupported("http/chunked", "requires 516.1664", 65489)
     unsupported("http/concurrent_waitfor", "requires 516.1664", 2772166)
+    unsupported("http/status_204", "requires 516.1664", 2176129)
+    unsupported("http/status_403", "requires 516.1664", 2686926)
+    unsupported("http/concurrent_two_servers", "requires 516.1664", 1886365)
     unsupported("http/secure", "requires 516.1664")
 #else
     if(world.byond_build >= 1670 && world.byond_build <= 1673)
@@ -20,18 +27,30 @@
         skip("http/status", reason, 2973389)
         skip("http/chunked", reason, 65489)
         skip("http/concurrent_waitfor", reason, 2772166)
+        skip("http/status_204", reason, 2176129)
+        skip("http/status_403", reason, 2686926)
+        skip("http/concurrent_two_servers", reason, 1886365)
         skip("http/secure", reason)
     else if(!world.params["port"])
         unavailable("http/post", "requires loopback fixture")
         unavailable("http/status", "requires loopback fixture", 2973389)
         unavailable("http/chunked", "requires loopback fixture", 65489)
         unavailable("http/concurrent_waitfor", "requires loopback fixture", 2772166)
+        unavailable("http/status_204", "requires loopback fixture", 2176129)
+        unavailable("http/status_403", "requires loopback fixture", 2686926)
+        unavailable("http/concurrent_two_servers", "requires loopback fixture", 1886365)
         unavailable("http/secure", "requires loopback fixture")
     else
         test("http/post", /proc/check_post)
         test("http/status", /proc/check_status, 2973389)
         test("http/chunked", /proc/check_chunked, 65489)
         test("http/concurrent_waitfor", /proc/check_concurrent_waitfor, 2772166)
+        test("http/status_204", /proc/check_status_204, 2176129)
+        test("http/status_403", /proc/check_status_403, 2686926)
+        if(world.params["port2"])
+            test("http/concurrent_two_servers", /proc/check_concurrent_two_servers, 1886365)
+        else
+            unavailable("http/concurrent_two_servers", "requires second loopback listener", 1886365)
         if(world.params["tls"])
             test("http/secure", /proc/check_secure)
         else
@@ -152,6 +171,58 @@
     CHECK_EQ(r2["b_status"], "200")
     CHECK_EQ(r2["b_body"], "first:p2:overlap")
     CHECK_EQ(r2["a_body"], "second:p2")
+
+/proc/check_status_204()
+    var/port = text2num(world.params["port"])
+    var/list/response = world.Export("http://127.0.0.1:[port]/no_content")
+    CHECK_EQ(islist(response), 1)
+    if(response)
+        CHECK_EQ(copytext(response["STATUS"], 1, 4), "204")
+
+/proc/check_status_403()
+    var/port = text2num(world.params["port"])
+    var/list/response = world.Export("http://127.0.0.1:[port]/forbidden")
+    CHECK_EQ(islist(response), 1)
+    if(response)
+        CHECK_EQ(copytext(response["STATUS"], 1, 4), "403")
+
+/proc/http_two_fetch(url, key, list/out)
+    set waitfor = 0
+    var/list/response = world.Export(url)
+    if(islist(response))
+        out["[key]_status"] = copytext(response["STATUS"], 1, 4)
+        out["[key]_body"] = response["CONTENT"] ? file2text(response["CONTENT"]) : ""
+    else
+        out["[key]_status"] = "ERR"
+        out["[key]_body"] = "ERR"
+    out["done"]++
+
+/proc/check_concurrent_two_servers()
+    var/port1 = text2num(world.params["port"])
+    var/port2 = text2num(world.params["port2"])
+    CHECK_EQ(port1 != port2, 1)
+
+    var/list/seq1 = world.Export("http://127.0.0.1:[port1]/fixed?tag=seq1")
+    var/list/seq2 = world.Export("http://127.0.0.1:[port2]/fixed?tag=seq2")
+    CHECK_EQ(islist(seq1) && copytext(seq1["STATUS"], 1, 4) == "200", 1)
+    CHECK_EQ(islist(seq2) && copytext(seq2["STATUS"], 1, 4) == "200", 1)
+    if(seq1)
+        CHECK_EQ(file2text(seq1["CONTENT"]), "seq1")
+    if(seq2)
+        CHECK_EQ(file2text(seq2["CONTENT"]), "seq2")
+
+    var/list/res = list("done" = 0)
+    http_two_fetch("http://127.0.0.1:[port1]/two/first?pair=dual1", "a", res)
+    http_two_fetch("http://127.0.0.1:[port2]/two/second?pair=dual1", "b", res)
+    var/waited = 0
+    while(res["done"] < 2 && waited < 40)
+        sleep(1)
+        waited++
+    CHECK_EQ(res["done"], 2)
+    CHECK_EQ(res["a_status"], "200")
+    CHECK_EQ(res["b_status"], "200")
+    CHECK_EQ(res["a_body"], "srvA:dual1:overlap")
+    CHECK_EQ(res["b_body"], "srvB:dual1")
 
 /proc/check_secure()
     var/port = text2num(world.params["tls"])

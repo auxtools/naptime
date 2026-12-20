@@ -1,0 +1,2 @@
+/mob/proc/bad_param_world_member(world.contents)
+	return 1

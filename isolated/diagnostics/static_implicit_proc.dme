@@ -1,0 +1,8 @@
+/proc/shared_helper()
+	return 1
+/datum/st_imp_proc
+	proc/shared_helper()
+		return 2
+	proc/f()
+		var/static/x = shared_helper()
+		return x

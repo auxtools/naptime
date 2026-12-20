@@ -1,0 +1,62 @@
+#include "../framework/runner.dm"
+
+/world
+    maxx = 16
+    maxy = 16
+    maxz = 1
+
+/proc/known_failures(id)
+    return null
+
+var/nt_tw_write_calls = 0
+
+/turf/Write(savefile/F)
+    nt_tw_write_calls++
+    return ..()
+
+/obj/nt_tw_marker
+    var/tag_id = ""
+
+/world/New()
+    nt_start()
+    test("savefile/turf/write_block", /proc/check_savefile_turf_write_block, 1959087)
+    finish()
+    del(world)
+
+/proc/check_savefile_turf_write_block()
+    nt_tw_write_calls = 0
+    var/list/tiles = block(locate(1, 1, 1), locate(16, 16, 1))
+    CHECK_EQ(tiles.len, 256)
+    var/list/created = list()
+    for(var/turf/t in tiles)
+        var/obj/nt_tw_marker/m = new(t)
+        m.tag_id = "tile_[t.x]_[t.y]"
+        created += m
+
+    var/savefile/f = new
+    f["block"] << tiles
+    f["marker"] << "after_block_save"
+
+    CHECK_EQ(nt_tw_write_calls >= 256, 1)
+    CHECK_EQ(f["marker"], "after_block_save")
+
+    for(var/obj/nt_tw_marker/m in created)
+        del m
+    created = null
+
+    var/list/restored
+    f["block"] >> restored
+    CHECK_EQ(islist(restored), 1)
+    CHECK_EQ(restored.len, 256)
+    var/turf/first_t = restored[1]
+    var/turf/last_t = restored[256]
+    CHECK_EQ(isturf(first_t), 1)
+    CHECK_EQ(isturf(last_t), 1)
+    var/obj/nt_tw_marker/m_first = locate(/obj/nt_tw_marker) in first_t
+    var/obj/nt_tw_marker/m_last = locate(/obj/nt_tw_marker) in last_t
+    CHECK_EQ(istype(m_first, /obj/nt_tw_marker), 1)
+    CHECK_EQ(istype(m_last, /obj/nt_tw_marker), 1)
+    if(istype(m_first, /obj/nt_tw_marker))
+        CHECK_EQ(m_first.tag_id, "tile_1_1")
+    if(istype(m_last, /obj/nt_tw_marker))
+        CHECK_EQ(m_last.tag_id, "tile_16_16")

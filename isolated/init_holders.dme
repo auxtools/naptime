@@ -1,0 +1,72 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+var/nt_ih_new_count = 0
+var/nt_ih_del_count = 0
+
+/obj/nt_ih_tracked
+    var/marker = "init"
+
+    New()
+        nt_ih_new_count++
+        return ..()
+
+    Del()
+        nt_ih_del_count++
+        return ..()
+
+/datum/nt_ih_holder_a
+    var/list/items = list(new /obj/nt_ih_tracked, new /image)
+
+/datum/nt_ih_holder_b
+    var/list/items = list(new /obj/nt_ih_tracked, new /image)
+
+/world/New()
+    nt_start()
+    test("objects/startup/holder_list_init", /proc/check_holder_list_init, 2380006)
+    finish()
+    del(world)
+
+/proc/check_holder_list_init()
+    // Before explicit construction: zero New/Del callbacks during startup init consolidation
+    CHECK_EQ(nt_ih_new_count, 0)
+    CHECK_EQ(nt_ih_del_count, 0)
+
+    var/datum/nt_ih_holder_a/a = new
+    var/datum/nt_ih_holder_b/b = new
+    CHECK_EQ(nt_ih_new_count, 2)
+    CHECK_EQ(nt_ih_del_count, 0)
+    CHECK_EQ(a.items == b.items, 0)
+    CHECK_EQ(a.items.len, 2)
+    CHECK_EQ(b.items.len, 2)
+
+    var/obj/nt_ih_tracked/oa = a.items[1]
+    var/obj/nt_ih_tracked/ob = b.items[1]
+    CHECK_EQ(istype(oa, /obj/nt_ih_tracked), 1)
+    CHECK_EQ(istype(ob, /obj/nt_ih_tracked), 1)
+    CHECK_EQ(oa == ob, 0)
+    CHECK_EQ(istype(a.items[2], /image), 1)
+    CHECK_EQ(istype(b.items[2], /image), 1)
+
+    oa.tag = "nt_ih_tag_a"
+    ob.tag = "nt_ih_tag_b"
+    CHECK_EQ(locate("nt_ih_tag_a") == oa, 1)
+    CHECK_EQ(locate("nt_ih_tag_b") == ob, 1)
+
+    oa.marker = "alpha"
+    ob.marker = "beta"
+    CHECK_EQ(oa.marker, "alpha")
+    CHECK_EQ(ob.marker, "beta")
+
+    del oa
+    CHECK_EQ(nt_ih_del_count, 1)
+    CHECK_EQ(a.items[1], null)
+    CHECK_EQ(ob != null, 1)
+    CHECK_EQ(b.items[1] == ob, 1)
+    CHECK_EQ(ob.marker, "beta")
+    CHECK_EQ(locate("nt_ih_tag_b") == ob, 1)
+
+    del ob
+    CHECK_EQ(nt_ih_del_count, 2)

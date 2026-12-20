@@ -27,6 +27,9 @@ var/shutdown_requested = 0
 var/del_ran = 0
 var/probe_deleted = 0
 var/datum/shutdown_probe/probe
+var/srv_world_new_entries = 0
+var/srv_global_call_hits = 0
+var/srv_mob_call_hits = 0
 
 /datum/shutdown_probe
     Del()
@@ -39,6 +42,9 @@ var/datum/shutdown_probe/probe
     ticks++
 
 /world/New()
+    srv_world_new_entries++
+    if(srv_world_new_entries > 1)
+        return
     nt_start()
     probe = new
     test("server/shell/safe", /proc/check_server_shell_safe)
@@ -50,6 +56,7 @@ var/datum/shutdown_probe/probe
     test("world/tick/first", /proc/check_first_tick, list(2968158, 2993658))
     test("server/clock/rate", /proc/check_server_clock_rate)
     test("server/profile/sendmaps_json", /proc/check_server_profile_sendmaps_json, list(2674071, 2674072))
+    test("server/calls/global_bad_proc", /proc/check_server_global_bad_proc, list(1055366, 2010455))
     shutdown_requested = 1
     shutdown()
 
@@ -173,3 +180,47 @@ var/datum/shutdown_probe/probe
             CHECK_EQ(entry["unit"], "s")
             CHECK_EQ(isnum(entry["value"]), 1)
             CHECK_EQ(isnum(entry["calls"]), 1)
+
+/proc/nt_srv_valid_global(a, b)
+    srv_global_call_hits++
+    return a + b
+
+/mob/nt_srv_caller_mob
+    proc/nt_srv_valid_global(a, b)
+        srv_mob_call_hits++
+        return a * b
+
+    proc/run_bad_calls()
+        var/list/errs = list()
+        try
+            call("nt_srv_valid_global")(2, 3)
+            errs += "no_err_bare"
+        catch(var/exception/e1)
+            errs += trimtext(e1.name)
+        try
+            call("notFound_nt_2010455")(1, 2)
+            errs += "no_err_missing"
+        catch(var/exception/e2)
+            errs += trimtext(e2.name)
+        return errs
+
+/proc/check_server_global_bad_proc()
+    srv_global_call_hits = 0
+    srv_mob_call_hits = 0
+    CHECK_EQ(srv_world_new_entries, 1)
+
+    var/ok = call("/proc/nt_srv_valid_global")(4, 5)
+    CHECK_EQ(ok, 9)
+    CHECK_EQ(srv_global_call_hits, 1)
+    CHECK_EQ(srv_mob_call_hits, 0)
+    CHECK_EQ(srv_world_new_entries, 1)
+
+    var/mob/nt_srv_caller_mob/m = new
+    var/list/errs = m.run_bad_calls()
+    CHECK_EQ(errs.len, 2)
+    CHECK_EQ(errs[1], "bad proc")
+    CHECK_EQ(errs[2], "bad proc")
+    CHECK_EQ(srv_global_call_hits, 1)
+    CHECK_EQ(srv_mob_call_hits, 0)
+    CHECK_EQ(srv_world_new_entries, 1)
+    del m

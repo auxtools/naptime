@@ -1,0 +1,92 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    if(id == "savefile/export/shared_icon_fields" && DM_BUILD < 1648)
+        return list("nt_ie_check_px(txt_loaded.icon, 4, 4, \"#123456\", \"#abcdef\") expected 1 got 0")
+    return null
+
+/obj/nt_ie_icon_multi
+    var/icon/icon_a
+    var/icon/icon_b
+    var/icon/icon_c
+
+/proc/nt_ie_check_px(val, w, h, px1, px2)
+    if(!isicon(val))
+        return 0
+    var/icon/ic = icon(val)
+    return (ic.Width() == w && ic.Height() == h \
+        && ic.GetPixel(1, 1) == px1 && ic.GetPixel(w, h) == px2)
+
+/world/New()
+    nt_start()
+    test("savefile/export/shared_icon_fields", /proc/check_export_shared_icon_fields, 1663894)
+    finish()
+    del(world)
+
+/proc/check_export_shared_icon_fields()
+    var/ic_path = "naptime-ie-dyn-[world.process].dmi"
+    if(fexists(ic_path))
+        fdel(ic_path)
+    var/err
+    try
+        var/icon/src_ic = icon('grid.gif')
+        src_ic.Crop(1, 1, 4, 4)
+        src_ic.DrawBox(null, 1, 1, 4, 4)
+        src_ic.DrawBox("#123456", 1, 1, 1, 1)
+        src_ic.DrawBox("#abcdef", 4, 4, 4, 4)
+        CHECK_EQ(fcopy(src_ic, ic_path), 1)
+        var/icon/dyn_ic = icon(file(ic_path))
+
+        var/obj/nt_ie_icon_multi/multi = new
+        multi.icon = dyn_ic
+        multi.icon_a = dyn_ic
+        multi.icon_b = dyn_ic
+        multi.icon_c = dyn_ic
+
+        // Binary-only control
+        var/savefile/sf_bin = new
+        sf_bin["multi"] << multi
+        var/obj/nt_ie_icon_multi/bin_loaded
+        sf_bin["multi"] >> bin_loaded
+        CHECK_EQ(istype(bin_loaded, /obj/nt_ie_icon_multi), 1)
+        CHECK_EQ(nt_ie_check_px(bin_loaded.icon, 4, 4, "#123456", "#abcdef"), 1)
+        CHECK_EQ(nt_ie_check_px(bin_loaded.icon_a, 4, 4, "#123456", "#abcdef"), 1)
+        CHECK_EQ(nt_ie_check_px(bin_loaded.icon_b, 4, 4, "#123456", "#abcdef"), 1)
+        CHECK_EQ(nt_ie_check_px(bin_loaded.icon_c, 4, 4, "#123456", "#abcdef"), 1)
+
+        // String-backed ExportText/ImportText round-trip
+        var/exported = sf_bin.ExportText("/")
+        CHECK_EQ(istext(exported), 1)
+        var/savefile/sf_txt = new
+        sf_txt.ImportText("/", exported)
+        var/obj/nt_ie_icon_multi/txt_loaded
+        sf_txt["multi"] >> txt_loaded
+        CHECK_EQ(istype(txt_loaded, /obj/nt_ie_icon_multi), 1)
+        CHECK_EQ(nt_ie_check_px(txt_loaded.icon, 4, 4, "#123456", "#abcdef"), 1)
+        CHECK_EQ(nt_ie_check_px(txt_loaded.icon_a, 4, 4, "#123456", "#abcdef"), 1)
+        CHECK_EQ(nt_ie_check_px(txt_loaded.icon_b, 4, 4, "#123456", "#abcdef"), 1)
+        CHECK_EQ(nt_ie_check_px(txt_loaded.icon_c, 4, 4, "#123456", "#abcdef"), 1)
+
+        // Single-field control
+        var/obj/single = new
+        single.icon = dyn_ic
+        var/savefile/sf_s1 = new
+        sf_s1["single"] << single
+        var/s_exp = sf_s1.ExportText("/")
+        var/savefile/sf_s2 = new
+        sf_s2.ImportText("/", s_exp)
+        var/obj/single_loaded
+        sf_s2["single"] >> single_loaded
+        CHECK_EQ(nt_ie_check_px(single_loaded.icon, 4, 4, "#123456", "#abcdef"), 1)
+
+        del multi
+        del bin_loaded
+        del txt_loaded
+        del single
+        del single_loaded
+    catch(var/exception/e)
+        err = e
+    if(fexists(ic_path))
+        fdel(ic_path)
+    if(err)
+        throw err

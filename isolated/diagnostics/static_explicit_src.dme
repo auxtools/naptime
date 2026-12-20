@@ -1,0 +1,4 @@
+/datum/st_exp_src
+	proc/f()
+		var/static/x = src
+		return x

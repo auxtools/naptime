@@ -1,7 +1,8 @@
 /proc/register_numeric_edges()
-    test("math/range/clamp_bounds", /proc/ne_clamp_bounds)
+    test("math/range/clamp_bounds", /proc/ne_clamp_bounds, 2518448)
     test("math/range/clamp_list", /proc/ne_clamp_list)
     test("math/range/minmax_types", /proc/ne_minmax_types)
+    test("math/range/minmax_single_scalar", /proc/ne_minmax_single_scalar, 2177902)
 #if DM_BUILD >= 1648
     test("math/range/vector_pixloc", /proc/ne_range_vector_pixloc)
 #else
@@ -27,6 +28,15 @@
     unsupported("math/angles/arctan_vector", "requires 516")
 #endif
     test("math/powers/edges", /proc/ne_powers_edges)
+    test("operators/arithmetic/variable_binary", /proc/ne_variable_binary, 2304548)
+    test("operators/arithmetic/zero_div_null", /proc/ne_zero_div_null, 2415946)
+#if DM_BUILD == 1670
+    skip("operators/arithmetic/grouping_order", "unsafe on 516.1670", 2382013)
+#else
+    test("operators/arithmetic/grouping_order", /proc/ne_grouping_order, 2382013)
+#endif
+    test("operators/bits/width_24bit", /proc/ne_bits_width_24bit, 2378903)
+    test("operators/bits/non_numeric_lhs", /proc/ne_bits_non_numeric_lhs, 2135540)
 #if DM_VERSION != 516 || DM_BUILD != 1670
     test("math/infinity/edges", /proc/ne_infinity_edges)
 #else
@@ -80,6 +90,16 @@
     unsupported("math/random/generator_shapes", "requires 516")
 #endif
     test("math/format/numbers_edges", /proc/ne_format_numbers_edges)
+    test("math/format/num2text_high_precision", /proc/ne_num2text_high_precision, 2331913)
+    test("math/color/rgb2num_runtime_list", /proc/ne_color_rgb2num_runtime_list, 2660264)
+    test("math/matrix/inverse_zero_pivot", /proc/ne_matrix_inverse_zero_pivot, 2154983)
+    test("math/matrix/interpolate_linear", /proc/ne_matrix_interpolate_linear, 1892738)
+#if DM_BUILD == 1670
+    skip("math/random/roll_large_count", "unsafe on 516.1670", 97975)
+#else
+    test("math/random/roll_large_count", /proc/ne_roll_large_count, 97975)
+#endif
+    test("math/literals/large_hex", /proc/ne_literals_large_hex, 1959798)
 #if DM_BUILD >= 1648
     test("lists/values/edges", /proc/ne_values_edges)
 #else
@@ -931,6 +951,271 @@
     var/exact = 16777216
     CHECK_EQ(exact - 1, 16777215)
     CHECK_EQ(exact + 1, exact)
+
+/proc/ne_minmax_single_scalar()
+    CHECK_EQ(min("hi"), "hi")
+    CHECK_EQ(max("hi"), "hi")
+    CHECK_EQ(min(7), 7)
+    CHECK_EQ(max(7), 7)
+    CHECK_EQ(min(list("hi")), "hi")
+    CHECK_EQ(max(list("hi")), "hi")
+    CHECK_EQ(min(list(7)), 7)
+    CHECK_EQ(max(list(7)), 7)
+
+/proc/ne_variable_binary()
+    var/a = 2
+    var/b = 3
+    CHECK_EQ(a ** b, 8)
+    CHECK_EQ(a ** b, 2 ** 3)
+    var/c = 7
+    var/d = 3
+    CHECK_EQ(c % d, 1)
+    var/e = 3
+    var/f = 2
+    CHECK_EQ(e << f, 12)
+    var/g = 12
+    CHECK_EQ(g >> f, 3)
+
+/proc/ne_div_helper(a, b)
+    return a / b
+
+/proc/ne_zero_div_null()
+    var/res_expr
+    var/err_expr
+    try
+        res_expr = (0 + null) / null
+    catch(var/exception/e1)
+        err_expr = trimtext(e1.name)
+    CHECK_EQ(isnull(res_expr), 1)
+    CHECK_EQ(err_expr, "Undefined operation: 0 / null")
+    var/res_dyn
+    var/err_dyn
+    try
+        res_dyn = ne_div_helper(0, null)
+    catch(var/exception/e2)
+        err_dyn = trimtext(e2.name)
+    CHECK_EQ(isnull(res_dyn), 1)
+    CHECK_EQ(err_dyn, "Undefined operation: 0 / null")
+    CHECK_EQ(ne_div_helper(0, 2), 0)
+    var/n = null
+    var/z = 0
+    CHECK_EQ(n < z, 0)
+    CHECK_EQ(z < n, 0)
+    CHECK_EQ(n > z, 0)
+    CHECK_EQ(z > n, 0)
+    CHECK_EQ(n <= z, 1)
+    CHECK_EQ(z <= n, 1)
+    CHECK_EQ(n >= z, 1)
+    CHECK_EQ(z >= n, 1)
+
+/proc/ne_bits_width_24bit()
+    var/x = 1
+    var/shifted = x << 16
+    CHECK_EQ(shifted, 65536)
+    CHECK_EQ(shifted >> 16, 1)
+    var/zero = 0
+    CHECK_EQ(~zero, 16777215)
+
+/proc/ne_bits_non_numeric_lhs()
+    var/a = 3
+    var/b = 32
+    var/s = 3
+    CHECK_EQ(a << s, 24)
+    CHECK_EQ(b >> s, 4)
+    var/t = "foo"
+    var/err_t_shl
+    try
+        var/r1 = t << s
+        err_t_shl = "unexpected:[r1]"
+    catch(var/exception/e1)
+        err_t_shl = trimtext(e1.name)
+    CHECK_EQ(findtext(err_t_shl, "type mismatch") > 0, 1)
+    var/err_t_shr
+    try
+        var/r2 = t >> s
+        err_t_shr = "unexpected:[r2]"
+    catch(var/exception/e2)
+        err_t_shr = trimtext(e2.name)
+    CHECK_EQ(findtext(err_t_shr, "type mismatch") > 0, 1)
+    var/p1 = /obj
+    var/p2 = /mob
+    var/err_p_shl
+    try
+        var/r3 = p1 << p2
+        err_p_shl = "unexpected:[r3]"
+    catch(var/exception/e3)
+        err_p_shl = trimtext(e3.name)
+    CHECK_EQ(findtext(err_p_shl, "type mismatch") > 0, 1)
+    var/err_p_shr
+    try
+        var/r4 = p1 >> p2
+        err_p_shr = "unexpected:[r4]"
+    catch(var/exception/e4)
+        err_p_shr = trimtext(e4.name)
+    CHECK_EQ(findtext(err_p_shr, "type mismatch") > 0, 1)
+
+/proc/ne_num2text_high_precision()
+    var/p = 1
+    var/p57_100
+    var/p57_5000
+    var/p70_100
+    var/p70_5000
+    for(var/j = 0 to 70)
+        if(j == 57)
+            p57_100 = num2text(p, 100)
+            p57_5000 = num2text(p, 5000)
+        if(j == 70)
+            p70_100 = num2text(p, 100)
+            p70_5000 = num2text(p, 5000)
+        p *= 2
+    CHECK_EQ(p57_100, "144115188075855872")
+    CHECK_EQ(p57_5000, "144115188075855872")
+    CHECK_EQ(p70_100, "1180591620717411303424")
+    CHECK_EQ(p70_5000, "1180591620717411303424")
+
+/proc/ne_color_rgb2num_runtime_list()
+    var/values[] = list(153, 234, 51)
+    var/from_space = COLORSPACE_RGB
+    var/to_space = COLORSPACE_HSV
+    var/from_color = rgb(values[1], values[2], values[3], space = from_space)
+    CHECK_EQ(lowertext(from_color), "#99ea33")
+    var/to_color[] = rgb2num(from_color, to_space)
+    var/list/lit_color = rgb2num("#99ea33", to_space)
+    CHECK_EQ(islist(to_color), 1)
+    CHECK_EQ(to_color.len, 3)
+    CHECK_EQ(lit_color.len, 3)
+    CHECK_EQ(to_color[1], lit_color[1])
+    CHECK_EQ(to_color[2], lit_color[2])
+    CHECK_EQ(to_color[3], lit_color[3])
+
+/proc/ne_matrix_inverse_zero_pivot()
+    var/matrix/r90 = turn(matrix(), 90)
+    var/matrix/ir90 = ~r90
+    var/matrix/p90 = r90 * ir90
+    CHECK_EQ(round(p90.a, 0.001), 1)
+    CHECK_EQ(round(p90.b, 0.001), 0)
+    CHECK_EQ(round(p90.c, 0.001), 0)
+    CHECK_EQ(round(p90.d, 0.001), 0)
+    CHECK_EQ(round(p90.e, 0.001), 1)
+    CHECK_EQ(round(p90.f, 0.001), 0)
+    var/matrix/r90_mut = turn(matrix(), 90)
+    CHECK_EQ(r90_mut.Invert(), r90_mut)
+    var/matrix/p90_mut = r90 * r90_mut
+    CHECK_EQ(round(p90_mut.a, 0.001), 1)
+    CHECK_EQ(round(p90_mut.e, 0.001), 1)
+
+    var/matrix/r270 = turn(matrix(), 270)
+    var/matrix/ir270 = ~r270
+    var/matrix/p270 = r270 * ir270
+    CHECK_EQ(round(p270.a, 0.001), 1)
+    CHECK_EQ(round(p270.b, 0.001), 0)
+    CHECK_EQ(round(p270.d, 0.001), 0)
+    CHECK_EQ(round(p270.e, 0.001), 1)
+    var/matrix/r270_mut = turn(matrix(), 270)
+    CHECK_EQ(r270_mut.Invert(), r270_mut)
+    var/matrix/p270_mut = r270 * r270_mut
+    CHECK_EQ(round(p270_mut.a, 0.001), 1)
+    CHECK_EQ(round(p270_mut.e, 0.001), 1)
+
+    var/matrix/ma = matrix(0, 1, 0, -1, 0, 0)
+    var/matrix/ima = ~ma
+    CHECK_EQ(ima.a, 0)
+    CHECK_EQ(ima.b, -1)
+    CHECK_EQ(ima.c, 0)
+    CHECK_EQ(ima.d, 1)
+    CHECK_EQ(ima.e, 0)
+    CHECK_EQ(ima.f, 0)
+    var/matrix/pma = ma * ima
+    CHECK_EQ(pma.a, 1)
+    CHECK_EQ(pma.b, 0)
+    CHECK_EQ(pma.d, 0)
+    CHECK_EQ(pma.e, 1)
+    var/matrix/ma_mut = matrix(0, 1, 0, -1, 0, 0)
+    CHECK_EQ(ma_mut.Invert(), ma_mut)
+    CHECK_EQ(ma_mut.a, 0)
+    CHECK_EQ(ma_mut.b, -1)
+    CHECK_EQ(ma_mut.c, 0)
+    CHECK_EQ(ma_mut.d, 1)
+    CHECK_EQ(ma_mut.e, 0)
+    CHECK_EQ(ma_mut.f, 0)
+
+/proc/ne_grouping_order()
+    var/a = 16777216
+    var/b = 1
+    var/c = 1
+    CHECK_EQ(num2text(a + b + c, 10), "16777216")
+    CHECK_EQ(num2text(a + (b + c), 10), "16777218")
+    CHECK_EQ(num2text((b + c) + a, 10), "16777218")
+    var/x = 1.0e38
+    var/y = 1.0e38
+    var/z = 1.0e-38
+    CHECK_EQ(isinf(x * y * z), 1)
+    var/grouped = x * (y * z)
+    var/reordered = (y * z) * x
+    CHECK_EQ(isinf(grouped), 0)
+    CHECK_EQ(grouped, reordered)
+    var/m1 = 1
+    var/m2 = "foo"
+    var/m3 = 2
+    var/mix_err
+    try
+        var/bad = m1 + (m2 + m3)
+        mix_err = "unexpected:[bad]"
+    catch(var/exception/e)
+        mix_err = trimtext(e.name)
+    CHECK_EQ(findtext(mix_err, "\"foo\" + 2") > 0, 1)
+
+/proc/ne_matrix_interpolate_linear()
+    var/matrix/m1 = matrix(1, 0, 2, 0, 2, 4)
+    var/matrix/m2 = matrix(3, 0, 6, 0, 4, 8)
+    var/matrix/m0 = m1.Interpolate(m2, 0)
+    CHECK_EQ(m0.a, 1)
+    CHECK_EQ(m0.b, 0)
+    CHECK_EQ(m0.c, 2)
+    CHECK_EQ(m0.d, 0)
+    CHECK_EQ(m0.e, 2)
+    CHECK_EQ(m0.f, 4)
+    var/matrix/m_end = m1.Interpolate(m2, 1)
+    CHECK_EQ(m_end.a, 3)
+    CHECK_EQ(m_end.b, 0)
+    CHECK_EQ(m_end.c, 6)
+    CHECK_EQ(m_end.d, 0)
+    CHECK_EQ(m_end.e, 4)
+    CHECK_EQ(m_end.f, 8)
+    var/matrix/mid = m1.Interpolate(m2, 0.5)
+    CHECK_EQ(mid.a, 2)
+    CHECK_EQ(mid.b, 0)
+    CHECK_EQ(mid.c, 4)
+    CHECK_EQ(mid.d, 0)
+    CHECK_EQ(mid.e, 3)
+    CHECK_EQ(mid.f, 6)
+    var/matrix/rev = m2.Interpolate(m1, 0.5)
+    CHECK_EQ(rev.a, 2)
+    CHECK_EQ(rev.b, 0)
+    CHECK_EQ(rev.c, 4)
+    CHECK_EQ(rev.d, 0)
+    CHECK_EQ(rev.e, 3)
+    CHECK_EQ(rev.f, 6)
+
+/proc/ne_roll_large_count()
+    rand_seed(42)
+    var/r_str = roll("1000000d6")
+    var/r_num = roll(1000000, 6)
+    CHECK_EQ(isnum(r_str), 1)
+    CHECK_EQ(r_str >= 1000000 && r_str <= 6000000, 1)
+    CHECK_EQ(isnum(r_num), 1)
+    CHECK_EQ(r_num >= 1000000 && r_num <= 6000000, 1)
+    var/r_huge = roll("2323232132d56567655")
+    CHECK_EQ(isnum(r_huge), 1)
+    CHECK_EQ(isinf(r_huge), 0)
+    CHECK_EQ(isnan(r_huge), 0)
+    CHECK_EQ(roll("3d1+2"), 5)
+
+/proc/ne_literals_large_hex()
+    CHECK_EQ(10000000000, 10000000000.0)
+    CHECK_EQ(-10000000000, -10000000000.0)
+    CHECK_EQ(0x100000000, 2 ** 32)
+    CHECK_EQ(-0x100000000, -(2 ** 32))
 
 #if DM_BUILD >= 1648
 /proc/ne_values_edges()

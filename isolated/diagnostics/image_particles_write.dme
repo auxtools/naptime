@@ -1,0 +1,3 @@
+/proc/check_image_particles_write()
+	var/image/im = image(null)
+	im.particles = null

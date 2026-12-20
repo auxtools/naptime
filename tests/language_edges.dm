@@ -1,9 +1,9 @@
 /proc/register_language_edges()
 #if DM_BUILD >= 1648
-    test("compiler/pragma/math_precision", /proc/test_le_pragma_math_precision, 2864591)
+    test("compiler/pragma/math_precision", /proc/test_le_pragma_math_precision, list(2524704, 2864591))
     test("compiler/pragma/syntax_selective", /proc/test_le_pragma_syntax_selective)
 #else
-    unsupported("compiler/pragma/math_precision", "requires 516.1648", 2864591)
+    unsupported("compiler/pragma/math_precision", "requires 516.1648", list(2524704, 2864591))
     unsupported("compiler/pragma/syntax_selective", "requires 516.1648")
 #endif
 #ifdef HAS_POWER_PRAGMA
@@ -35,7 +35,7 @@
     test("objects/garbage/collection", /proc/test_le_objects_garbage_collection)
     test("flow/for/numeric_and_copy", /proc/test_le_flow_for_numeric_and_copy)
     test("flow/switch/semantics", /proc/test_le_flow_switch_semantics)
-    test("flow/exception/edges", /proc/test_le_flow_exception_edges)
+    test("flow/exception/edges", /proc/test_le_flow_exception_edges, 1958055)
     test("flow/scheduler/edges", /proc/test_le_flow_scheduler_edges)
     test("pointers/semantics/lifecycle", /proc/test_le_pointers_semantics_lifecycle)
     test("operators/precedence/shortcircuit", /proc/test_le_operators_precedence_shortcircuit, 2894832)

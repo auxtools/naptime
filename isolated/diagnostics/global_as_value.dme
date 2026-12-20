@@ -1,0 +1,2 @@
+/proc/check_global_as_value()
+	global << "hi"

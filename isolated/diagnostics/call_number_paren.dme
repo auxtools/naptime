@@ -1,0 +1,3 @@
+/proc/check_call_number_paren()
+	var/x = (1(1**1))
+	return x

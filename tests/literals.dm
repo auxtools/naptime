@@ -15,7 +15,7 @@
     test("math/color/gradient_loop_negative", /proc/lit_color_gradient_loop_negative)
     test("math/random/generator_edges", /proc/lit_generator_edges)
     test("math/ieee/comparisons", /proc/lit_ieee_comparisons)
-    test("math/domain/boundaries", /proc/lit_math_domain_boundaries)
+    test("math/domain/boundaries", /proc/lit_math_domain_boundaries, 2524704)
     test("math/random/deterministic_edges", /proc/lit_random_deterministic_edges)
 
 /obj/lit_actor

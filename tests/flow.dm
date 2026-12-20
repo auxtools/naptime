@@ -1724,3 +1724,134 @@ var/flow_del_list_was_null = -1
     skip("flow/safe_statics_and_nonstatic_scoped/inc", CHAIN_SKIP)
 #endif
     test("flow/del", /proc/flow_del)
+    test("flow/safe_assign_implicit_src", /proc/test_flow_safe_assign_implicit_src, 2647066)
+    test("flow/do_while/continue_implicit_cond", /proc/test_flow_do_while_continue_implicit_cond, 2445083)
+
+/datum/safe_implicit_child
+    var/foo = ""
+    var/flag = "child_init"
+    var/child_pings = 0
+
+    proc/ping()
+        child_pings++
+
+/mob/safe_implicit_owner
+    name = "owner_alpha"
+    var/flag = "owner_init"
+    var/owner_pings = 0
+    var/datum/safe_implicit_child/child
+
+    proc/ping()
+        owner_pings++
+
+    proc/check_safe_calls()
+        child?.foo = name
+        ping()
+        ping()
+
+    proc/check_safe_read_write()
+        child?.foo = name
+        var/seen = flag
+        flag = "owner_updated"
+        return seen
+
+    proc/check_dot_calls_and_rw()
+        child.foo = name
+        ping()
+        var/seen = flag
+        flag = "owner_dot_updated"
+        return seen
+
+/proc/test_flow_safe_assign_implicit_src()
+    var/mob/safe_implicit_owner/m = new
+    var/datum/safe_implicit_child/c = new
+    m.child = c
+    m.check_safe_calls()
+    CHECK_EQ(c.foo, "owner_alpha")
+    CHECK_EQ(m.owner_pings, 2)
+    CHECK_EQ(c.child_pings, 0)
+
+    var/seen_safe = m.check_safe_read_write()
+    CHECK_EQ(seen_safe, "owner_init")
+    CHECK_EQ(m.flag, "owner_updated")
+    CHECK_EQ(c.flag, "child_init")
+
+    m.child = null
+    m.flag = "owner_null_init"
+    m.check_safe_calls()
+    var/seen_null = m.check_safe_read_write()
+    CHECK_EQ(m.owner_pings, 4)
+    CHECK_EQ(c.child_pings, 0)
+    CHECK_EQ(seen_null, "owner_null_init")
+    CHECK_EQ(m.flag, "owner_updated")
+
+    m.child = c
+    c.foo = ""
+    m.flag = "owner_dot_init"
+    var/seen_dot = m.check_dot_calls_and_rw()
+    CHECK_EQ(c.foo, "owner_alpha")
+    CHECK_EQ(m.owner_pings, 5)
+    CHECK_EQ(c.child_pings, 0)
+    CHECK_EQ(seen_dot, "owner_dot_init")
+    CHECK_EQ(m.flag, "owner_dot_updated")
+    CHECK_EQ(c.flag, "child_init")
+    del m
+
+/datum/dw_parser
+    var/list/query
+    var/err = 0
+
+/datum/dw_parser/New(list/q)
+    query = q
+
+/datum/dw_parser/proc/token(i)
+    if(i < 1 || i > query.len)
+        return null
+    return query[i]
+
+/datum/dw_parser/proc/parse_item(i, list/out)
+    out += "item:[token(i)]"
+    return i + 1
+
+/datum/dw_parser/proc/parse_array(i, list/out)
+    if(token(i) != "\[")
+        err = 1
+        return i + 1
+    out += token(i)
+    var/list/items = list()
+    i++
+    if(token(i) != "]")
+        var/list/cur = list()
+        var/guard = 0
+        do
+            guard++
+            if(guard > 16)
+                err = 2
+                break
+            var/tok = token(i)
+            if(tok == ",")
+                items[++items.len] = cur
+                cur = null
+                i++
+                continue
+            cur = list()
+            i = parse_item(i, cur)
+        while(token(i) && token(i) != "]")
+        if(cur)
+            items[++items.len] = cur
+    out[++out.len] = items
+    return i + 1
+
+/proc/test_flow_do_while_continue_implicit_cond()
+    var/list/tokens = list("\[", "1", ",", "2", ",", "3", "]")
+    var/datum/dw_parser/p = new(tokens)
+    var/list/out = list()
+    var/end_idx = p.parse_array(1, out)
+    CHECK_EQ(p.err, 0)
+    CHECK_EQ(end_idx, 8)
+    CHECK_EQ(out.len, 2)
+    var/list/parsed = out[2]
+    CHECK_EQ(parsed.len, 3)
+    CHECK_EQ(parsed[1][1], "item:1")
+    CHECK_EQ(parsed[2][1], "item:2")
+    CHECK_EQ(parsed[3][1], "item:3")

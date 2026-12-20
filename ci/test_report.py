@@ -107,6 +107,74 @@ class ReportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
                 report.parse(bad, platform)
 
+    def test_http_516_1664_engine_errors(self):
+        detail = "  http.dme:71  islist(response) expected 1 got 0\n"
+        # Single-status positive cases: 404, 204, 403
+        for code, case in [("404", "http/status"), ("204", "http/status_204"), ("403", "http/status_403")]:
+            with self.subTest(code=code):
+                platform, _, text = log("516.1664", "XFAIL", name=case, detail=detail)
+                text = text.replace("XFAIL ", f"BUG: Http error: HTTP server returned unexpected status: {code}\nXFAIL ")
+                self.assertEqual(report.parse(text, platform)[1][case][0], "b")
+        # Combined 404 + 204 + 403 positive case (with passing, trace, and unavailable siblings)
+        combined = (
+            "naptime  DM 516.1664  DD 516.1664  UNIX\n"
+            "PASS http/post\n"
+            "BUG: Http error: HTTP server returned unexpected status: 404\n"
+            "CHECK http/status http.dme:71 FAIL\n"
+            "XFAIL http/status\n" + detail +
+            "BUG: Http error: HTTP server returned unexpected status: 204\n"
+            "CHECK http/status_204 http.dme:174 FAIL\n"
+            "XFAIL http/status_204\n" + detail +
+            "BUG: Http error: HTTP server returned unexpected status: 403\n"
+            "CHECK http/status_403 http.dme:181 FAIL\n"
+            "XFAIL http/status_403\n" + detail +
+            "UNAVAILABLE http/secure  requires test certificate\n"
+            "1 passed  0 failed  0 errors  3 known  0 unexpected passes  0 skipped  0 unsupported  1 unavailable\n"
+            "RESULT PASS\nDONE\n"
+        )
+        ver, rows = report.parse(combined, "linux")
+        self.assertEqual(ver, "516.1664")
+        for case in ("http/status", "http/status_204", "http/status_403"):
+            self.assertEqual(rows[case][0], "b")
+        # Negative controls: duplicate, swapped 204/403, missing 204, intervening result,
+        # 500, 516.1665, extra runtime error, non-http case, wrong single-case code, passing with bug
+        dup = combined.replace("status: 204", "status: 404")
+        swapped = (combined
+                   .replace("status: 204", "status: __TMP__")
+                   .replace("status: 403", "status: 204")
+                   .replace("status: __TMP__", "status: 403"))
+        missing_204 = combined.replace("BUG: Http error: HTTP server returned unexpected status: 204\n", "")
+        intervening = combined.replace(
+            "BUG: Http error: HTTP server returned unexpected status: 404\n",
+            "BUG: Http error: HTTP server returned unexpected status: 404\nPASS http/chunked\n",
+        ).replace("1 passed", "2 passed")
+        wrong_status = combined.replace("status: 403", "status: 500")
+        wrong_build = combined.replace("516.1664", "516.1665")
+        extra_runtime = combined.replace("PASS http/post\n", "PASS http/post\nruntime error: extra\n")
+        non_http = combined.replace("PASS http/post", "PASS other/case")
+        _, _, mismatch = log("516.1664", "XFAIL", name="http/status_204", detail=detail)
+        mismatch = mismatch.replace("XFAIL ", "BUG: Http error: HTTP server returned unexpected status: 404\nXFAIL ")
+        _, _, pass_with_bug = log("516.1664", "PASS", name="http/status")
+        pass_with_bug = pass_with_bug.replace("PASS ", "BUG: Http error: HTTP server returned unexpected status: 404\nPASS ")
+        for bad in (dup, swapped, missing_204, intervening, wrong_status, wrong_build, extra_runtime, non_http, mismatch, pass_with_bug):
+            with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
+                report.parse(bad, "linux")
+        # Missing all diagnostics on affected 516.1664 XFAILs must also be rejected
+        for case in ("http/status", "http/status_204", "http/status_403"):
+            with self.subTest(missing_single=case):
+                platform, _, single_no_diag = log("516.1664", "XFAIL", name=case, detail=detail)
+                with self.assertRaisesRegex(ValueError, "Missing expected HTTP diagnostic"):
+                    report.parse(single_no_diag, platform)
+        all_diags_removed = "\n".join(
+            line for line in combined.splitlines()
+            if not line.startswith("BUG: Http error:")
+        ) + "\n"
+        with self.assertRaisesRegex(ValueError, "Missing expected HTTP diagnostic"):
+            report.parse(all_diags_removed, "linux")
+        # Filtered 516.1664 HTTP run with zero affected XFAILs and zero diagnostics remains valid
+        platform, _, no_xfail = log("516.1664", "PASS", name="http/get")
+        self.assertEqual(report.parse(no_xfail, platform)[1]["http/get"][0], "p")
+
     def test_engine_error_before_header(self):
         _, _, text = log("516.1692")
         with self.assertRaisesRegex(ValueError, "BUG: Bad ref"):

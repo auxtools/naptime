@@ -39,10 +39,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_fixed(self, status, body):
         self.send_response(status)
-        self.send_header("Content-Length", str(len(body)))
+        if body is not None:
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(body)
+        if body:
+            self.wfile.write(body)
 
     def _send_chunked(self, chunks):
         self.send_response(200)
@@ -59,6 +61,10 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path == "/secure" and isinstance(self.connection, ssl.SSLSocket):
             self._send_fixed(200, b"secure")
+        elif path == "/no_content":
+            self._send_fixed(204, None)
+        elif path == "/forbidden":
+            self._send_fixed(403, b"forbidden")
         elif path == "/fixed":
             tag = params.get("tag", [None])[0]
             body = tag.encode("ascii") if tag else b"fixed-body-payload"
@@ -98,6 +104,37 @@ class Handler(BaseHTTPRequestHandler):
                 pair.second_done.set()
             else:
                 self._send_fixed(504, f"second:{pair_id}:timeout".encode("ascii"))
+        elif path == "/two/first":
+            pair_id = params.get("pair", ["default"])[0]
+            pair = _get_pair(f"two:{pair_id}")
+            with pair.lock:
+                pair.first_active = True
+                pair.first_arrived.set()
+            overlapped = pair.second_done.wait(timeout=_RENDEZVOUS_TIMEOUT)
+            with pair.lock:
+                if not overlapped and pair.second_matched:
+                    overlapped = True
+                if not overlapped:
+                    pair.first_active = False
+                    pair.first_arrived.clear()
+            if overlapped:
+                pair.second_done.wait(timeout=0.5)
+                self._send_fixed(200, f"srvA:{pair_id}:overlap".encode("ascii"))
+            else:
+                self._send_fixed(504, f"srvA:{pair_id}:timeout".encode("ascii"))
+        elif path == "/two/second":
+            pair_id = params.get("pair", ["default"])[0]
+            pair = _get_pair(f"two:{pair_id}")
+            arrived = pair.first_arrived.wait(timeout=_RENDEZVOUS_TIMEOUT)
+            with pair.lock:
+                matched = arrived and pair.first_active
+                if matched:
+                    pair.second_matched = True
+            if matched:
+                self._send_fixed(200, f"srvB:{pair_id}".encode("ascii"))
+                pair.second_done.set()
+            else:
+                self._send_fixed(504, f"srvB:{pair_id}:timeout".encode("ascii"))
         else:
             self._send_fixed(404, b"missing")
 
@@ -122,7 +159,7 @@ if __name__ == "__main__":
     with ExitStack() as stack:
         command = sys.argv[1:]
         env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-        command[-1] += f"&port={listen(stack)}"
+        command[-1] += f"&port={listen(stack)}&port2={listen(stack)}"
         cert = env.pop("NAPTIME_TEST_CERT", None)
         key = env.pop("NAPTIME_TEST_KEY", None)
         if cert or key:
