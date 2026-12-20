@@ -3,13 +3,14 @@
     test("movement/grid/regions", /proc/check_movement_grid_regions)
     test("movement/grid/visibility", /proc/check_movement_grid_visibility)
     test("movement/grid/steps", /proc/check_movement_grid_steps)
-    test("movement/grid/random", /proc/check_movement_grid_random)
+    test("movement/grid/random", /proc/check_movement_grid_random, 92832)
     test("movement/grid/contents", /proc/check_movement_grid_contents)
     test("movement/bounds/query", /proc/check_movement_bounds_query)
     test("movement/events/cross", /proc/check_movement_events_cross)
     test("movement/grid/walk", /proc/check_movement_grid_walk)
     test("movement/grid/paths", /proc/check_movement_grid_paths)
-    test("movement/grid/walk_random", /proc/check_movement_grid_walk_random)
+    test("movement/grid/walk_random", /proc/check_movement_grid_walk_random, 118074)
+    test("movement/grid/walk_random_default", /proc/check_movement_grid_walk_random_default, 118074)
     test("movement/events/enter", /proc/check_movement_events_enter)
     test("movement/grid/opacity", /proc/check_movement_grid_opacity)
 
@@ -197,6 +198,19 @@
     sleep(3)
     walk(o, 0)
     CHECK_EQ(o.steps > 0, 1)
+    del o
+
+/proc/check_movement_grid_walk_random_default()
+    var/obj/walker/o = new(locate(5, 4, 1))
+    try
+        walk_rand(o)
+        sleep(3)
+        walk(o, 0)
+        CHECK_EQ(o.steps > 0, 1)
+    catch(var/e)
+        walk(o, 0)
+        del o
+        throw e
     del o
 
 /obj/container

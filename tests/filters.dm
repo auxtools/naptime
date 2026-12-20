@@ -24,6 +24,7 @@
     unsupported("appearance/filters/names", "requires 516", list(2992239, 2980598))
     unsupported("appearance/icon/offsets", "requires 516")
 #endif
+    test("appearance/filters/animate_abstract", /proc/test_appearance_filters_animate_abstract, 2349322)
 #if DM_BUILD >= 1667
     test("appearance/filters/transform", /proc/test_appearance_filters_transform, 2975877)
 #else
@@ -128,6 +129,18 @@
     CHECK_EQ(o.pixel_z, 0)
     del o
 #endif
+
+/proc/test_appearance_filters_animate_abstract()
+    var/raw = filter(type = "blur", size = 1)
+    var/caught = 0
+    var/msg = ""
+    try
+        animate(raw, size = 4, time = 1)
+    catch(var/exception/e)
+        caught = 1
+        msg = e.name
+    CHECK_EQ(caught, 1)
+    CHECK_EQ(findtext(msg, "abstract filter") > 0, 1)
 
 #if DM_BUILD >= 1667
 /proc/test_appearance_filters_transform()

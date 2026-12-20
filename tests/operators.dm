@@ -9,15 +9,19 @@
     test("operators/eval/shortcircuit_counts", /proc/test_eval_shortcircuit_counts)
     test("operators/compare/instance_rhs", /proc/test_fl_compare_instance, list(2983414, 2989336))
     test("operators/assign/shift", /proc/test_shift_assign, 2992876)
+    test("operators/assign/shift_left_fallback", /proc/test_shift_left_fallback, 2992876)
+    test("operators/assign/shift_right_fallback", /proc/test_shift_right_fallback, 2992876)
     test("operators/compare/equivalence", /proc/test_equivalence, 2992793)
     test("operators/compare/equivalence_dispatch", /proc/test_equivalence_dispatch, 2992793)
     test("operators/turn", /proc/test_turn, 2992545)
+    test("operators/turn/mob_area", /proc/test_turn_mob_area, 2992545)
     test("operators/throw", /proc/test_operator_throw, 2992875)
     test("operators/step/statement", /proc/test_step_statement, list(2992876, 2993671))
+    test("operators/step/statement_datum", /proc/test_step_statement_datum, 2992876)
 #ifdef SAFE_PREFIX_REFERENCE
-    test("operators/step/reference", /proc/test_step_reference, 2993672)
+    test("operators/step/reference", /proc/test_step_reference, list(2857111, 2993672))
 #else
-    skip("operators/step/reference", "bad prefix references on 516.1690", 2993672)
+    skip("operators/step/reference", "bad prefix references on 516.1690", list(2857111, 2993672))
 #endif
 
 /datum/operand
@@ -65,6 +69,34 @@
     CHECK_EQ((c += 3), 9)
     CHECK_EQ(c, 9)
     CHECK_EQ(original.value, 6)
+
+/datum/shift_box
+    var/offset
+
+    New(n = 0)
+        offset = n
+
+    proc/operator<<(amount)
+        return new /datum/shift_box(offset - amount)
+
+    proc/operator>>(amount)
+        return new /datum/shift_box(offset + amount)
+
+/proc/test_shift_left_fallback()
+    var/datum/shift_box/original = new(10)
+    var/datum/shift_box/cur = original
+    cur <<= 3
+    CHECK_EQ(cur != original, 1)
+    CHECK_EQ(cur.offset, 7)
+    CHECK_EQ(original.offset, 10)
+
+/proc/test_shift_right_fallback()
+    var/datum/shift_box/original = new(10)
+    var/datum/shift_box/cur = original
+    cur >>= 5
+    CHECK_EQ(cur != original, 1)
+    CHECK_EQ(cur.offset, 15)
+    CHECK_EQ(original.offset, 10)
 
 /proc/test_equivalence()
     var/datum/operand/a = new(3)
@@ -155,6 +187,32 @@
     CHECK_VALUE(turn(a, -45), -42)
     CHECK_EQ(a.value, 3)
 
+/mob/turn_mob
+    var/calls = 0
+
+    proc/operator_turn(angle)
+        calls++
+        return angle + 100
+
+/area/turn_area
+    var/calls = 0
+
+    proc/operator_turn(angle)
+        calls++
+        return angle + 200
+
+/proc/test_turn_mob_area()
+    var/mob/turn_mob/m = new
+    var/area/turn_area/a = new
+    CHECK_VALUE(turn(m, 10), 110)
+    CHECK_EQ(m.calls, 1)
+    CHECK_EQ(a.calls, 0)
+    CHECK_VALUE(turn(a, 10), 210)
+    CHECK_EQ(m.calls, 1)
+    CHECK_EQ(a.calls, 1)
+    del m
+    del a
+
 /proc/test_operator_throw()
     var/datum/operand/a = new(3)
     var/result
@@ -178,6 +236,16 @@
     CHECK_EQ(b == 2, 1)
     CHECK_EQ(c == 4, 1)
     CHECK_EQ(d == 2, 1)
+    CHECK_EQ(original.value, 3)
+
+/proc/test_step_statement_datum()
+    var/datum/operand/step/original = new(3)
+    var/datum/operand/step/cur = original
+    cur++
+    CHECK_EQ(istype(cur, /datum/operand/step), 1)
+    CHECK_EQ(cur != original, 1)
+    var/next_val = istype(cur, /datum/operand/step) ? cur.value : null
+    CHECK_EQ(next_val, 4)
     CHECK_EQ(original.value, 3)
 
 /datum/operand/step
@@ -225,8 +293,10 @@
     var/matrix/m = matrix()
     var/datum/d = new
     CHECK_EQ(fl_expect_cmp_error(empty, 3, ">"), "ERR")
+    CHECK_EQ(fl_expect_cmp_error(empty, -1, ">"), "ERR")
     CHECK_EQ(fl_expect_cmp_error(d, 3, "<"), "ERR")
     CHECK_EQ(fl_expect_cmp_error(3, empty, "<"), "ERR")
+    CHECK_EQ(fl_expect_cmp_error(-1, empty, "<"), "ERR")
     CHECK_EQ(fl_expect_cmp_error(3, empty, ">"), "ERR")
     CHECK_EQ(fl_expect_cmp_error(3, empty, "<="), "ERR")
     CHECK_EQ(fl_expect_cmp_error(3, empty, ">="), "ERR")

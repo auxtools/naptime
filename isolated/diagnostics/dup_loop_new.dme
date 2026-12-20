@@ -1,0 +1,4 @@
+/proc/dup_loop_after_new()
+    var/b = new /obj
+    for(var/b in list(1))
+        return b

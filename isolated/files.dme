@@ -15,6 +15,7 @@
     nt_start()
     test("files/text/bom", /proc/check_bom, 2959019)
     test("files/text/copy", /proc/check_files)
+    test("files/flist/prefix", /proc/check_flist_prefix, 2762861)
     test("world/config/env", /proc/check_env)
     test("world/config/local", /proc/check_local)
     test("savefile/lock", /proc/check_lock)
@@ -29,6 +30,7 @@
         test("world/config/admin", /proc/check_admin, 2958929)
     else
         unavailable("world/config/admin", "requires an empty test directory", 2958929)
+    test("files/list/accented_dir", /proc/check_files_accented_dir, 2639141)
     finish()
     del(world)
 
@@ -74,6 +76,61 @@
     CHECK_EQ(fdel(path), 1)
     CHECK_EQ(fexists(path), 0)
     CHECK_EQ(fexists(copy), 0)
+
+/proc/check_flist_prefix()
+    var/dir = "naptime-flist-[world.process]/"
+    var/f1 = "[dir]alpha_one.txt"
+    var/f2 = "[dir]alpha_two.txt"
+    var/f3 = "[dir]beta.txt"
+    var/sub = "[dir]alpha_sub/"
+    var/fsub = "[sub]nested.txt"
+    CHECK_EQ(fexists(f1), 0)
+    if(fexists(f1))
+        return
+    CHECK_EQ(text2file("one", f1), 1)
+    CHECK_EQ(text2file("two", f2), 1)
+    CHECK_EQ(text2file("other", f3), 1)
+    CHECK_EQ(text2file("nested", fsub), 1)
+
+    var/list/all_entries = flist(dir)
+    CHECK_EQ(islist(all_entries), 1)
+    CHECK_EQ(all_entries.len, 4)
+    CHECK_EQ("alpha_one.txt" in all_entries, 1)
+    CHECK_EQ("alpha_two.txt" in all_entries, 1)
+    CHECK_EQ("beta.txt" in all_entries, 1)
+    CHECK_EQ("alpha_sub/" in all_entries, 1)
+
+    var/list/pref1 = flist("[dir]alpha_")
+    CHECK_EQ(islist(pref1), 1)
+    CHECK_EQ(pref1.len, 3)
+    CHECK_EQ("alpha_one.txt" in pref1, 1)
+    CHECK_EQ("alpha_two.txt" in pref1, 1)
+    CHECK_EQ("alpha_sub/" in pref1, 1)
+    CHECK_EQ("beta.txt" in pref1, 0)
+
+    var/list/exact_one = flist("[dir]alpha_one")
+    CHECK_EQ(islist(exact_one), 1)
+    CHECK_EQ(exact_one.len, 1)
+    CHECK_EQ("alpha_one.txt" in exact_one, 1)
+
+    var/list/missing = flist("[dir]zzz_missing")
+    CHECK_EQ(islist(missing), 1)
+    CHECK_EQ(missing.len, 0)
+
+    var/list/pref2 = flist("[dir]alpha_")
+    CHECK_EQ(islist(pref2), 1)
+    CHECK_EQ(pref2.len, 3)
+    CHECK_EQ("alpha_one.txt" in pref2, 1)
+    CHECK_EQ("alpha_two.txt" in pref2, 1)
+    CHECK_EQ("alpha_sub/" in pref2, 1)
+
+    CHECK_EQ(fdel(fsub), 1)
+    CHECK_EQ(fdel(sub), 1)
+    CHECK_EQ(fdel(f1), 1)
+    CHECK_EQ(fdel(f2), 1)
+    CHECK_EQ(fdel(f3), 1)
+    CHECK_EQ(fdel(dir), 1)
+    CHECK_EQ(fexists(f1), 0)
 
 /proc/check_lock()
     var/path = "naptime-lock.sav"
@@ -148,3 +205,55 @@
     CHECK_EQ(ckey_b in entries, 1)
     world.SetConfig("APP/admin", ckey_a, null)
     world.SetConfig("APP/admin", ckey_b, null)
+
+/proc/check_files_accented_dir()
+    var/accent = ascii2text(233)
+    var/ascii_dir = "naptime-ascii-[world.process]"
+    var/accent_dir = "naptime-caf[accent]-[world.process]"
+    var/a1 = "[ascii_dir]/alpha.txt"
+    var/a2 = "[ascii_dir]/beta.txt"
+    var/a_copy = "[ascii_dir]/copy.txt"
+    var/u1 = "[accent_dir]/alpha.txt"
+    var/u2 = "[accent_dir]/beta.txt"
+    var/u_copy = "[accent_dir]/copy.txt"
+    CHECK_EQ(fexists(a1), 0)
+    CHECK_EQ(fexists(u1), 0)
+    if(fexists(a1) || fexists(u1))
+        return
+    var/err
+    try
+        CHECK_EQ(text2file("one", a1), 1)
+        CHECK_EQ(text2file("two", a2), 1)
+        CHECK_EQ(text2file("one", u1), 1)
+        CHECK_EQ(text2file("two", u2), 1)
+        CHECK_EQ(fexists(a1), 1)
+        CHECK_EQ(fexists(u1), 1)
+        CHECK_EQ(fcopy(file(a1), a_copy), 1)
+        CHECK_EQ(fcopy(file(u1), u_copy), 1)
+        CHECK_EQ(fexists(a_copy), 1)
+        CHECK_EQ(fexists(u_copy), 1)
+
+        var/list/ascii_list = flist("[ascii_dir]/")
+        var/list/accent_list = flist("[accent_dir]/")
+        CHECK_EQ(ascii_list.len, 3)
+        CHECK_EQ(accent_list.len, 3)
+        CHECK_EQ("alpha.txt" in ascii_list, 1)
+        CHECK_EQ("beta.txt" in ascii_list, 1)
+        CHECK_EQ("copy.txt" in ascii_list, 1)
+        CHECK_EQ("alpha.txt" in accent_list, 1)
+        CHECK_EQ("beta.txt" in accent_list, 1)
+        CHECK_EQ("copy.txt" in accent_list, 1)
+    catch(var/exception/e)
+        err = e
+    fdel(a_copy)
+    fdel(a1)
+    fdel(a2)
+    fdel("[ascii_dir]/")
+    fdel(u_copy)
+    fdel(u1)
+    fdel(u2)
+    fdel("[accent_dir]/")
+    CHECK_EQ(fexists(a1), 0)
+    CHECK_EQ(fexists(u1), 0)
+    if(err)
+        throw err

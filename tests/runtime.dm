@@ -1,6 +1,6 @@
 /proc/register_runtime()
     test("calls/dynamic/waitfor", /proc/test_fe_call_waitfor, 2961932)
-    test("types/parent/identity", /proc/check_types_parent_identity)
+    test("types/parent/identity", /proc/check_types_parent_identity, 1980005)
     test("types/predicates", /proc/check_types_predicates)
     test("types/paths", /proc/check_types_paths)
     test("types/reference", /proc/check_types_reference)
@@ -20,12 +20,18 @@
     test("types/image/membership", /proc/check_types_image_membership)
     test("types/atom/appearance", /proc/check_types_atom_appearance)
     test("types/atom/visual_lists", /proc/check_types_atom_visual_lists)
-    test("world/defaults", /proc/check_world_defaults)
+    test("world/defaults", /proc/check_world_defaults, 2837392)
+    test("world/vars/invalid_dynamic", /proc/check_world_vars_invalid_dynamic, 2798255)
+    test("world/vars/exclude_cache_lifespan", /proc/check_world_vars_exclude_cache_lifespan, 2884691)
     test("world/environment", /proc/check_world_environment)
     test("types/mob/group", /proc/check_types_mob_group)
     test("calls/topic", /proc/check_calls_topic)
     test("flow/scheduler/background", /proc/check_flow_scheduler_background)
     test("appearance/filters/parameters", /proc/check_appearance_filters_parameters)
+    test("types/atom/luminosity_gender", /proc/check_types_atom_luminosity_gender, 2769964)
+    test("calls/arglist/new_default", /proc/check_calls_arglist_new_default, 2524183)
+    test("text/split/regex_eof_zero_width", /proc/check_text_split_regex_eof_zero_width, 2546182)
+    test("appearance/mutable/overlays_cut", /proc/check_appearance_mutable_overlays_cut, 2348509)
 
 var/nt_scope_value = "global"
 
@@ -371,6 +377,70 @@ var/nt_scope_value = "global"
     CHECK_EQ(world.sleep_offline, 0)
     CHECK_EQ(world.game_state, 0)
 
+/proc/check_world_vars_invalid_dynamic()
+    var/read_err = null
+    try
+        var/v = world:icon
+        if(v)
+            read_err = "unexpected:[v]"
+    catch(var/exception/e_read)
+        read_err = trimtext(e_read.name)
+    CHECK_EQ(istext(read_err), 1)
+    if(istext(read_err))
+        CHECK_EQ(findtext(read_err, "icon") > 0, 1)
+
+    var/write_err = null
+    try
+        world:icon = 1
+    catch(var/exception/e_write)
+        write_err = trimtext(e_write.name)
+    CHECK_EQ(istext(write_err), 1)
+    if(istext(write_err))
+        CHECK_EQ(findtext(write_err, "icon") > 0, 1)
+
+    CHECK_EQ(world:maxx, world.maxx)
+    var/prev_status = world.status
+    world:status = "nt-dyn-2798255"
+    CHECK_EQ(world:status, "nt-dyn-2798255")
+    world:status = prev_status
+    CHECK_EQ(world.status, prev_status)
+
+/proc/check_world_vars_exclude_cache_lifespan()
+    var/saw_maxx = 0
+    var/saw_cache = 0
+    for(var/k in world.vars)
+        if(k == "maxx")
+            saw_maxx = 1
+        else if(k == "cache_lifespan")
+            saw_cache = 1
+    CHECK_EQ(saw_maxx, 1)
+    CHECK_EQ(saw_cache, 0)
+
+    var/json_text = json_encode(world.vars)
+    CHECK_EQ(istext(json_text), 1)
+    var/list/decoded = json_decode(json_text)
+    CHECK_EQ(islist(decoded), 1)
+    if(islist(decoded))
+        CHECK_EQ("maxx" in decoded, 1)
+        CHECK_EQ("cache_lifespan" in decoded, 0)
+
+    var/params_text = list2params(world.vars)
+    CHECK_EQ(istext(params_text), 1)
+    var/list/parsed = params2list(params_text)
+    CHECK_EQ(islist(parsed), 1)
+    if(islist(parsed))
+        CHECK_EQ("maxx" in parsed, 1)
+        CHECK_EQ("cache_lifespan" in parsed, 0)
+
+    var/datum/sink = new
+    var/out_err = null
+    try
+        sink << world.vars
+    catch(var/exception/e_out)
+        out_err = trimtext(e_out.name)
+    CHECK_EQ(out_err, null)
+    del sink
+
 /proc/check_world_environment()
     CHECK_EQ(isnum(world.process) || istext(world.process), 1)
     CHECK_EQ(isnum(world.port), 1)
@@ -472,3 +542,100 @@ var/nt_scope_value = "global"
     CHECK_EQ(r4, "done:global")
     CHECK_EQ(e4.Join(","), "inner:global,after:global")
     del t
+
+/mob/lum_overflow_base
+    gender = NEUTER
+    luminosity = 0
+
+/mob/lum_overflow_8
+    gender = NEUTER
+    luminosity = 0x08
+
+/mob/lum_overflow_16
+    gender = NEUTER
+    luminosity = 0x10
+
+/mob/lum_overflow_24
+    gender = NEUTER
+    luminosity = 0x18
+
+/proc/check_types_atom_luminosity_gender()
+    var/mob/lum_overflow_base/m0 = new
+    var/mob/lum_overflow_8/m8 = new
+    var/mob/lum_overflow_16/m16 = new
+    var/mob/lum_overflow_24/m24 = new
+    CHECK_EQ(m0.gender, NEUTER)
+    CHECK_EQ(m0.luminosity, 0)
+    CHECK_EQ(m8.luminosity, 8)
+    CHECK_EQ(m16.luminosity, 16)
+    CHECK_EQ(m24.luminosity, 24)
+    CHECK_EQ(m8.gender, NEUTER)
+    CHECK_EQ(m16.gender, NEUTER)
+    CHECK_EQ(m24.gender, NEUTER)
+    del m0
+    del m8
+    del m16
+    del m24
+
+/datum/arglist_no_new
+
+/datum/arglist_has_new
+    New()
+        ..()
+
+/proc/check_calls_arglist_new_default()
+    var/datum/arglist_no_new/direct = new /datum/arglist_no_new(1, 2, 3)
+    CHECK_EQ(istype(direct, /datum/arglist_no_new), 1)
+    var/list/nonempty = list(1, 2, 3)
+    var/list/empty = list()
+
+    var/datum/arglist_has_new/has_nonempty = new /datum/arglist_has_new(arglist(nonempty))
+    CHECK_EQ(istype(has_nonempty, /datum/arglist_has_new), 1)
+
+    var/err_emp_has = null
+    try
+        var/datum/arglist_has_new/d_eh = new /datum/arglist_has_new(arglist(empty))
+        CHECK_EQ(istype(d_eh, /datum/arglist_has_new), 1)
+    catch(var/exception/e1)
+        err_emp_has = trimtext(e1.name)
+    CHECK_EQ(err_emp_has, null)
+
+    var/err_nonew_nonempty = null
+    try
+        var/datum/arglist_no_new/d_nn = new /datum/arglist_no_new(arglist(nonempty))
+        CHECK_EQ(istype(d_nn, /datum/arglist_no_new), 1)
+    catch(var/exception/e2)
+        err_nonew_nonempty = trimtext(e2.name)
+    CHECK_EQ(err_nonew_nonempty, null)
+
+    var/err_nonew_empty = null
+    try
+        var/datum/arglist_no_new/d_ne = new /datum/arglist_no_new(arglist(empty))
+        CHECK_EQ(istype(d_ne, /datum/arglist_no_new), 1)
+    catch(var/exception/e3)
+        err_nonew_empty = trimtext(e3.name)
+    CHECK_EQ(err_nonew_empty, null)
+
+/proc/check_text_split_regex_eof_zero_width()
+    var/list/parts = splittext("Guy1|Hello\nGuy2|Hi\nGuy3|End", regex("\\||$", "m"))
+    CHECK_EQ(parts.len, 7)
+    if(parts.len == 7)
+        CHECK_EQ(parts[1], "Guy1")
+        CHECK_EQ(parts[2], "Hello")
+        CHECK_EQ(parts[3], "\nGuy2")
+        CHECK_EQ(parts[4], "Hi")
+        CHECK_EQ(parts[5], "\nGuy3")
+        CHECK_EQ(parts[6], "End")
+        CHECK_EQ(parts[7], "")
+
+/proc/check_appearance_mutable_overlays_cut()
+    var/obj/o = new
+    o.overlays += image(icon = null, icon_state = "a")
+    var/mutable_appearance/ma = new(o)
+    CHECK_EQ(ma.overlays.len, 1)
+    ma.overlays.Cut()
+    CHECK_EQ(ma.overlays.len, 0)
+    CHECK_EQ(o.overlays.len, 1)
+    o.appearance = ma
+    CHECK_EQ(o.overlays.len, 0)
+    del o

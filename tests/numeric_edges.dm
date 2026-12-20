@@ -20,7 +20,7 @@
 #else
     unsupported("math/sign/vector", "requires 516.1668")
 #endif
-    test("math/angles/arctan_polar", /proc/ne_arctan_polar)
+    test("math/angles/arctan_polar", /proc/ne_arctan_polar, 2918604)
 #if DM_BUILD >= 1648
     test("math/angles/arctan_vector", /proc/ne_arctan_vector)
 #else
@@ -43,6 +43,7 @@
     test("math/matrix/constructors", /proc/ne_matrix_constructors)
     test("math/matrix/operators", /proc/ne_matrix_operators)
     test("math/matrix/interpolate", /proc/ne_matrix_interpolate)
+    test("math/matrix/divide_constant", /proc/ne_matrix_divide_constant, 2818385)
 #if DM_BUILD >= 1648
     test("vector/constructors", /proc/ne_vector_constructors)
     test("vector/arithmetic", /proc/ne_vector_arithmetic)
@@ -64,8 +65,15 @@
 #endif
     test("math/color/spaces", /proc/ne_color_spaces, 2840215)
     test("math/color/gradient_modes", /proc/ne_color_gradient_modes)
+    test("math/color/gradient_var_list", /proc/ne_color_gradient_var_list, 2830747)
+    test("math/color/rgb2num_nonstring", /proc/ne_color_rgb2num_nonstring, 2661833)
+    test("math/color/matrix_excess_elements", /proc/ne_color_matrix_excess_elements, 1998801)
     test("math/random/overloads", /proc/ne_random_overloads)
     test("math/random/generator_ops", /proc/ne_generator_ops)
+    test("math/random/generator_color_text", /proc/ne_generator_color_text, 2750928)
+    test("math/random/generator_color_rand", /proc/ne_generator_color_rand, 2749548)
+    test("math/random/generator_circle_text", /proc/ne_generator_circle_text, 2748779)
+    test("math/random/generator_box_vector", /proc/ne_generator_box_vector, 2716407)
 #if DM_BUILD >= 1648
     test("math/random/generator_shapes", /proc/ne_generator_shapes)
 #else
@@ -951,3 +959,105 @@
     CHECK_EQ(values_cut_over(null, 0), 0)
     CHECK_EQ(values_cut_under(null, 0), 0)
 #endif
+
+/proc/ne_matrix_divide_constant()
+    var/matrix/divided = matrix() / 2
+    var/matrix/scaled = matrix() * 0.5
+    CHECK_EQ(istype(divided, /matrix), 1)
+    CHECK_EQ(istype(scaled, /matrix), 1)
+    CHECK_EQ(divided.a, scaled.a)
+    CHECK_EQ(divided.b, scaled.b)
+    CHECK_EQ(divided.c, scaled.c)
+    CHECK_EQ(divided.d, scaled.d)
+    CHECK_EQ(divided.e, scaled.e)
+    CHECK_EQ(divided.f, scaled.f)
+    CHECK_EQ(divided.a, 0.5)
+    CHECK_EQ(divided.e, 0.5)
+
+/proc/ne_color_gradient_var_list()
+    var/list/stops = list(0, "#f00", 1, "#0f0", space = COLORSPACE_HSL)
+    var/literal_mid = gradient(list(0, "#f00", 1, "#0f0", space = COLORSPACE_HSL), 0.5)
+    var/var_mid
+    CHECK_VALUE((var_mid = gradient(stops, 0.5)), "#ffff00")
+    CHECK_EQ(var_mid, literal_mid)
+    CHECK_EQ(stops.len, 5)
+
+/proc/ne_color_rgb2num_nonstring()
+    var/err_num
+    var/res_num
+    try
+        res_num = rgb2num(3)
+    catch(var/exception/e1)
+        err_num = trimtext(e1.name)
+    CHECK_EQ(err_num, "bad color")
+    CHECK_EQ(isnull(res_num), 1)
+    var/err_datum
+    var/res_datum
+    try
+        res_datum = rgb2num(new /datum)
+    catch(var/exception/e2)
+        err_datum = trimtext(e2.name)
+    CHECK_EQ(err_datum, "bad color")
+    CHECK_EQ(isnull(res_datum), 1)
+
+/proc/ne_color_matrix_excess_elements()
+    var/obj/o = new
+    CHECK_CALL(o.color = list(1,0,0,0,0, 2,0,0,0,0, 3,0,0,0,0, 4,0,0,0,0, 5,0,0,0,0))
+    var/list/cm = o.color
+    CHECK_EQ(islist(cm), 1)
+    CHECK_EQ(cm.len, 20)
+    CHECK_EQ(cm[1], 1)
+    CHECK_EQ(cm[6], 2)
+    CHECK_EQ(cm[11], 3)
+    CHECK_EQ(cm[16], 4)
+    del o
+
+/proc/ne_generator_color_text()
+    var/generator/g = generator("color", "#000", "#FFF", UNIFORM_RAND)
+    var/text = lowertext("[g]")
+    CHECK_EQ(findtext(text, "#02x"), 0)
+    var/first = findtext(text, "#000000")
+    var/second = findtext(text, "#ffffff")
+    CHECK_EQ(first > 0, 1)
+    CHECK_EQ(second > first, 1)
+
+/proc/ne_generator_color_rand()
+    rand_seed(42)
+    var/generator/g = generator("color", "#F00", "#FFF")
+    for(var/i = 1 to 16)
+        var/col = g.Rand()
+        CHECK_EQ(istext(col), 1)
+        CHECK_EQ(length(col), 7)
+        CHECK_EQ(copytext(col, 1, 2), "#")
+        var/list/ch = rgb2num(col)
+        CHECK_EQ(islist(ch), 1)
+        CHECK_EQ(ch.len, 3)
+        CHECK_EQ(ch[1], 255)
+        CHECK_EQ(ch[2], ch[3])
+        CHECK_EQ(ch[2] >= 0 && ch[2] <= 255, 1)
+
+/proc/ne_generator_circle_text()
+    var/generator/g = generator("circle", 0, 5, NORMAL_RAND)
+    var/text = "[g]"
+    CHECK_EQ(findtextEx(text, "NORMAL_RAND") > 0, 1)
+    CHECK_EQ(copytext(text, length(text)), ")")
+
+/proc/ne_generator_box_vector()
+    rand_seed(42)
+    var/generator/gvec = generator("vector", list(-16, 16), list(16, 0))
+    var/generator/gbox = generator("box", list(-16, 16), list(16, 0))
+    var/vec_ok = 1
+    var/box_in_bounds = 1
+    var/box_off_line = 0
+    for(var/i = 1 to 20)
+        var/list/pv = gvec.Rand()
+        if(abs(pv[1] + 2 * pv[2] - 16) > 0.01)
+            vec_ok = 0
+        var/list/pb = gbox.Rand()
+        if(pb[1] < -16 || pb[1] > 16 || pb[2] < 0 || pb[2] > 16)
+            box_in_bounds = 0
+        if(abs(pb[1] + 2 * pb[2] - 16) > 0.5)
+            box_off_line = 1
+    CHECK_EQ(vec_ok, 1)
+    CHECK_EQ(box_in_bounds, 1)
+    CHECK_EQ(box_off_line, 1)

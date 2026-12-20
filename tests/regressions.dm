@@ -4,14 +4,15 @@
 #else
     unsupported("icons/size/empty", "requires 516.1690", 2993746)
 #endif
-    test("text/trim/empty", /proc/test_trim_empty)
-    test("text/trim/boundaries", /proc/test_trim_boundaries)
+    test("text/trim/empty", /proc/test_trim_empty, 2952641)
+    test("text/trim/boundaries", /proc/test_trim_boundaries, 2952641)
 #ifdef HAS_FOR_LABELS
     test("flow/labels/continue", /proc/test_label_continue, 2993676)
 #else
     skip("flow/labels/continue", "compiler rejects labeled for on 516.1690", 2993676)
 #endif
     test("json/control_characters", /proc/test_json_controls, 2993023)
+    test("json/control_characters/escape", /proc/test_json_control_escape, 2993023)
 #ifdef SAFE_NESTED_ITERATION
     test("flow/iteration/throw", /proc/test_nested_iteration, 2993173)
 #else
@@ -52,6 +53,10 @@
         CHECK_EQ(text2ascii(json_decode(encoded)), code)
     var/mixed = "a\n\t[ascii2text(13)]\"\\b"
     CHECK_EQ(json_decode(json_encode(list(mixed)))[1], mixed)
+
+/proc/test_json_control_escape()
+    var/encoded = json_encode(ascii2text(27))
+    CHECK_EQ(encoded, "\"\\u001b\"")
 
 /proc/test_nested_iteration()
     var/trace = ""

@@ -4,34 +4,43 @@
     test("text/index/bounds", /proc/test_fm_text_index_bounds, 2970629)
     test("text/article/proper", /proc/test_text_article_proper, 2983668)
     test("text/article/gender", /proc/test_text_article_gender, 2983317)
+    test("text/article/proper_datum", /proc/test_text_article_proper_datum, 2983317)
     test("text/utf8/split", /proc/test_text_utf8_split, 2980765)
     test("text/utf8/case", /proc/test_text_utf8_case)
     test("text/utf8/regex_case", /proc/test_text_utf8_regex_case)
+    test("text/utf8/regex_alternation", /proc/test_text_utf8_regex_alternation, 2937196)
     test("text/regex/lookbehind", /proc/test_text_regex_lookbehind, 2987146)
     test("time/clock/timezone", /proc/test_time_clock_timezone)
     test("time/clock/calendar", /proc/test_time_clock_calendar)
+    test("time/clock/negative_utc", /proc/test_time_clock_negative_utc, list(2893707, 2916778))
     test("time/clock/zero", /proc/test_time_clock_zero, 2976272)
-    test("time/clock/date", /proc/test_time_clock_date)
-    test("time/clock/day", /proc/test_time_clock_day)
+    test("time/clock/date", /proc/test_time_clock_date, 2936687)
+    test("time/clock/day", /proc/test_time_clock_day, list(1558895, 2922387))
     test("time/clock/realtime", /proc/test_time_clock_realtime, 2981407)
 #if DM_BUILD >= 1670
     test("text/roman/limit", /proc/test_text_roman_limit, 2983302)
 #else
     skip("text/roman/limit", "large numeral can hang before 516.1670", 2983302)
 #endif
-    test("text/index/bytes", /proc/check_text_index_bytes)
+    test("text/index/bytes", /proc/check_text_index_bytes, 2518994)
     test("text/index/search", /proc/check_text_index_search)
     test("text/index/replace", /proc/check_text_index_replace)
-    test("text/compare/order", /proc/check_text_compare_order)
+    test("text/compare/order", /proc/check_text_compare_order, 2539498)
     test("text/format/join", /proc/check_text_format_join)
+    test("text/split/bounded_plain", /proc/check_text_split_bounded_plain, 2904976)
+    test("text/split/bounded_plain_end", /proc/check_text_split_bounded_plain_end, 2904976)
+    test("text/split/bounded_regex", /proc/check_text_split_bounded_regex, 2904976)
+    test("text/split/trailing_comma", /proc/check_text_split_trailing_comma, 2519783)
+    test("text/unicode/ascii2text_loop", /proc/check_text_unicode_ascii2text_loop, 2517504)
     test("text/format/numbers", /proc/check_text_format_numbers)
     test("text/format/key", /proc/check_text_format_key)
+    test("text/format/ckey_accented", /proc/check_text_format_ckey_accented, 67422)
     test("text/encoding/html", /proc/check_text_encoding_html)
     test("text/encoding/url", /proc/check_text_encoding_url)
-    test("text/encoding/digests", /proc/check_text_encoding_digests)
+    test("text/encoding/digests", /proc/check_text_encoding_digests, list(2526118, 2662996))
     test("json/values", /proc/check_json_values)
     test("json/invalid", /proc/check_json_invalid)
-    test("text/regex/captures", /proc/check_text_regex_captures)
+    test("text/regex/captures", /proc/check_text_regex_captures, 2520089)
     test("text/regex/replace", /proc/check_text_regex_replace)
 
 /obj/named_proper
@@ -39,6 +48,9 @@
 
 /obj/named_common
     name = "\improper thing"
+
+/datum/named_proper
+    var/name = "\proper thing"
 
 /datum/noun
     var/name = "things"
@@ -51,6 +63,10 @@
     CHECK_EQ("\a [b]" == "a thing", 1)
     del a
     del b
+
+/proc/test_text_article_proper_datum()
+    var/datum/named_proper/item = new
+    CHECK_EQ("\a [item]" == "thing", 1)
 
 /proc/test_text_article_gender()
     var/datum/noun/thing = new
@@ -94,6 +110,20 @@
     var/regex/pair = regex(@"(.)\1", "i")
     var/cyrillic = ascii2text(1056) + ascii2text(1088)
     CHECK_EQ(pair.Find(cyrillic), 1)
+
+/proc/test_text_utf8_regex_alternation()
+    var/regex/folded = regex("(привет|пока)", "ig")
+    var/regex/exact = regex("(привет|пока)", "g")
+    CHECK_EQ(folded.Replace("привет", "#"), "#")
+    folded.next = 1
+    CHECK_EQ(folded.Replace("пРиВет", "#"), "#")
+    folded.next = 1
+    CHECK_EQ(folded.Replace("привет.", "#"), "#.")
+    folded.next = 1
+    CHECK_EQ(folded.Replace("пРиВет.", "#"), "#.")
+    CHECK_EQ(exact.Replace("привет.", "#"), "#.")
+    exact.next = 1
+    CHECK_EQ(exact.Replace("пРиВет.", "#"), "пРиВет.")
 
 /proc/test_text_regex_lookbehind()
     var/regex/pattern = regex(@"(?<![a-zA-Zа-яёА-ЯЁ])ерп")
@@ -192,6 +222,17 @@
     CHECK_EQ(findtextEx(default_local, "2001") > 0, 1)
     CHECK_EQ(findtextEx(default_local, ":20") > 0, 1)
 
+/proc/test_time_clock_negative_utc()
+    CHECK_EQ(time2text(-90, "hh:mm:ss", 0), "23:59:51")
+    CHECK_EQ(time2text(-80, "hh:mm:ss", 0), "23:59:52")
+    CHECK_EQ(time2text(-10, "hh:mm:ss", 0), "23:59:59")
+    CHECK_EQ(time2text(-720000, "hh:mm:ss", 0), "04:00:00")
+    CHECK_EQ(clock_epoch(-720000, 0), "2000-01-01")
+    var/default_neg = time2text(-720000, null, 0)
+    var/def_has_1999 = findtextEx(default_neg, "Dec 31") > 0 && findtextEx(default_neg, "1999") > 0
+    CHECK_EQ(def_has_1999, 1)
+    CHECK_EQ(findtextEx(default_neg, "04:00:00") > 0, 1)
+
 /proc/test_fm_text_index_bounds()
     var/s = "str"
     CHECK_EQ(s[1], "s")
@@ -285,6 +326,43 @@
     CHECK_EQ(addtext("a", "b", "c"), "abc")
     CHECK_EQ(text("[] = []", "x", 4), "x = 4")
 
+/proc/check_text_split_bounded_plain()
+    var/list/parts = splittext("aa:bb:cc:dd", ":", 4, 8)
+    CHECK_EQ(parts.len, 2)
+    CHECK_EQ(parts[1], "aa:bb")
+    CHECK_EQ(parts[2], "cc:dd")
+
+/proc/check_text_split_bounded_plain_end()
+    var/list/parts = splittext("a,b,c,d", ",", 4, 6)
+    CHECK_EQ(parts.len, 2)
+    CHECK_EQ(parts[1], "a,b")
+    CHECK_EQ(parts[2], "c,d")
+
+/proc/check_text_split_bounded_regex()
+    var/list/parts = splittext("a1b2c3d", regex(@"\d"), 4, 6)
+    CHECK_EQ(parts.len, 2)
+    CHECK_EQ(parts[1], "a1b")
+    CHECK_EQ(parts[2], "c3d")
+
+/proc/check_text_split_trailing_comma()
+    var/list/plain = splittext("blah,hah,heh,hoh", ",")
+    CHECK_EQ(plain.len, 4)
+    CHECK_EQ(plain[1], "blah")
+    CHECK_EQ(plain[4], "hoh")
+    var/list/trailing = splittext("blah,hah,heh,hoh,", ",")
+    CHECK_EQ(trailing.len, 5)
+    CHECK_EQ(trailing[4], "hoh")
+    CHECK_EQ(trailing[5], "")
+
+/proc/check_text_unicode_ascii2text_loop()
+    var/list/codes = list(65, 233, 256, 1024)
+    var/list/expected = list("A", "é", "Ā", "Ѐ")
+    for(var/i in 1 to codes.len)
+        var/code = codes[i]
+        var/ch = ascii2text(code)
+        CHECK_EQ(ch, expected[i])
+        CHECK_EQ(text2ascii(ch), code)
+
 /proc/check_text_format_numbers()
     CHECK_EQ(text2num("42 things"), 42)
     CHECK_EQ(text2num("none"), null)
@@ -299,6 +377,14 @@
     CHECK_EQ(ckeyEx("A b-c_D.9"), "Ab-c_D9")
     CHECK_EQ(ckey(" . "), "")
     CHECK_EQ(ckey(ckey("A b-c")), "abc")
+
+/proc/check_text_format_ckey_accented()
+    var/accented = "Wórd"
+    CHECK_EQ(length(accented), 5)
+    CHECK_EQ(length_char(accented), 4)
+    CHECK_EQ(text2ascii_char(accented, 2), 243)
+    CHECK_EQ(ckey(accented), "wrd")
+    CHECK_EQ(ckey("Word"), "word")
 
 /proc/check_text_encoding_html()
     var/s = "<tag a=\"&\">é</tag>"

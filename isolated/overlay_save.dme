@@ -1,0 +1,72 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    if(id == "savefile/overlays/resource_remove")
+        return list(
+            "length(single_loaded.overlays) expected 0 got 1",
+            "length(loaded.overlays) expected 1 got 2",
+        )
+    return null
+
+/world/New()
+    nt_start()
+    test("savefile/overlays/resource_remove", /proc/test_savefile_overlays_resource_remove, list(2085279, 2083899))
+    finish()
+    del(world)
+
+/proc/test_savefile_overlays_resource_remove()
+    // 1. Single top-level resource overlay round-trip with FLOAT_PLANE check (2083899)
+    var/mob/single_ctrl = new
+    single_ctrl.overlays += 'grid.gif'
+    CHECK_EQ(length(single_ctrl.overlays), 1)
+    CHECK_EQ(single_ctrl.overlays[1]:plane, FLOAT_PLANE)
+    single_ctrl.overlays -= 'grid.gif'
+    CHECK_EQ(length(single_ctrl.overlays), 0)
+
+    var/mob/single_src = new
+    single_src.overlays += 'grid.gif'
+    var/savefile/sf_single = new
+    sf_single["mob"] << single_src
+    var/mob/single_loaded
+    sf_single["mob"] >> single_loaded
+    CHECK_EQ(istype(single_loaded, /mob), 1)
+    CHECK_EQ(length(single_loaded.overlays), 1)
+    if(length(single_loaded.overlays))
+        CHECK_EQ(single_loaded.overlays[1]:icon, 'grid.gif')
+        CHECK_EQ(single_loaded.overlays[1]:plane, FLOAT_PLANE)
+    single_loaded.overlays -= 'grid.gif'
+    CHECK_EQ(length(single_loaded.overlays), 0)
+
+    // 2. Top-level resource overlay alongside an unrelated marker (2085279)
+    var/mob/ctrl = new
+    ctrl.overlays += "keep_marker"
+    ctrl.overlays += 'grid.gif'
+    CHECK_EQ(length(ctrl.overlays), 2)
+    CHECK_EQ(ctrl.overlays[2]:plane, FLOAT_PLANE)
+    ctrl.overlays -= 'grid.gif'
+    CHECK_EQ(length(ctrl.overlays), 1)
+    CHECK_EQ(ctrl.overlays[1]:icon_state, "keep_marker")
+
+    var/mob/src_mob = new
+    src_mob.overlays += "keep_marker"
+    src_mob.overlays += 'grid.gif'
+    var/savefile/f = new
+    f["mob"] << src_mob
+    var/mob/loaded
+    f["mob"] >> loaded
+    CHECK_EQ(istype(loaded, /mob), 1)
+    CHECK_EQ(length(loaded.overlays), 2)
+    if(length(loaded.overlays) >= 2)
+        CHECK_EQ(loaded.overlays[2]:icon, 'grid.gif')
+        CHECK_EQ(loaded.overlays[2]:plane, FLOAT_PLANE)
+    loaded.overlays -= 'grid.gif'
+    CHECK_EQ(length(loaded.overlays), 1)
+    if(length(loaded.overlays))
+        CHECK_EQ(loaded.overlays[1]:icon_state, "keep_marker")
+
+    del single_ctrl
+    del single_src
+    del single_loaded
+    del ctrl
+    del src_mob
+    del loaded

@@ -1,0 +1,50 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    if(world.params["child"])
+        sleep(40)
+        del(world)
+        return
+    nt_start()
+    if(world.byond_version == 516 && world.byond_build == 1678)
+        skip("peer/startup/concurrent_port", "startup crash on 516.1678", 65019)
+    else
+        if(!world.params["list"])
+            sleep(2)
+        test("peer/startup/concurrent_port", /proc/check_peer_concurrent_port, 65019)
+    finish()
+    del(world)
+
+/world/Topic(topic, address, master, keys)
+    if(!world.params["child"])
+        return ..()
+    spawn(2)
+        del(world)
+    if(topic == "echo")
+        return "[world.params["tag"]]|[world.params["space"]]|[world.params["note"]]|[!length(keys)]|[!world.visibility]|[isnull(world.Import())]"
+    return ..()
+
+/proc/check_peer_concurrent_port()
+    var/addr1 = startup("peer_concurrent.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "child=1&tag=first&space=one+two", "-params", "note=n1&owner=[world.process]")
+    var/addr2 = startup("peer_concurrent.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "child=1&tag=second&space=three+four", "-params", "note=n2&owner=[world.process]")
+    CHECK_EQ(istext(addr1), 1)
+    CHECK_EQ(istext(addr2), 1)
+    var/port1 = istext(addr1) ? text2num(copytext(addr1, findlasttext(addr1, ":") + 1)) : 0
+    var/port2 = istext(addr2) ? text2num(copytext(addr2, findlasttext(addr2, ":") + 1)) : 0
+    var/valid1 = port1 > 0 && port1 <= 65535
+    var/valid2 = port2 > 0 && port2 <= 65535
+    CHECK_EQ(valid1, 1)
+    CHECK_EQ(valid2, 1)
+    if(valid1 && valid2)
+        CHECK_EQ(port1 != port2, 1)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port1]?echo"), "first|one two|n1|1|1|1")
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port2]?echo"), "second|three four|n2|1|1|1")
+    if(istext(addr1))
+        CHECK_EQ(shutdown(addr1, 1), 0)
+    if(istext(addr2))
+        CHECK_EQ(shutdown(addr2, 1), 0)

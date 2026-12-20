@@ -1,22 +1,28 @@
 /proc/register_language()
     test("types/final/typesof", /proc/test_flatest_final_typesof, 2992317)
     test("types/disambiguate/proc_subtype", /proc/test_flatest_disambiguate_proc_subtype, 2992612)
-    test("types/parent", /proc/test_types_parent)
+    test("types/parent", /proc/test_types_parent, 1980005)
     test("types/index", /proc/test_types_index)
 #if DM_BUILD >= 1641
-    test("compiler/assignment/declaration", /proc/test_compiler_assignment_declaration)
+    test("compiler/assignment/declaration", /proc/test_compiler_assignment_declaration, 2932286)
+    test("compiler/assignment/declaration_typed", /proc/test_compiler_assignment_declaration_typed, 2932286)
 #else
-    skip("compiler/assignment/declaration", "compiler rejects chained declaration assignment before 515.1641")
+    skip("compiler/assignment/declaration", "compiler rejects chained declaration assignment before 515.1641", 2932286)
+    skip("compiler/assignment/declaration_typed", "compiler rejects chained declaration assignment before 515.1641", 2932286)
 #endif
 #if DM_BUILD >= 1644
-    test("compiler/macro/proc", /proc/test_compiler_macro_proc)
+    test("compiler/macro/proc", /proc/test_compiler_macro_proc, 2946317)
+    test("compiler/macro/proc_after_world", /proc/test_compiler_macro_proc_after_world, 2946317)
 #else
-    skip("compiler/macro/proc", "compiler rejects __PROC__ macro before 515.1644")
+    skip("compiler/macro/proc", "compiler rejects __PROC__ macro before 515.1644", 2946317)
+    skip("compiler/macro/proc_after_world", "compiler rejects __PROC__ macro before 515.1644", 2946317)
 #endif
 #if DM_BUILD >= 1646
-    test("compiler/ternary/colon", /proc/test_compiler_ternary_colon)
+    test("compiler/ternary/colon", /proc/test_compiler_ternary_colon, 2950238)
+    test("compiler/ternary/colon_index", /proc/test_compiler_ternary_colon_index, 2950238)
 #else
-    skip("compiler/ternary/colon", "compiler rejects parenthesized ternary colon before 515.1646")
+    skip("compiler/ternary/colon", "compiler rejects parenthesized ternary colon before 515.1646", 2950238)
+    skip("compiler/ternary/colon_index", "compiler rejects indexed ternary colon before 515.1646", 2950238)
 #endif
 #if DM_BUILD >= 1648
     test("types/astype", /proc/test_types_astype)
@@ -41,10 +47,13 @@
 #endif
 #if DM_BUILD >= 1668
     test("calls/stack/sleep", /proc/test_calls_stack_sleep, 2976782)
+    test("calls/stack/sleep_child", /proc/test_calls_stack_sleep_child, 2976782)
 #elif DM_BUILD >= 1648
     skip("calls/stack/sleep", "unsafe caller chain before 516.1668", 2976782)
+    skip("calls/stack/sleep_child", "unsafe caller chain before 516.1668", 2976782)
 #else
     unsupported("calls/stack/sleep", "requires 516", 2976782)
+    unsupported("calls/stack/sleep_child", "requires 516", 2976782)
 #endif
 #if DM_BUILD >= 1670
     test("compiler/nameof/builtins", /proc/test_compiler_nameof_builtins, 2983340)
@@ -131,6 +140,20 @@
     var/value = other = 3
     CHECK_EQ(value, 3)
     CHECK_EQ(other, 3)
+
+/proc/test_compiler_assignment_declaration_typed()
+    var/list/other
+    var/list/items = other = list()
+    items += "a"
+    CHECK_EQ(items == other, 1)
+    CHECK_EQ(other.len, 1)
+    CHECK_EQ(other[1], "a")
+    var/list/other_ctrl
+    var/list/ctrl = (other_ctrl = list())
+    ctrl += "b"
+    CHECK_EQ(ctrl == other_ctrl, 1)
+    CHECK_EQ(other_ctrl.len, 1)
+    CHECK_EQ(other_ctrl[1], "b")
 #endif
 
 #if DM_BUILD >= 1644
@@ -140,13 +163,32 @@
 
 /proc/other_name()
     return PROC_NAME
+
+/world
+
+/proc/proc_after_world_interp()
+    return "[__PROC__]"
+
+/proc/test_compiler_macro_proc_after_world()
+    CHECK_EQ(proc_after_world_interp(), "/proc/proc_after_world_interp")
 #endif
 
 #if DM_BUILD >= 1646
+/datum/ternary_pair
+    var/four = 4
+    var/five = 5
+
 /proc/test_compiler_ternary_colon()
     var/thing = new /datum/language
     CHECK_EQ(thing ? (thing:value) : 0, 2)
     CHECK_EQ(!thing ? 0 : (thing:value), 2)
+
+/proc/test_compiler_ternary_colon_index()
+    var/list/items = list(new /datum/ternary_pair)
+    var/pick_true = 1
+    var/pick_false = 0
+    CHECK_EQ(pick_true ? (items[1]:four) : (items[1]:five), 4)
+    CHECK_EQ(pick_false ? (items[1]:four) : (items[1]:five), 5)
 #endif
 
 #if DM_BUILD >= 1648
@@ -242,6 +284,51 @@
         count++
     results["cycle"] = !isnull(frame)
     results["finished"] = 1
+
+/proc/test_calls_stack_sleep_child()
+    var/list/results = list("wakes" = 0, "child_counts" = list(), "holder_counts" = list(), "terminated" = list())
+    sleep_child_holder(results)
+    sleep(4)
+    CHECK_EQ(results["finished"], 1)
+    CHECK_EQ(results["wakes"], 2)
+    var/list/cc = results["child_counts"]
+    var/list/hc = results["holder_counts"]
+    var/list/term = results["terminated"]
+    CHECK_EQ(cc.len, 2)
+    CHECK_EQ(hc.len, 2)
+    CHECK_EQ(term.len, 2)
+    if(cc.len == 2 && hc.len == 2 && term.len == 2)
+        CHECK_EQ(cc[1], 1)
+        CHECK_EQ(cc[2], 1)
+        CHECK_EQ(hc[1], 1)
+        CHECK_EQ(hc[2], 1)
+        CHECK_EQ(term[1], 1)
+        CHECK_EQ(term[2], 1)
+
+/proc/sleep_child_holder(list/results)
+    set waitfor = 0
+    sleep_child_loop(results)
+    results["finished"] = 1
+
+/proc/sleep_child_loop(list/results)
+    for(var/iter in 1 to 2)
+        sleep(1)
+        results["wakes"]++
+        var/callee/frame = callee
+        var/steps = 0
+        var/child_seen = 0
+        var/holder_seen = 0
+        while(frame && steps < 12)
+            var/pname = "[frame.proc]"
+            if(pname == "/proc/sleep_child_loop")
+                child_seen++
+            else if(pname == "/proc/sleep_child_holder")
+                holder_seen++
+            frame = frame.caller
+            steps++
+        results["child_counts"] += child_seen
+        results["holder_counts"] += holder_seen
+        results["terminated"] += isnull(frame)
 #endif
 
 #if DM_BUILD >= 1670

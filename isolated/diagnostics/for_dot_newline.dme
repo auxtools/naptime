@@ -1,0 +1,6 @@
+var/list/glob_for = list(1, 2, 3)
+/proc/check_for_dot()
+    var/obj/inst = new
+    for(var/l in inst.
+glob_for)
+        return l

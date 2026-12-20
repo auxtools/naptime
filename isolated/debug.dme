@@ -1,6 +1,9 @@
 #define DEBUG
 #define NT_CUSTOM_ERROR
 #include "../framework/runner.dm"
+#include "debug/eof_no_nl.dm"
+#include "debug/eof_with_nl.dm"
+#include "debug/eof_after.dm"
 
 var/debug_capture = 0
 var/debug_error_count = 0
@@ -8,6 +11,13 @@ var/exception/debug_captured
 var/debug_caught_line = 0
 var/debug_crash_line = 0
 var/debug_fault_line = 0
+var/debug_walk_capture = 0
+var/debug_walk_active = 0
+var/debug_walk_nested = 0
+var/debug_walk_done = 0
+var/debug_walk_terminated = 0
+var/debug_walk_bad_meta = 0
+var/list/debug_walk_frames
 
 /proc/known_failures(id)
     if(id == "operators/throw/text" && DM_VERSION == 515)
@@ -18,6 +28,28 @@ var/debug_fault_line = 0
     return null
 
 /world/Error(exception/e)
+    if(debug_walk_capture)
+        debug_error_count++
+        if(debug_walk_active)
+            debug_walk_nested++
+            return
+        debug_walk_active = 1
+        debug_captured = e
+#if DM_BUILD >= 1661
+        var/callee/p = caller
+        var/steps = 0
+        while(p && steps < 16)
+            if(!p.proc || !p.proc.type)
+                debug_walk_bad_meta++
+            else
+                debug_walk_frames += "[p.proc.type]"
+            p = p.caller
+            steps++
+        debug_walk_terminated = isnull(p)
+        debug_walk_done = 1
+#endif
+        debug_walk_active = 0
+        return
     if(debug_capture)
         debug_error_count++
         debug_captured = e
@@ -27,15 +59,19 @@ var/debug_fault_line = 0
 /world/New()
     nt_start()
     test("compiler/debug/caught", /proc/check_debug_caught)
+    test("compiler/debug/eof_no_newline", /proc/check_debug_eof_no_newline, 2887169)
     test("compiler/debug/stack", /proc/check_debug_stack)
     test("compiler/debug/runtime_stack", /proc/check_debug_runtime_stack)
     test("operators/throw/text", /proc/check_text_throw, 2992875)
 #if DM_BUILD >= 1661
     test("compiler/debug/frames", /proc/check_debug_frames)
+    test("compiler/debug/error_caller_walk", /proc/check_debug_error_caller_walk, 2969837)
 #elif DM_VERSION < 516
     unsupported("compiler/debug/frames", "requires 516")
+    unsupported("compiler/debug/error_caller_walk", "requires 516", 2969837)
 #else
     skip("compiler/debug/frames", "unsafe caller access before 516.1661")
+    skip("compiler/debug/error_caller_walk", "unsafe caller access before 516.1661", 2969837)
 #endif
     finish()
     del(world)
@@ -160,7 +196,60 @@ var/debug_fault_line = 0
     CHECK_EQ(frames[2], site)
     CHECK_EQ(copytext(frames[3], -length(__FILE__)), __FILE__)
     CHECK_EQ(frames[4], frames[5])
+
+/proc/check_debug_error_caller_walk()
+    debug_error_count = 0
+    debug_captured = null
+    debug_walk_active = 0
+    debug_walk_nested = 0
+    debug_walk_done = 0
+    debug_walk_terminated = 0
+    debug_walk_bad_meta = 0
+    debug_walk_frames = list()
+    debug_walk_capture = 1
+    spawn(0)
+        outerfault(1)
+    sleep(2)
+    debug_walk_capture = 0
+    debug_walk_active = 0
+    CHECK_EQ(debug_error_count, 1)
+    CHECK_EQ(debug_walk_nested, 0)
+    CHECK_EQ(debug_walk_done, 1)
+    CHECK_EQ(debug_walk_bad_meta, 0)
+    CHECK_EQ(debug_walk_terminated, 1)
+    CHECK_EQ(istype(debug_captured, /exception), 1)
+    if(istype(debug_captured, /exception))
+        CHECK_EQ(trimtext(debug_captured.name), "list index out of bounds")
+    CHECK_EQ("/proc/innerfault" in debug_walk_frames, 1)
+    CHECK_EQ("/proc/outerfault" in debug_walk_frames, 1)
+    debug_captured = null
+    debug_walk_frames = null
 #endif
+
+/proc/check_debug_eof_no_newline()
+    var/exception/err_no_nl
+    try
+        debug_eof_no_nl_err()
+    catch(var/exception/e1)
+        err_no_nl = e1
+    CHECK_EQ(istype(err_no_nl, /exception), 1)
+    if(istype(err_no_nl, /exception))
+        CHECK_EQ(trimtext(err_no_nl.name), "list index out of bounds")
+        CHECK_EQ(copytext(err_no_nl.file, -length("eof_no_nl.dm")), "eof_no_nl.dm")
+        CHECK_EQ(err_no_nl.line, 3)
+
+    var/exception/err_with_nl
+    try
+        debug_eof_with_nl_err()
+    catch(var/exception/e2)
+        err_with_nl = e2
+    CHECK_EQ(istype(err_with_nl, /exception), 1)
+    if(istype(err_with_nl, /exception))
+        CHECK_EQ(trimtext(err_with_nl.name), "list index out of bounds")
+        CHECK_EQ(copytext(err_with_nl.file, -length("eof_with_nl.dm")), "eof_with_nl.dm")
+        CHECK_EQ(err_with_nl.line, 3)
+
+    CHECK_EQ(debug_eof_after_ok(), 1)
 
 /proc/check_debug_runtime_stack()
     debug_capture = 1

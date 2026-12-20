@@ -10,20 +10,28 @@
 #if DM_BUILD < 1664
     unsupported("http/post", "requires 516.1664")
     unsupported("http/status", "requires 516.1664", 2973389)
+    unsupported("http/chunked", "requires 516.1664", 65489)
+    unsupported("http/concurrent_waitfor", "requires 516.1664", 2772166)
     unsupported("http/secure", "requires 516.1664")
 #else
     if(world.byond_build >= 1670 && world.byond_build <= 1673)
         var/reason = world.system_type == "UNIX" ? "Linux shutdown crash" : "Windows shutdown timeout"
         skip("http/post", reason)
         skip("http/status", reason, 2973389)
+        skip("http/chunked", reason, 65489)
+        skip("http/concurrent_waitfor", reason, 2772166)
         skip("http/secure", reason)
     else if(!world.params["port"])
         unavailable("http/post", "requires loopback fixture")
         unavailable("http/status", "requires loopback fixture", 2973389)
+        unavailable("http/chunked", "requires loopback fixture", 65489)
+        unavailable("http/concurrent_waitfor", "requires loopback fixture", 2772166)
         unavailable("http/secure", "requires loopback fixture")
     else
         test("http/post", /proc/check_post)
         test("http/status", /proc/check_status, 2973389)
+        test("http/chunked", /proc/check_chunked, 65489)
+        test("http/concurrent_waitfor", /proc/check_concurrent_waitfor, 2772166)
         if(world.params["tls"])
             test("http/secure", /proc/check_secure)
         else
@@ -48,6 +56,102 @@
     CHECK_EQ(islist(response), 1)
     if(response)
         CHECK_EQ(copytext(response["STATUS"], 1, 4), "404")
+
+/proc/check_chunked()
+    var/port = text2num(world.params["port"])
+    var/list/fixed = world.Export("http://127.0.0.1:[port]/fixed")
+    CHECK_EQ(islist(fixed), 1)
+    if(fixed)
+        CHECK_EQ(copytext(fixed["STATUS"], 1, 4), "200")
+        CHECK_EQ(file2text(fixed["CONTENT"]), "fixed-body-payload")
+
+    var/list/single = world.Export("http://127.0.0.1:[port]/chunked/single")
+    CHECK_EQ(islist(single), 1)
+    if(single)
+        CHECK_EQ(copytext(single["STATUS"], 1, 4), "200")
+        CHECK_EQ(file2text(single["CONTENT"]), "single-chunk-body")
+
+    var/list/single_q = world.Export("http://127.0.0.1:[port]/chunked/single?a=test")
+    CHECK_EQ(islist(single_q), 1)
+    if(single_q)
+        CHECK_EQ(copytext(single_q["STATUS"], 1, 4), "200")
+        CHECK_EQ(file2text(single_q["CONTENT"]), "single-chunk-body")
+
+    var/list/multi = world.Export("http://127.0.0.1:[port]/chunked/multi")
+    CHECK_EQ(islist(multi), 1)
+    if(multi)
+        CHECK_EQ(copytext(multi["STATUS"], 1, 4), "200")
+        CHECK_EQ(file2text(multi["CONTENT"]), "alpha-beta-gamma")
+
+    var/list/multi_q = world.Export("http://127.0.0.1:[port]/chunked/multi?a=test")
+    CHECK_EQ(islist(multi_q), 1)
+    if(multi_q)
+        CHECK_EQ(copytext(multi_q["STATUS"], 1, 4), "200")
+        CHECK_EQ(file2text(multi_q["CONTENT"]), "alpha-beta-gamma")
+
+/proc/http_fetch_slot_a(url, list/results)
+    set waitfor = 0
+    var/list/response = world.Export(url)
+    if(islist(response))
+        results["a_status"] = copytext(response["STATUS"], 1, 4)
+        results["a_body"] = response["CONTENT"] ? file2text(response["CONTENT"]) : ""
+    else
+        results["a_status"] = "ERR"
+        results["a_body"] = "ERR"
+    results["done"]++
+
+/proc/http_fetch_slot_b(url, list/results)
+    set waitfor = 0
+    var/list/response = world.Export(url)
+    if(islist(response))
+        results["b_status"] = copytext(response["STATUS"], 1, 4)
+        results["b_body"] = response["CONTENT"] ? file2text(response["CONTENT"]) : ""
+    else
+        results["b_status"] = "ERR"
+        results["b_body"] = "ERR"
+    results["done"]++
+
+/proc/check_concurrent_waitfor()
+    var/port = text2num(world.params["port"])
+    // Sequential controls first
+    var/list/seq_a = world.Export("http://127.0.0.1:[port]/fixed?tag=seq-a")
+    var/list/seq_b = world.Export("http://127.0.0.1:[port]/fixed?tag=seq-b")
+    CHECK_EQ(islist(seq_a), 1)
+    CHECK_EQ(islist(seq_b), 1)
+    if(seq_a)
+        CHECK_EQ(copytext(seq_a["STATUS"], 1, 4), "200")
+        CHECK_EQ(file2text(seq_a["CONTENT"]), "seq-a")
+    if(seq_b)
+        CHECK_EQ(copytext(seq_b["STATUS"], 1, 4), "200")
+        CHECK_EQ(file2text(seq_b["CONTENT"]), "seq-b")
+
+    // Pair 1: A starts first and waits for B to complete first
+    var/list/r1 = list("done" = 0)
+    http_fetch_slot_a("http://127.0.0.1:[port]/rendezvous/first?pair=p1", r1)
+    http_fetch_slot_b("http://127.0.0.1:[port]/rendezvous/second?pair=p1", r1)
+    var/waited = 0
+    while(r1["done"] < 2 && waited < 40)
+        sleep(1)
+        waited++
+    CHECK_EQ(r1["done"], 2)
+    CHECK_EQ(r1["a_status"], "200")
+    CHECK_EQ(r1["b_status"], "200")
+    CHECK_EQ(r1["a_body"], "first:p1:overlap")
+    CHECK_EQ(r1["b_body"], "second:p1")
+
+    // Pair 2: Swapped roles (B starts first, A completes first)
+    var/list/r2 = list("done" = 0)
+    http_fetch_slot_b("http://127.0.0.1:[port]/rendezvous/first?pair=p2", r2)
+    http_fetch_slot_a("http://127.0.0.1:[port]/rendezvous/second?pair=p2", r2)
+    waited = 0
+    while(r2["done"] < 2 && waited < 40)
+        sleep(1)
+        waited++
+    CHECK_EQ(r2["done"], 2)
+    CHECK_EQ(r2["a_status"], "200")
+    CHECK_EQ(r2["b_status"], "200")
+    CHECK_EQ(r2["b_body"], "first:p2:overlap")
+    CHECK_EQ(r2["a_body"], "second:p2")
 
 /proc/check_secure()
     var/port = text2num(world.params["tls"])

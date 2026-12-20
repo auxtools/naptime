@@ -41,6 +41,7 @@
 #else
     skip("movement/area/delete", "null area before 516.1687", 2990005)
 #endif
+    test("movement/area/exit_turf", /proc/test_movement_area_exit_turf, 2988798)
 
 /world
     maxx = 10
@@ -64,6 +65,43 @@
     del mover
     del start
     del end
+
+/proc/test_movement_area_exit_turf()
+    var/turf/t1 = locate(7, 6, 1)
+    var/turf/t2 = locate(8, 6, 1)
+    var/area/orig1 = t1.loc
+    var/area/orig2 = t2.loc
+    var/area/gate/area_a = new
+    var/area/gate/area_b = new
+    var/area/room = new
+    var/obj/mover = new
+    try
+        area_a.contents += t1
+        area_b.contents += t2
+        mover.loc = t1
+        CHECK_EQ(!!mover.Move(t2), 1)
+        CHECK_EQ(mover.loc, t2)
+        CHECK_EQ(area_a.exits, 1)
+        CHECK_EQ(area_b.exits, 0)
+        var/a_after_first = area_a.exits
+        CHECK_EQ(!!mover.Move(room), 1)
+        CHECK_EQ(mover.loc, room)
+        CHECK_EQ(area_b.exits, 1)
+        CHECK_EQ(area_a.exits, a_after_first)
+    catch(var/e)
+        orig1.contents += t1
+        orig2.contents += t2
+        del mover
+        del area_a
+        del area_b
+        del room
+        throw e
+    orig1.contents += t1
+    orig2.contents += t2
+    del mover
+    del area_a
+    del area_b
+    del room
 
 /proc/test_movement_bounds_contains()
     var/turf/start = locate(2, 2, 1)

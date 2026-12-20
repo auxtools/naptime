@@ -4,7 +4,7 @@
     test("text/macros/pronouns", /proc/lit_macros_pronouns)
     test("text/macros/format", /proc/lit_macros_format)
     test("text/entities/boundaries", /proc/lit_entities_boundaries)
-    test("text/regex/escapes_and_bounds", /proc/lit_regex_escapes_and_bounds)
+    test("text/regex/escapes_and_bounds", /proc/lit_regex_escapes_and_bounds, 2520089)
     test("math/format/radix_and_literals", /proc/lit_format_radix_and_literals, 2960272)
     test("math/format/radix_unsigned", /proc/lit_format_radix_unsigned)
     test("math/format/radix_leading_space_neg", /proc/lit_format_radix_leading_space_neg)

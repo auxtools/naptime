@@ -13,6 +13,12 @@
             "world.Topic(\"ping\", \"127.0.0.1:0\", 0, list()) expected 1 got 0")
     if(id == "server/offline/sleep")
         return list("world.sleep_offline expected 0 got 1")
+    if(id == "server/offline/sleep_write")
+        return list(\
+            "before expected 0 got 1",\
+            "!!after_one expected 1 got 0",\
+            "!!after_large expected 1 got 0",\
+            "after_zero expected 0 got 1")
     return null
 
 var/first_tick
@@ -39,9 +45,11 @@ var/datum/shutdown_probe/probe
     test("server/topic/ping", /proc/check_server_topic_ping)
     test("server/topic/default", /proc/check_server_topic_default)
     test("server/offline/sleep", /proc/check_server_offline_sleep)
+    test("server/offline/sleep_write", /proc/check_server_offline_sleep_write, 2575184)
     test("server/offline/status", /proc/check_server_offline_status)
     test("world/tick/first", /proc/check_first_tick, list(2968158, 2993658))
     test("server/clock/rate", /proc/check_server_clock_rate)
+    test("server/profile/sendmaps_json", /proc/check_server_profile_sendmaps_json, list(2674071, 2674072))
     shutdown_requested = 1
     shutdown()
 
@@ -68,6 +76,19 @@ var/datum/shutdown_probe/probe
 
 /proc/check_server_offline_sleep()
     CHECK_EQ(world.sleep_offline, 0)
+
+/proc/check_server_offline_sleep_write()
+    var/before = world.sleep_offline
+    world.sleep_offline = 1
+    var/after_one = world.sleep_offline
+    world.sleep_offline = 9001
+    var/after_large = world.sleep_offline
+    world.sleep_offline = 0
+    var/after_zero = world.sleep_offline
+    CHECK_EQ(before, 0)
+    CHECK_EQ(!!after_one, 1)
+    CHECK_EQ(!!after_large, 1)
+    CHECK_EQ(after_zero, 0)
 
 /proc/check_server_offline_status()
     CHECK_EQ(world.visibility, 0)
@@ -119,3 +140,36 @@ var/datum/shutdown_probe/probe
 /proc/check_first_tick()
     sleep(2)
     CHECK_EQ(first_tick, 0)
+
+/proc/check_server_profile_sendmaps_json()
+    world.Profile(PROFILE_START, type = "sendmaps")
+    sleep(1)
+    var/list/ref_list = world.Profile(PROFILE_REFRESH, type = "sendmaps")
+    sleep(1)
+    var/raw_named = world.Profile(PROFILE_REFRESH, type = "sendmaps", format = "json")
+    world.Profile(PROFILE_STOP, type = "sendmaps")
+    CHECK_EQ(islist(ref_list), 1)
+    CHECK_EQ(islist(ref_list) && ref_list.len >= 3, 1)
+    if(islist(ref_list) && ref_list.len >= 3)
+        CHECK_EQ(ref_list[1], "name")
+        CHECK_EQ(ref_list[2], "value")
+        CHECK_EQ(ref_list[3], "calls")
+    CHECK_EQ(istext(raw_named), 1)
+    CHECK_EQ(length(raw_named) > 0, 1)
+    var/list/decoded_named = null
+    var/err_named = null
+    try
+        decoded_named = json_decode(raw_named)
+    catch(var/exception/e1)
+        err_named = trimtext(e1.name)
+    CHECK_EQ(err_named, null)
+    CHECK_EQ(islist(decoded_named), 1)
+    CHECK_EQ(islist(decoded_named) && decoded_named.len > 0, 1)
+    if(islist(decoded_named) && decoded_named.len > 0)
+        var/list/entry = decoded_named[1]
+        CHECK_EQ(islist(entry), 1)
+        if(islist(entry))
+            CHECK_EQ(entry["name"], "SendMaps")
+            CHECK_EQ(entry["unit"], "s")
+            CHECK_EQ(isnum(entry["value"]), 1)
+            CHECK_EQ(isnum(entry["calls"]), 1)

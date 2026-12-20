@@ -1,24 +1,34 @@
 /proc/register_collections()
     test("lists/write/rejected", /proc/test_lists_write_rejected, 2991029)
+    test("lists/write/rejected_null", /proc/test_lists_write_rejected_null, 2991029)
+    test("lists/write/rejected_readonly", /proc/test_lists_write_rejected_readonly, 2991029)
     test("lists/equivalence/values", /proc/test_lists_equivalence_values)
 #if DM_BUILD >= 1648
     test("lists/values/arithmetic", /proc/test_lists_values_arithmetic)
     test("lists/values/cut", /proc/test_lists_values_cut, 2990507)
+    test("lists/values/cut_over_copy", /proc/test_lists_values_cut_over_copy, 2990507)
+    test("lists/values/cut_under_copy", /proc/test_lists_values_cut_under_copy, 2990507)
     test("lists/pairs/plain", /proc/test_lists_pairs_plain, 2959401)
     test("lists/pairs/targets", /proc/test_lists_pairs_targets, 2983296)
+    test("lists/pairs/null_list", /proc/test_lists_pairs_null_list, 2923714)
     test("alist/keys", /proc/test_alist_keys)
     test("alist/subtract/self", /proc/test_alist_subtract_self, 2988110)
     test("alist/subtract/self_direct", /proc/test_alist_subtract_self_direct, 2988110)
     test("alist/release/key", /proc/test_alist_release_key, 2990774)
+    test("alist/release/key_remove", /proc/test_alist_release_key_remove, 2990774)
 #else
     unsupported("lists/values/arithmetic", "requires 516")
     unsupported("lists/values/cut", "requires 516", 2990507)
+    unsupported("lists/values/cut_over_copy", "requires 516", 2990507)
+    unsupported("lists/values/cut_under_copy", "requires 516", 2990507)
     unsupported("lists/pairs/plain", "requires 516", 2959401)
     unsupported("lists/pairs/targets", "requires 516", 2983296)
+    unsupported("lists/pairs/null_list", "requires 516", 2923714)
     unsupported("alist/keys", "requires 516")
     unsupported("alist/subtract/self", "requires 516", 2988110)
     unsupported("alist/subtract/self_direct", "requires 516", 2988110)
     unsupported("alist/release/key", "requires 516", 2990774)
+    unsupported("alist/release/key_remove", "requires 516", 2990774)
 #endif
 #if DM_BUILD >= 1651
     test("alist/delete/key", /proc/test_alist_delete_key, 2960369)
@@ -101,6 +111,32 @@
     CHECK_EQ(items.len, 1)
     CHECK_EQ(refcount(value), before)
 
+/proc/test_lists_write_rejected_null()
+    var/datum/value = new
+    var/before = refcount(value)
+    var/list/items
+    var/message
+    try
+        items[1] = value
+    catch(var/exception/e)
+        message = trimtext(e.name)
+    CHECK_EQ(message, "cannot write to indexed value in this type of list")
+    CHECK_EQ(items, null)
+    CHECK_EQ(refcount(value), before)
+
+/proc/test_lists_write_rejected_readonly()
+    var/datum/value = new
+    var/before = refcount(value)
+    var/obj/holder = new
+    var/message
+    try
+        holder.contents[1] = value
+    catch(var/exception/e)
+        message = trimtext(e.name)
+    del holder
+    CHECK_EQ(message, "cannot write to indexed value in this type of list")
+    CHECK_EQ(refcount(value), before)
+
 /proc/test_lists_equivalence_values()
     var/list/a = list("a" = 1, "b" = 2)
     var/list/b = a.Copy()
@@ -139,6 +175,46 @@
     CHECK_EQ(items.len, 1)
     CHECK_EQ(items["b"], 2)
 
+/proc/test_lists_values_cut_over_copy()
+    var/datum/key = new
+    var/before = refcount(key)
+    var/list/original = list("keep" = -1, "edge" = 0)
+    cut_over_copied_key(original, key)
+    CHECK_EQ(original.len, 3)
+    CHECK_EQ(refcount(key) - before, 1)
+    original.Cut()
+    CHECK_EQ(refcount(key) - before, 0)
+
+/proc/cut_over_copied_key(list/original, datum/key)
+    original[key] = 5
+    var/list/copied = original.Copy()
+    CHECK_EQ(values_cut_over(copied, 0), 1)
+    CHECK_EQ(copied.len, 2)
+    CHECK_EQ(copied["keep"], -1)
+    CHECK_EQ(copied["edge"], 0)
+    CHECK_EQ(original[key], 5)
+    CHECK_EQ(original["edge"], 0)
+
+/proc/test_lists_values_cut_under_copy()
+    var/datum/key = new
+    var/before = refcount(key)
+    var/list/original = list("keep" = 5, "edge" = 0)
+    cut_under_copied_key(original, key)
+    CHECK_EQ(original.len, 3)
+    CHECK_EQ(refcount(key) - before, 1)
+    original.Cut()
+    CHECK_EQ(refcount(key) - before, 0)
+
+/proc/cut_under_copied_key(list/original, datum/key)
+    original[key] = -1
+    var/list/copied = original.Copy()
+    CHECK_EQ(values_cut_under(copied, 0), 1)
+    CHECK_EQ(copied.len, 2)
+    CHECK_EQ(copied["keep"], 5)
+    CHECK_EQ(copied["edge"], 0)
+    CHECK_EQ(original[key], -1)
+    CHECK_EQ(original["edge"], 0)
+
 /proc/test_lists_pairs_plain()
     var/list/items = list("a", "b")
     var/count = 0
@@ -160,6 +236,16 @@
 
 /proc/test_lists_pairs_targets()
     CHECK_VALUE(lists_pairs_targets_loop(), 3)
+
+/proc/test_lists_pairs_null_list()
+    var/list/items
+    var/alist/assoc
+    var/count = 0
+    for(var/k, v in items)
+        count++
+    for(var/ak, av in assoc)
+        count++
+    CHECK_EQ(count, 0)
 
 /proc/test_alist_keys()
     var/alist/items = alist(7 = "a", "7" = "b")
@@ -207,6 +293,21 @@
     var/alist/items = alist("a" = 0)
     items[key] = 1
     CHECK_EQ(items[key], 1)
+
+/proc/test_alist_release_key_remove()
+    var/datum/key = new
+    var/n = refcount(key)
+    var/alist/items = alist("keep" = 7)
+    remove_alist_key(items, key)
+    CHECK_EQ(refcount(key) - n, 0)
+    CHECK_EQ(length(items), 1)
+    CHECK_EQ(items["keep"], 7)
+    CHECK_EQ(key in items, 0)
+
+/proc/remove_alist_key(alist/items, datum/key)
+    items[key] = 1
+    CHECK_EQ(items[key], 1)
+    items -= key
 #endif
 
 #if DM_BUILD >= 1651

@@ -8,7 +8,19 @@
         return list(\
             "types.len expected 2 got 3",\
             "count expected 2 got 3",\
-            "invalid expected 0 got 1")
+            "invalid expected 0 got 1",\
+            "datum_tiles expected 1 got 2",\
+            "datum_invalid expected 0 got 1")
+#endif
+#if DM_BUILD < 1678
+    if(id == "map/resize/references")
+        return list(\
+            "by_turf\[row2] == d2 expected 1 got 0",\
+            "by_turf\[z2] == dz expected 1 got 0",\
+            "by_list\[row2] == l2 expected 1 got 0",\
+            "by_turf\[row2] == d2 expected 1 got 0",\
+            "by_turf\[z2] == dz expected 1 got 0",\
+            "by_list\[row2] == l2 expected 1 got 0")
 #endif
     return null
 
@@ -28,7 +40,12 @@ var/ticks = 0
     test("world/startup", /proc/check_startup)
     test("world/repop", /proc/check_repop)
     test("compiler/debug", /proc/check_debug)
-    test("map/turf/types", /proc/check_tiles)
+    test("map/turf/types", /proc/check_tiles, 2935108)
+#if DM_BUILD == 1678
+    skip("map/resize/references", "unsafe turf remap on 516.1678", 2833191)
+#else
+    test("map/resize/references", /proc/test_map_resize_references, 2833191)
+#endif
 #if DM_BUILD >= 1679
     test("map/shrink/references", /proc/check_shrink, 2985705)
 #else
@@ -108,6 +125,61 @@ var/ticks = 0
                 invalid++
     CHECK_EQ(count, 2)
     CHECK_EQ(invalid, 0)
+    var/datum_turfs = 0
+    var/datum_tiles = 0
+    var/datum_invalid = 0
+    for(var/path in typesof(/datum))
+        var/label = "[path]"
+        if(label == "/turf")
+            datum_turfs++
+            if(text2path(label) != path)
+                datum_invalid++
+        else if(label == "/turf/tile")
+            datum_tiles++
+            if(text2path(label) != path)
+                datum_invalid++
+    CHECK_EQ(datum_turfs, 1)
+    CHECK_EQ(datum_tiles, 1)
+    CHECK_EQ(datum_invalid, 0)
+
+/proc/test_map_resize_references()
+    world.maxx = 2
+    world.maxy = 2
+    world.maxz = 2
+    var/turf/row1 = locate(1, 1, 1)
+    var/turf/row2 = locate(1, 2, 1)
+    var/turf/z2 = locate(1, 1, 2)
+    var/datum/d1 = new
+    var/datum/d2 = new
+    var/datum/dz = new
+    var/list/l2 = list("ok")
+    var/list/by_turf = list()
+    by_turf[row1] = d1
+    by_turf[row2] = d2
+    by_turf[z2] = dz
+    var/list/by_list = list()
+    by_list[row2] = l2
+    var/obj/item = new(row2)
+    var/list/saved_contents = row2.contents
+    try
+        world.maxx++
+        CHECK_EQ(by_turf[row1] == d1, 1)
+        CHECK_EQ(by_turf[row2] == d2, 1)
+        CHECK_EQ(by_turf[z2] == dz, 1)
+        CHECK_EQ(by_list[row2] == l2, 1)
+        CHECK_EQ(item in saved_contents, 1)
+        CHECK_EQ(saved_contents == row2.contents, 1)
+        world.maxy++
+        CHECK_EQ(by_turf[row1] == d1, 1)
+        CHECK_EQ(by_turf[row2] == d2, 1)
+        CHECK_EQ(by_turf[z2] == dz, 1)
+        CHECK_EQ(by_list[row2] == l2, 1)
+        CHECK_EQ(item in saved_contents, 1)
+        CHECK_EQ(saved_contents == row2.contents, 1)
+    catch(var/e)
+        del item
+        throw e
+    del item
 
 #if DM_BUILD >= 1679
 /proc/check_shrink()

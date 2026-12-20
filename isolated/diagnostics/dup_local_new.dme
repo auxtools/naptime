@@ -1,0 +1,4 @@
+/proc/dup_after_new()
+    var/a = new /obj
+    var/a = 1
+    return a

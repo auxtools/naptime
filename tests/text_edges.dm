@@ -1,22 +1,47 @@
 /proc/register_text_edges()
     test("text/unicode/search_char", /proc/check_te_unicode_search_char)
-    test("text/unicode/span_char", /proc/check_te_unicode_span_char)
+    test("text/unicode/span_char", /proc/check_te_unicode_span_char, 2763239)
     test("text/unicode/span_char_offset", /proc/check_te_unicode_span_char_offset)
     test("text/unicode/replace_char", /proc/check_te_unicode_replace_char)
-    test("text/unicode/utf8_bounds", /proc/check_te_unicode_utf8_bounds)
+    test("text/replace/start_past_end", /proc/check_te_replace_start_past_end, 2645392)
+    test("text/replace/empty_needle", /proc/check_te_replace_empty_needle, 2646684)
+    test("text/replace/cyrillic_case", /proc/check_te_replace_cyrillic_case, 2775421)
+    test("text/bounds/find_replace_exact", /proc/check_te_bounds_find_replace_exact, 2651039)
+    test("text/unicode/utf8_bounds", /proc/check_te_unicode_utf8_bounds, list(2518994, 2519009, 2775064))
+    test("text/unicode/four_byte_slice", /proc/check_te_unicode_four_byte_slice, 2519752)
+    test("text/unicode/partial_utf8_neighbors", /proc/check_te_unicode_partial_utf8_neighbors, 2519337)
+    test("text/unicode/cedilla_ascii", /proc/check_te_unicode_cedilla_ascii, 2519007)
     test("text/unicode/splice_reversed", /proc/check_te_unicode_splice_reversed)
-    test("text/regex/replace_char", /proc/check_te_regex_replace_char)
+    test("text/intern/high_bytes", /proc/check_te_intern_high_bytes, 2502930)
+    test("text/regex/replace_char", /proc/check_te_regex_replace_char, 2520089)
     test("text/regex/replace_char_state", /proc/check_te_regex_replace_char_state)
     test("text/regex/replacement_forms", /proc/check_te_regex_replacement_forms)
+    test("text/regex/replace_callback_usr", /proc/check_te_regex_replace_callback_usr, 2785246)
     test("text/regex/features", /proc/check_te_regex_features)
+    test("text/regex/zero_width_global", /proc/check_te_regex_zero_width_global, 2051705)
+    test("text/regex/lookbehind_escape", /proc/check_te_regex_lookbehind_escape, 2291810)
+    test("text/regex/case_unicode_alternation", /proc/check_te_regex_case_unicode_alternation, 2776427)
+    test("text/regex/global_find_start", /proc/check_te_regex_global_find_start, 2885674)
+    test("text/regex/latin1_range", /proc/check_te_regex_latin1_range, 2578488)
+    test("text/regex/quantifier_lookahead_case", /proc/check_te_regex_quantifier_lookahead_case, 2472413)
+    test("text/split/regex_nested_group", /proc/check_te_split_regex_nested_group, 2554601)
+    test("text/split/empty_delimiter", /proc/check_te_split_empty_delimiter, 2553696)
+    test("text/split/empty_regex", /proc/check_te_split_empty_regex, 2553696)
+    test("text/format/jointext_bounds", /proc/check_te_format_jointext_bounds, 2449459)
     test("text/convert/numbers", /proc/check_te_convert_numbers)
-    test("text/compare/edges", /proc/check_te_compare_edges)
+    test("text/compare/edges", /proc/check_te_compare_edges, 2539498)
+    test("text/compare/cyrillic_sort", /proc/check_te_compare_cyrillic_sort, 2526713)
     test("text/encoding/html_edges", /proc/check_te_encoding_html_edges)
     test("text/encoding/url_params", /proc/check_te_encoding_url_params)
-    test("text/encoding/digests_file", /proc/check_te_encoding_digests_file)
-    test("json/flags", /proc/check_te_json_flags)
+    test("text/encoding/url_period", /proc/check_te_encoding_url_period, 2702498)
+    test("text/encoding/digests_file", /proc/check_te_encoding_digests_file, list(2526118, 2662996))
+    test("json/flags", /proc/check_te_json_flags, 2520870)
     test("json/strict_special_numbers", /proc/check_te_json_strict_special_numbers)
     test("json/edges", /proc/check_te_json_edges)
+    test("json/duplicate_keys", /proc/check_te_json_duplicate_keys, list(2520870, 2693272))
+    test("json/unicode/cyrillic", /proc/check_te_json_unicode_cyrillic, 2648073)
+    test("json/unicode/codepoints_roundtrip", /proc/check_te_json_unicode_codepoints_roundtrip, 2517569)
+    test("json/encode/mixed_numeric_keys", /proc/check_te_json_encode_mixed_numeric_keys, 2459160)
 
 /datum/te_named
     var/name = "widget"
@@ -26,6 +51,12 @@
 
 /proc/te_replace_regex_cb(match, g1, g2)
     return "[g2]:[g1]:[match]"
+
+var/te_regex_cb_seen_usr
+
+/proc/te_replace_regex_usr_cb(match)
+    te_regex_cb_seen_usr = usr
+    return "OK"
 
 /proc/check_te_unicode_search_char()
     var/emoji = ascii2text(128512)
@@ -93,6 +124,10 @@
     CHECK_EQ(spantext_char("aaBBc", "Bc", -3), 3)
     CHECK_EQ(nonspantext_char("aaBBc", "c", 3), 2)
     CHECK_EQ(nonspantext_char("aaBBc", "C", -3), 3)
+    var/branch_hit = 0
+    if(spantext_char("a", "b", -3))
+        branch_hit = 1
+    CHECK_EQ(branch_hit, 0)
 
 /proc/check_te_unicode_span_char_offset()
     CHECK_EQ(spantext_char("é中abcd", "abcd", 3), 4)
@@ -118,6 +153,14 @@
     CHECK_EQ(replacetextEx_char("é中Éé", "é", "z", 3), "é中Éz")
     CHECK_EQ(replacetextEx_char("é中Éé", "É", "z", 1, 4), "é中zé")
     CHECK_EQ(replacetextEx_char(s, "AB", /proc/te_replace_text_cb, 3, 7), "é中ab(AB)ab")
+
+/proc/check_te_replace_start_past_end()
+    CHECK_EQ(replacetext("aaabbb", "bbb", "aaa", 8), "aaabbb")
+    CHECK_EQ(replacetext("aaabbb", "bbb", "aaa", 7), "aaabbb")
+    CHECK_EQ(replacetext("aaabbb", "bbb", "aaa", 4), "aaaaaa")
+    CHECK_EQ(replacetextEx("aaabbb", "bbb", "aaa", 8), "aaabbb")
+    CHECK_EQ(replacetext_char("é中ab", "ab", "x", 8), "é中ab")
+    CHECK_EQ(replacetextEx_char("é中ab", "ab", "x", 8), "é中ab")
 
 /proc/check_te_unicode_utf8_bounds()
     var/emoji = ascii2text(128512)
@@ -220,6 +263,19 @@
     CHECK_EQ(q.match, meta)
     CHECK_EQ(q.Replace("x[meta]y", REGEX_QUOTE_REPLACEMENT("$0$&$$$1")), "x$0$&$$$1y")
 
+/proc/check_te_regex_replace_callback_usr()
+    var/mob/actor = new
+    var/prev = usr
+    te_regex_cb_seen_usr = null
+    usr = actor
+    var/regex/r = regex("x")
+    var/out = r.Replace("axb", /proc/te_replace_regex_usr_cb)
+    usr = prev
+    CHECK_EQ(out, "aOKb")
+    CHECK_EQ(te_regex_cb_seen_usr == actor, 1)
+    te_regex_cb_seen_usr = null
+    del actor
+
 /proc/check_te_regex_features()
     var/ml = "abc\ndef\nghi"
     var/regex/rm = regex("^def$", "m")
@@ -285,6 +341,38 @@
         bad_rejected = istype(e)
     CHECK_EQ(bad_res, null)
     CHECK_EQ(bad_rejected, 1)
+
+/proc/check_te_regex_zero_width_global()
+    CHECK_EQ(replacetext("aaaaaaaa", regex(""), "N"), "Naaaaaaaa")
+    CHECK_EQ(replacetext("Hello_World", regex("_*", "g"), ""), "HelloWorld")
+    CHECK_EQ(replacetext("aaaaaaaa", regex("()", "g"), "N"), "NaNaNaNaNaNaNaNaN")
+    var/regex/r = regex("()", "g")
+    var/list/positions = list()
+    var/steps = 0
+    while(steps < 10 && r.Find("hi"))
+        positions += r.index
+        steps++
+    CHECK_EQ(positions.Join(","), "1,2,3")
+
+/proc/check_te_regex_lookbehind_escape()
+    var/regex/r = regex(@"(?<!\\)\*(.*?)(?<!\\)\*", "g")
+    CHECK_EQ(r.Replace(@"a *hi* \*no\* *ok*", @"[$1]"), @"a [hi] \*no\* [ok]")
+
+/proc/check_te_regex_case_unicode_alternation()
+    var/regex/r = regex("(tbh|tfw)", "i")
+    CHECK_EQ(r.Find("try to keep it with ö"), 0)
+    CHECK_EQ(r.Find("keep TBH with ö"), 6)
+
+/proc/check_te_regex_global_find_start()
+    var/regex/explicit_r = regex(@"[a-z]+", "g")
+    var/first_match = explicit_r.Find("aa bb", 1)
+    CHECK_EQ(first_match, 1)
+    CHECK_EQ(explicit_r.Find("aa bb", 1), 1)
+    var/regex/auto_r = regex(@"[a-z]+", "g")
+    CHECK_EQ(auto_r.Find("aa bb"), 1)
+    CHECK_EQ(auto_r.Find("aa bb"), 4)
+    auto_r.next = 1
+    CHECK_EQ(auto_r.Find("aa bb"), 1)
 
 /proc/check_te_convert_numbers()
     var/sci1 = num2text(12, 1)
@@ -510,3 +598,152 @@
 
     CHECK_EQ(json_decode("{\"a\":1} extra"), null)
     CHECK_EQ(json_decode("{\"a\":1} extra", JSON_STRICT), null)
+
+/proc/check_te_replace_empty_needle()
+    CHECK_EQ(replacetext("aaabbbccc", , "ZZZ", 7), "aaabbbZZZcZZZcZZZc")
+    CHECK_EQ(replacetext("aaabbbccc", "", "ZZZ", 7), "aaabbbZZZcZZZcZZZc")
+
+/proc/check_te_replace_cyrillic_case()
+    CHECK_EQ(replacetext("Работа робота", "р", "хс"), "Хсабота хсобота")
+    CHECK_EQ(replacetext_char("Работа робота", "р", "хс"), "Хсабота хсобота")
+
+/proc/check_te_bounds_find_replace_exact()
+    CHECK_EQ(replacetext("abcdefg", "cde", "___", 3, 6), "ab___fg")
+    CHECK_EQ(replacetext("abcdefg", "cde", "___", 3, 5), "abcdefg")
+    CHECK_EQ(replacetext("abcdefg", "cde", "___", -5, -2), "ab___fg")
+    CHECK_EQ(replacetext("abcde", "cde", "___", 1, 6), "ab___")
+    CHECK_EQ(replacetext("abcde", "cde", "___", 1, 0), "ab___")
+    CHECK_EQ(replacetext("abcdefg", regex("cde"), "___", 4), "abcdefg")
+    CHECK_EQ(replacetext("abcdefg", regex("cde"), "___", 1, 4), "ab___fg")
+    CHECK_EQ(findtext("abcdefg", regex("cde"), 1, 3), 0)
+    CHECK_EQ(findtext("abcdefg", regex("cde"), 1, 4), 3)
+    CHECK_EQ(findtext("abcdefg", "cde", 1, 5), 0)
+    CHECK_EQ(findtext("abcdefg", "cde", 1, 6), 3)
+
+/proc/check_te_unicode_four_byte_slice()
+    var/pile = ascii2text(128169)
+    var/part = copytext(pile, 1, 2)
+    CHECK_EQ(length(part) > 0, 1)
+    CHECK_EQ(text2ascii(part), 65533)
+
+/proc/check_te_unicode_partial_utf8_neighbors()
+    var/left = copytext("Aé", 1, 3)
+    CHECK_EQ(left[1], "A")
+    CHECK_EQ(text2ascii_char(left, 2), 65533)
+    var/right = copytext("¡B", 2)
+    CHECK_EQ(text2ascii_char(right, 1), 65533)
+    CHECK_EQ(copytext_char(right, 2, 3), "B")
+
+/proc/check_te_unicode_cedilla_ascii()
+    var/lower = "ç"
+    var/upper = "Ç"
+    CHECK_EQ(text2ascii("ç"), 231)
+    CHECK_EQ(text2ascii("ç", 1), 231)
+    CHECK_EQ(text2ascii(lower), 231)
+    CHECK_EQ(text2ascii(lower, 1), 231)
+    CHECK_EQ(text2ascii("Ç"), 199)
+    CHECK_EQ(text2ascii("Ç", 1), 199)
+    CHECK_EQ(text2ascii(upper), 199)
+    CHECK_EQ(text2ascii(upper, 1), 199)
+
+/proc/check_te_intern_high_bytes()
+    var/list/pool = list()
+    var/list/assoc = list()
+    var/list/tags = list("alpha", "lightreplacer0", "lightreplacer1", ascii2text(233), ascii2text(1056), ascii2text(128512))
+    for(var/i in 1 to tags.len)
+        var/s = "hb_[tags[i]]_[i]"
+        pool += s
+        assoc[s] = i
+    for(var/i in 1 to tags.len)
+        var/rebuilt = "hb_" + tags[i] + "_[i]"
+        CHECK_EQ(rebuilt == pool[i], 1)
+        CHECK_EQ(rebuilt in pool, 1)
+        CHECK_EQ(assoc[rebuilt], i)
+
+/proc/check_te_regex_latin1_range()
+    var/body = ""
+    for(var/c in 161 to 255)
+        body += ascii2text(c)
+    var/wrapped = "\[[body]\]"
+    var/regex/r = regex(@"[¡-ÿ]", "g")
+    CHECK_EQ(r.Replace(wrapped, ""), "\[\]")
+
+/proc/check_te_regex_quantifier_lookahead_case()
+    var/pat = @"[ck]+[\W_]{0,4}[a]+[\W_]{0,4}[t]+(?:s|z)(?!up)"
+    CHECK_EQ(regex(pat, "ig").Find("c.a.ts") > 0, 1)
+    CHECK_EQ(regex(pat, "ig").Find("C.A.TS") > 0, 1)
+    CHECK_EQ(regex(pat, "ig").Find("C.A.TZ") > 0, 1)
+    CHECK_EQ(regex(pat, "ig").Find("C.A.TZUP"), 0)
+    CHECK_EQ(regex(pat, "g").Find("C.A.TS"), 0)
+
+/proc/check_te_split_regex_nested_group()
+    var/list/parts = splittext("XabXabX", regex("a((b))"))
+    CHECK_EQ(parts.len, 7)
+    CHECK_EQ(parts.Join(","), "X,b,b,X,b,b,X")
+
+/proc/check_te_split_empty_delimiter()
+    var/list/parts = splittext("Hello", "")
+    CHECK_EQ(parts.len, 5)
+    CHECK_EQ(parts.Join(","), "H,e,l,l,o")
+
+/proc/check_te_split_empty_regex()
+    var/list/parts = splittext("Hello", regex(""))
+    CHECK_EQ(parts.len, 6)
+    CHECK_EQ(parts.Join("|"), "H|e|l|l|o|")
+    var/list/parts_g = splittext("Hello", regex("", "g"))
+    CHECK_EQ(parts_g.len, 6)
+    CHECK_EQ(parts_g.Join("|"), "H|e|l|l|o|")
+
+/proc/check_te_format_jointext_bounds()
+    var/list/items = list("A", "B", "C")
+    CHECK_EQ(jointext(items, "-", 2), "B-C")
+    CHECK_EQ(jointext(items, "-", 2, 0), "B-C")
+    CHECK_EQ(jointext(items, "-", 2, items.len + 1), "B-C")
+    CHECK_EQ(jointext(items, "-", 1), "A-B-C")
+
+/proc/check_te_compare_cyrillic_sort()
+    CHECK_EQ(sorttext("я", "Я"), 0)
+    CHECK_EQ(sorttext("а", "Б"), 1)
+    CHECK_EQ(sorttext("Б", "а"), -1)
+    CHECK_EQ(sorttext("ё", "а"), 1)
+
+/proc/check_te_encoding_url_period()
+    CHECK_EQ(url_encode("a.b"), "a.b")
+
+/proc/check_te_json_duplicate_keys()
+    var/list/decoded = json_decode("{\"key1\":\"value1\",\"key1\":\"value2\"}")
+    var/seen = 0
+    for(var/k in decoded)
+        if(k == "key1")
+            seen++
+    CHECK_EQ(seen, 1)
+    CHECK_EQ(decoded["key1"], "value2")
+    CHECK_EQ(json_encode(decoded), "{\"key1\":\"value2\"}")
+
+/proc/check_te_json_unicode_cyrillic()
+    var/raw = "{\"msg\":\"Hello Привет\"}"
+    var/list/direct = json_decode(raw)
+    CHECK_EQ(direct["msg"], "Hello Привет")
+    var/list/roundtrip = json_decode(json_encode(list("msg" = "Hello Привет")))
+    CHECK_EQ(roundtrip["msg"], "Hello Привет")
+
+/proc/check_te_json_unicode_codepoints_roundtrip()
+    var/sample = "[ascii2text(3061)][ascii2text(1769)][ascii2text(269)][ascii2text(237)]"
+    var/encoded = json_encode(list(sample))
+    var/list/decoded = json_decode(encoded, JSON_STRICT)
+    CHECK_EQ(decoded.len, 1)
+    CHECK_EQ(length_char(decoded[1]), 4)
+    CHECK_EQ(text2ascii_char(decoded[1], 1), 3061)
+    CHECK_EQ(text2ascii_char(decoded[1], 2), 1769)
+    CHECK_EQ(text2ascii_char(decoded[1], 3), 269)
+    CHECK_EQ(text2ascii_char(decoded[1], 4), 237)
+    var/list/escaped = json_decode("\[\"\\u0bf5\\u06e9\\u010d\\u00ed\"\]", JSON_STRICT)
+    CHECK_EQ(decoded[1], escaped[1])
+
+/proc/check_te_json_encode_mixed_numeric_keys()
+    var/list/mixed = list("test" = 123, 2)
+    var/encoded = json_encode(mixed)
+    CHECK_EQ(encoded, "{\"test\":123,\"2\":null}")
+    var/list/text_ctrl = json_decode(json_encode(list("test" = 123, "2" = null)), JSON_STRICT)
+    CHECK_EQ(text_ctrl["test"], 123)
+    CHECK_EQ("2" in text_ctrl, 1)

@@ -17,6 +17,7 @@
     test("icons/pixel/edit", /proc/check_pixels)
     test("icons/pixel/colors", /proc/check_colors)
     test("icons/states", /proc/check_states)
+    test("icons/validate/cached", /proc/test_icon_validate_cached, 65443)
 #if DM_BUILD >= 1683
     test("icons/pixel/direction", /proc/test_pixel_direction, 2987385)
 #else
@@ -124,3 +125,33 @@
     CHECK_EQ(icon_states(i).Join(","), names.Join(","))
     var/icon/selected = icon(i, "red")
     CHECK_EQ(selected.GetPixel(1, 1), "#ff0000")
+
+/proc/test_icon_validate_cached()
+    var/bad_path = "naptime-bad-65443-[world.process].dmi"
+    var/good_path = "naptime-good-65443-[world.process].dmi"
+    CHECK_EQ(fexists(bad_path), 0)
+    CHECK_EQ(fexists(good_path), 0)
+    if(fexists(bad_path) || fexists(good_path))
+        return
+    try
+        CHECK_EQ(text2file("not a dmi", bad_path), 1)
+        CHECK_EQ(fexists(bad_path), 1)
+        CHECK_EQ(trimtext(file2text(bad_path)), "not a dmi")
+        var/icon/src_ico = icon('grid.gif')
+        CHECK_EQ(fcopy(src_ico, good_path), 1)
+        CHECK_EQ(fexists(good_path), 1)
+        var/bad_rsc = fcopy_rsc(file(bad_path))
+        var/good_rsc = fcopy_rsc(file(good_path))
+        CHECK_EQ(isfile(bad_rsc), 1)
+        CHECK_EQ(isfile(good_rsc), 1)
+        CHECK_EQ(isicon(bad_rsc), 0)
+        CHECK_EQ(isicon(good_rsc), 1)
+        var/icon/loaded = icon(good_rsc)
+        CHECK_EQ(loaded.Width(), 2)
+        CHECK_EQ(loaded.Height(), 3)
+    catch(var/e)
+        fdel(bad_path)
+        fdel(good_path)
+        throw e
+    CHECK_EQ(fdel(bad_path), 1)
+    CHECK_EQ(fdel(good_path), 1)

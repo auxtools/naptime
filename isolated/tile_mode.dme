@@ -13,7 +13,7 @@
 
 /world/New()
     nt_start()
-    test("modes/tile/turf_contents", /proc/test_tile_turf_contents)
+    test("modes/tile/turf_contents", /proc/test_tile_turf_contents, 1372784)
     test("modes/tile/grid_lock", /proc/test_tile_grid_lock)
     test("modes/tile/multi_tile_bounds", /proc/test_tile_multi_tile_bounds)
     test("modes/tile/mob_group", /proc/test_tile_mob_group)

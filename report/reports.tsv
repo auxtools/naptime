@@ -1,22 +1,170 @@
 63738	Cannot use datum members as first argument of call()
+65019	startup() not working as expected
+65443	runtime error: bad icon
+65489	Unexpected bytes in HTTP Content after calling World.Export
+67422	ckey does not work the same
+78062	Setting list.len directly limits the number to 2 bytes
+80935	Icon Text Macro
+92016	parent_type circular reference
+92832	get_step_rand() returns null
+118074	walk_rand()
+786995	"Stuck" mobs.
+1104190	DreamMaker does not set exit status on failure
+1372784	Uncross not being called
 1500172	Dream Deamon crash, proc arguments
+1558895	time2text no longer works; completely hangs world
+1822135	BYOND Error: bad instruction
+1878028	issaved() doesn't work when called directly
+1971358	New bitwise operator issue
+1980004	issaved() returns null for globals
+1980005	Mobs have no parent type
 1983385	Two BYOND 'threads' exchanging lots of references to objects through a queue causes bad ref output
+1998801	Crash with too many numbers in color matrix list
+2016783	Using a variable before it is declared does not result in a compiler error, only a warning
 2025680	Altering the color matrix of a plane master results in the plane disappearing
+2051705	Zero-width regex replacements freeze the world
+2082593	Recent Crashing
+2083899	510.1342 Breaks on grid Overlays
+2085279	Whenever I relog, I can't remove the overlays
+2131278	using `..` as a value (not a proc) compiles, crashes DD
+2148512	Crash from static proc invocation
 2152255	Zero-probability entries in pick() crash if they are not first
+2291810	Dream Deaemon crash with Malloc()
+2294488	mob with parent_type mob hang/crashes compiler
 2306577	Calling procs from world/Error during stack overflow runtimes causes the proc to never return.
+2320439	The new global and world vars lists are a little too "special"
+2323352	del() and improperly casted image
+2329701	Weird hang issue
+2342785	Few compiler issues.
+2348509	Performing some operations on MAs causes unhandled exceptions
+2349322	Animated Filters Crash
 2369089	DreamDaemon Crash on world/Reboot or /Del
+2370795	Syntax error causes DS to fail to open at all.
+2372083	Recursive mutable_appearances crash Dream Daemon
+2374768	Code crushes Dream Maker
+2375652	Null-conditional operators don't work properly with +=
+2381958	Attempting to call a string literal as a proc crashes the compiler
+2382095	Changing the parent_type of a basic type causes the compiler to hang
 2385361	Filters crash
+2390064	Using 'continue' in do-while does not check condition
+2449459	jointext() start/end arguments
+2459160	json_encode may return a non-valid JSON in some cases
+2472413	Case-insensitivity not always respected in regexes
+2473422	Setting parent_type of built in types to their children causes compiler to hang
+2492476	Internal hard list never let go
+2502930	`in` randomly not working for a list of text strings (stored from icon_states())
+2513020	Crashbug when using the ?. operator
+2517504	Output of ascii2text() is incorrect
+2517569	json_encode/decode doesn't properly escape unicode characters
+2518994	copytext mangles UTF-8
+2519007	text2ascii(s) is different from text2ascii(s, 1)
+2519009	String index operator doesn't handle UTF-8
+2519337	copytext cutting off utf-8 characters results in blank output
+2519752	String tree bug is, in fact, not fixed
+2519783	splittext outputs one element short
+2520089	Global regex does not update next search index
+2520870	json_encode is not spec compliant
+2524183	new typ(arglist(list(...))) runtimes in some cases where new typ(...) would not
+2526118	md5() and sha1() compile incorrectly when given constant arguments
+2526713	Cyrillic Sorttext is broken
+2529906	Crash caused by DS attempting to access method as variable
+2539171	del(image) redux
+2539498	cmptext acts like cmptextEx
+2546182	Easy DreamDaemon crash
+2553696	splittext() not working as intended.
+2554601	Splitting by regex outputs the whole match instead of a matched group
+2569765	65 535 uses of ?. on a null value causes runtime errors
+2572104	movable.bound_x/y/width/height saves as "bounds" even at initial values
+2575184	Reading world.sleep_offline produces unexpected results
+2577205	initial bound_ variables give bounds string instead
+2578488	Regex character ranges don't work correctly above ASCII
+2581462	Contents and other BYOND special lists aren't lists and can't be located by \ref
+2584323	continue Label, crashes inside another loop.
+2611253	513.1531 "Bad Argument Definition" compiler crash
+2639141	flist() fails in paths containing certain characters
+2645392	replacetext with a start value greater than the length of the haystack crashes DD
+2646684	replacetext without needle behaves incorrectly
+2648073	json_decode() doesn't unicode aware
+2651039	replacetext does not behave according to the ref
+2661309	Accessing an keyed list on a datum inside a keyed list accesses the datums vars
 2661447	rgb2num() returns invalid values when converting color spaces
+2661833	rgb2num crashes dm for non-string literals
+2662996	sha1() of a constant value compiles incorrectly
+2665688	Non-latin names prevent server from starting
+2672736	?. is broken for lists
+2674071	SendMaps profiling produces malformed JSON
+2674072	the "type" argument for world.Profile is purely positional
+2685001	Savefile parser crashes on some base64 icon data
+2691359	Dream Maker crash upon one additional #define
+2693272	Invalid invalid JSON deserialization with conflicting keys
+2702498	url_encode is encoding periods (this is not good)
+2712989	Raw strings with long-form delimiters hang the compiler inside an #if
+2714740	Unexpected runtime error when combining null-conditional operator with list assignment and datum var
+2716407	Box and Vector generators appear to function the same
+2748779	String representation of generators seems incorrect
+2749548	Color generators using color strings give invalid outputs
+2750928	Stringify-ing a color generator returns bogus argument text of #02x02x02x
+2762861	Dream Daemon will not launch
+2763239	spantext_char emitting code that cause crashes
+2769964	luminosity variable can still overflow into other flags
+2772166	world.Export() can send returned data to the wrong proc
+2775064	text2ascii() returns the first character and not the first byte
+2775421	replacetext on cyrillic uppercase problem
+2776427	regex.Find returns improper results when haystack has Unicode characters after 1582
+2777389	Variable access via ? in a one-argument istype() produces strange compile error
+2785246	Regex callbacks don't have a usr.
+2795673	Outputting a _DM_Database datum hangs the server
+2798255	Reading and writing vars that don't exist on world doesn't throw
+2798257	Reading vars that don't exist on /list doesn't throw
+2802889	query.Execute() has no return value
+2813483	Filter saving crash
 2816779	max(0,null) is null, max(null,0) is 0
+2818385	Matrix math is a bit scuffed
 2818405	calling gradient with only 1 argument causes crash
+2830747	gradient() with a list in a var says "bad gradient"
+2832775	~= only checks the keys of lists passed into it if they are dictionaries
+2833191	Increasing world size can break turf keys with list values
+2837392	sleep_offline documentation error
 2840215	rgb2num doesn't accept nulls
 2842295	Temporary list from a loop statement is kept alive post proc cleanup
+2853789	shutdown() proc doesn't seem to shutdown the child world
+2856516	Duplicate variable definitions do not cause a compiler error in specific situations
+2857111	Bad ref when pre-incrementing overloaded increment operator
+2862757	Copy() is broken on nested associative lists.
 2864591	cos(90) returns a float error
+2876217	switch() silent invalid indentation
+2883595	vars does not behave simlar to associative list on comparison
+2884691	world.vars throwing runtimes when referenced
+2885674	Passing start position to regex doesn't reset the search position of global regex patterns
+2887169	Vauge/Incorrect debug information in runtime errors.
+2893707	time2text sometimes returns different results on Windows and Linux
+2894832	% operator broken
+2895330	Using type::var to refer to the var we are defining crashes dreammaker
+2902796	parent_type::var does not compile as a constant expression
+2904976	`splittext()` with regex delimiter doesn't substring properly
 2910985	Regression: isnum no longer guards NaN
+2911625	Calling parent in an output/input operator overload causes incorrect no_parent warning
+2916778	time2text no longer working with negative offset
 2918495	Saving a list with "" in it writes it as null
+2918604	arctan() polar angle form values out of spec
+2920006	Proc return type unions don't work
+2922387	time2text seconds for timeofday
+2923714	Unidentified Crash
+2926432	Warning ( empty_parent ) triggering incorrectly.
+2932286	unrecognized token error when chaining assignments in var definitions
+2935108	Bogus extra /turf types in typesof()
+2935930	Infinite loop when accessing global variable via instance
+2936687	Strange behavior of time2text
+2937196	Cyrillic regex problems
+2942610	Overriding mutable_appearance’s New() no longer works
+2942885	Setting a variable to type::some_var doesn't work
 2945052	Compiled numbers capped at int_max unless explicitly float
+2946317	__PROC__ causes compile failure if in a string interop after any /world typepath in code
 2946444	Initial of proc doesn't always lint on compiletime, and causes a crash when called
+2947345	sleep_offline is mucky mucky
 2950020	Excessively high sleeps in a while overflows into a negative bricks the scheduler.
+2950238	: operator on arrays used in a terniary statement results in a compilation failure
+2952641	trimtext returns null for ""
 2954294	Accessing a static var does not consider the variable used
 2955753	"RSC locked" error no longer appears
 2957146	compiler tokenization failure: undefined type path
@@ -40,6 +188,7 @@
 2964093	icon/proc/MapColors with 16 arguments results in runtime error
 2964212	mutable_appearance overlays not being removed
 2964474	Map stage of compilation doesn't update progress
+2965208	Path operator acts weirdly when looking across "base types"
 2966117	HSV/L Filters do not clamp data
 2966372	RSC retains duplicate entries with incorrect file path
 2966925	Empty alist() could cause crashes in some cases

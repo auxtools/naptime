@@ -27,15 +27,19 @@
         return "[world.params["tag"]]|[world.params["space"]]|[world.params["note"]]|[!length(keys)]|[!world.visibility]|[isnull(world.Import())]"
     var/data = world.Import()
     if(!isfile(data))
-        return
+        return "err:import"
     if(topic == "path")
         return trimtext(file2text(data))
     if(topic == "savefile")
         var/path = "import-[world.process].sav"
         if(fexists(path) || !fcopy(data, path))
-            return
+            return "err:fcopy"
         var/savefile/s = new(path)
         var/result = "[s["count"]]|[s["label"]]|[s["nested/flag"]]"
+        s.Unlock()
         del s
-        if(fdel(path))
-            return result
+        if(!fdel(path))
+            sleep(1)
+            if(!fdel(path))
+                return "err:fdel"
+        return result

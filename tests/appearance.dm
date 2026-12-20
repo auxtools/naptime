@@ -19,6 +19,7 @@
     skip("appearance/copy/assignment", "unsafe appearance references before 516.1691", 2992947)
     skip("appearance/copy/assign_render_text", "unsafe appearance references before 516.1691", 2993670)
 #endif
+    test("appearance/mutable/self_overlay", /proc/test_appearance_mutable_self_overlay, 2372083)
 
 /proc/test_color_alpha()
     var/obj/a = new
@@ -59,6 +60,16 @@
     CHECK_EQ(ma.render_target, "*target_[n]")
     CHECK_EQ(ma.render_source, "*source_[n]")
 #endif
+
+/proc/test_appearance_mutable_self_overlay()
+    var/mutable_appearance/ma = new
+    ma.pixel_x = 32
+    ma.overlays += ma
+    var/obj/holder = new
+    holder.appearance = ma
+    CHECK_EQ(holder.pixel_x, 32)
+    CHECK_EQ(length(holder.overlays), 0)
+    del holder
 
 #ifdef SAFE_APPEARANCE_COPY
 /proc/test_copy_assign_render_text()

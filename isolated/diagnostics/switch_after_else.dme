@@ -1,0 +1,9 @@
+/proc/check_switch(n)
+    var/out = 0
+    switch(n)
+        if(1)
+            out = 1
+        else
+            out = 2
+        out += 10
+    return out

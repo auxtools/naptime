@@ -7,7 +7,7 @@
 #else
     test("savefile/turf/autolocation", /proc/ser_savefile_turf_autolocation)
 #endif
-    test("savefile/icons/overlays", /proc/ser_savefile_icons_overlays)
+    test("savefile/icons/overlays", /proc/ser_savefile_icons_overlays, 2082593)
 #if DM_BUILD >= 1648
     test("lists/values/cut_edges", /proc/ser_lists_values_cut_edges)
     test("lists/values/cut_plain", /proc/ser_lists_values_cut_plain)

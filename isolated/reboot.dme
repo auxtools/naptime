@@ -6,7 +6,7 @@
     maxz = 1
 
 /proc/known_failures(id)
-    if(DM_BUILD == 1645)
+    if(id == "movement/path/reboot" && DM_BUILD == 1645)
         return list("reaches(goal) expected 1 got 0")
     return null
 
@@ -21,6 +21,7 @@
             return
     nt_start()
     test("movement/path/reboot", /proc/check_reboot)
+    test("movement/path/far_target", /proc/test_path_far_target, 786995)
     finish()
     del(world)
 
@@ -42,3 +43,35 @@
     for(var/turf/t in orange(1, goal))
         CHECK_EQ(t.density, 0)
     CHECK_EQ(reaches(goal), 1)
+
+/proc/test_path_far_target()
+    var/obj/mover = new(locate(2, 5, 1))
+    mover.density = 1
+    var/obj/wall = new(locate(3, 5, 1))
+    wall.density = 1
+    var/turf/goal = locate(48, 5, 1)
+    var/start_dist = get_dist(mover, goal)
+    var/moved = 0
+    var/obj/walker = new(locate(2, 7, 1))
+    walker.density = 1
+    var/turf/walk_goal = locate(48, 7, 1)
+    var/walk_start = get_dist(walker, walk_goal)
+    try
+        for(var/i = 1 to 10)
+            if(step_to(mover, goal))
+                moved++
+        CHECK_EQ(moved >= 5, 1)
+        CHECK_EQ(get_dist(mover, goal) < start_dist, 1)
+        walk_to(walker, walk_goal, 0, 1)
+        sleep(5)
+        walk(walker, 0)
+        CHECK_EQ(get_dist(walker, walk_goal) < walk_start, 1)
+    catch(var/e)
+        walk(walker, 0)
+        del walker
+        del mover
+        del wall
+        throw e
+    del walker
+    del mover
+    del wall

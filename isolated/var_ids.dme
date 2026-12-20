@@ -19,9 +19,9 @@
 /world/New()
     nt_start()
 #if DM_BUILD >= 1689
-    test("compiler/limits/return_slot", /proc/check_return_slot, 2993731)
+    test("compiler/limits/return_slot", /proc/check_return_slot, list(1822135, 2993731))
 #else
-    skip("compiler/limits/return_slot", "invalid variable IDs before 516.1689", 2993731)
+    skip("compiler/limits/return_slot", "invalid variable IDs before 516.1689", list(1822135, 2993731))
 #endif
     finish()
     del(world)

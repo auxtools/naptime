@@ -1,0 +1,6 @@
+/datum/div_holder
+    var/wait = 20
+var/datum/div_holder/div_h = new
+var/div_g = 10
+/proc/f(x = div_h.wait/div_g)
+    return x

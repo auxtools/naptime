@@ -7,9 +7,9 @@
     unsupported("compiler/pragma/syntax_selective", "requires 516.1648")
 #endif
 #ifdef HAS_POWER_PRAGMA
-    test("compiler/pragma/optimize_push", /proc/test_le_pragma_optimize_push)
+    test("compiler/pragma/optimize_push", /proc/test_le_pragma_optimize_push, 2993674)
 #else
-    unsupported("compiler/pragma/optimize_push", "requires 516.1690")
+    unsupported("compiler/pragma/optimize_push", "requires 516.1690", 2993674)
 #endif
     test("compiler/macro/variadic", /proc/test_le_macro_variadic)
     test("compiler/macro/context", /proc/test_le_macro_context)
@@ -31,14 +31,14 @@
     unsupported("calls/stack/caller_args", "requires 516.1648")
 #endif
     test("types/scope/operators", /proc/test_le_types_scope_operators)
-    test("types/paths/predicates", /proc/test_le_types_paths_predicates)
+    test("types/paths/predicates", /proc/test_le_types_paths_predicates, 1878028)
     test("objects/garbage/collection", /proc/test_le_objects_garbage_collection)
     test("flow/for/numeric_and_copy", /proc/test_le_flow_for_numeric_and_copy)
     test("flow/switch/semantics", /proc/test_le_flow_switch_semantics)
     test("flow/exception/edges", /proc/test_le_flow_exception_edges)
     test("flow/scheduler/edges", /proc/test_le_flow_scheduler_edges)
     test("pointers/semantics/lifecycle", /proc/test_le_pointers_semantics_lifecycle)
-    test("operators/precedence/shortcircuit", /proc/test_le_operators_precedence_shortcircuit)
+    test("operators/precedence/shortcircuit", /proc/test_le_operators_precedence_shortcircuit, 2894832)
     test("operators/overload/semantics", /proc/test_le_operators_overload_semantics)
     test("operators/overload/equiv_and_order", /proc/test_le_operators_overload_equiv_and_order)
 

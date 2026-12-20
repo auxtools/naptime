@@ -325,6 +325,12 @@
                     "sp.b.x expected 222 got 9",\
                     "sp.b.b.x expected 901 got 222",\
                     "Cannot read null.c")
+        if("assignment/safe_custom_logical/null_and")
+            if(DM_BUILD <= 1672)
+                return list("Cannot read null.x")
+        if("assignment/safe_custom_logical/null_or")
+            if(DM_BUILD <= 1672)
+                return list("Cannot read null.x")
         if("assignment/same_receiver_logical")
             if(DM_BUILD == 1691)
                 return list(\
@@ -432,6 +438,16 @@
         if("calls/arglist/new")
             if(DM_BUILD < 1683)
                 return list("list index out of bounds")
+        if("calls/arglist/new_default")
+            if(DM_BUILD < 1683)
+                return list(\
+                    "err_emp_has expected null got \"list index out of bounds\"",\
+                    "err_nonew_nonempty expected null got \"illegal use of list2args() or named parameters\"",\
+                    "err_nonew_empty expected null got \"list index out of bounds\"")
+            if(DM_BUILD >= 1683)
+                return list(\
+                    "err_nonew_nonempty expected null got \"illegal use of list2args() or named parameters\"",\
+                    "err_nonew_empty expected null got \"illegal use of list2args() or named parameters\"")
         if("calls/arglist/release")
             if(DM_BUILD < 1690)
                 return list("refcount(items) expected 1 got 2")
@@ -456,6 +472,12 @@
         if("compiler/division/global")
             if(DM_BUILD < 1691)
                 return list("quotient expected 7.5 got 75")
+        if("compiler/division/macro_member")
+            if(DM_BUILD < 1690)
+                return list("default_macro_member() expected 2 got 20")
+        if("compiler/division/paren_default")
+            if(DM_BUILD < 1690)
+                return list("default_paren_nospace() expected 2 got 20")
         if("compiler/implied_type/astype_rhs_macro")
             return list(\
                 "explicit_decl expected null got /datum/le_base/le_sub",\
@@ -596,6 +618,13 @@
         if("icons/size/empty")
             if(DM_BUILD >= 1690 && DM_BUILD < 1693)
                 return list("bad vector", "height expected 0 got null")
+        if("json/control_characters/escape")
+            if(DM_BUILD < 1690)
+                return list("encoded expected \"\\\"\\\\u001b\\\"\" got \"\\\"\\\\udc1b\\\"\"")
+        if("json/encode/mixed_numeric_keys")
+            if(DM_BUILD < 1648)
+                return list("encoded expected \"{\\\"test\\\":123,\\\"2\\\":null}\" got \"{\\\"test\\\":123,\\\"\\\":null}\"")
+            return list("encoded expected \"{\\\"test\\\":123,\\\"2\\\":null}\" got \"{\\\"test\\\":123,2:null}\"")
         if("json/strict_special_numbers")
             return list(\
                 "isnum(inf_val) expected 1 got 0",\
@@ -774,9 +803,18 @@
         if("lists/safe_null_skips")
             if(DM_BUILD <= 1690)
                 return list("cannot read from list")
+        if("lists/special/locate_ref_vars")
+            return list(\
+                "is_list expected 1 got 0",\
+                "got_name expected \"locate_ref_vars_sentinel\" got null")
         if("lists/values/cut")
             if(DM_BUILD >= 1648 && DM_BUILD < 1688)
                 return list("refcount(key) expected 1 got 3")
+        if("lists/values/cut_over_copy")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1688)
+                return list(\
+                    "refcount(key) - before expected 1 got 2",\
+                    "refcount(key) - before expected 0 got 1")
         if("lists/values/cut_plain")
             if(DM_BUILD >= 1648)
                 return list(\
@@ -784,10 +822,21 @@
                     "plain1.len expected 3 got 0",\
                     "values_cut_under(plain2, 0) expected 0 got 2",\
                     "plain2.len expected 2 got 0")
+        if("lists/values/cut_under_copy")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1688)
+                return list(\
+                    "refcount(key) - before expected 1 got 2",\
+                    "refcount(key) - before expected 0 got 1")
         if("lists/vars_access")
             if(DM_BUILD <= 1690)
                 return list("Cannot read null.vars")
         if("lists/write/rejected")
+            if(DM_BUILD < 1688)
+                return list("refcount(value) expected 1 got 2")
+        if("lists/write/rejected_null")
+            if(DM_BUILD < 1688)
+                return list("refcount(value) expected 1 got 2")
+        if("lists/write/rejected_readonly")
             if(DM_BUILD < 1688)
                 return list("refcount(value) expected 1 got 2")
         if("math/color/clamp")
@@ -830,6 +879,9 @@
                 return list(\
                     "holder.as_int expected 6.0000001065e+12 got 2147483648",\
                     "holder.as_int > 2 ** 31 expected 1 got 0")
+        if("math/matrix/composition_and_inverse")
+            if(DM_BUILD == 1674)
+                return list("orig ~= copied expected 1 got 0")
         if("math/matrix/constructors")
             if(DM_BUILD == 1674)
                 return list("r ~= r_ref expected 1 got 0")
@@ -855,11 +907,22 @@
                     "m ~= a expected 1 got 0",\
                     "m ~= scaled expected 1 got 0",\
                     "m ~= a expected 1 got 0")
+        if("math/random/generator_color_text")
+            return list("second > first expected 1 got 0")
         if("math/random/generator_edges")
             var/message = "Undefined operation: generator(\\\"num\\\", 4, 4, UNIFO... / generator(\\\"num\\\", 2, 2, UNIFO... (/generator)"
             if(DM_BUILD >= 1648 && DM_BUILD <= 1689)
                 return list("uncaught [message]", "(g4 / g2)?.Rand() expected 2 got null")
             return list(message)
+        if("math/range/lerp_clamp_edges")
+            if(DM_BUILD == 1674)
+                return list(\
+                    "l0 ~= id_m expected 1 got 0",\
+                    "l1 ~= tr_m expected 1 got 0",\
+                    "lmid ~= exp_t expected 1 got 0",\
+                    "imid ~= exp_t expected 1 got 0",\
+                    "ls_mid ~= exp_s expected 1 got 0",\
+                    "is_mid ~= exp_s expected 1 got 0")
         if("math/turn/generator")
             if(DM_BUILD >= 1648)
                 return list("round(mut.y, 0.0625) expected -2 got 2")
@@ -876,6 +939,11 @@
         if("movement/area/exit")
             if(DM_BUILD < 1683)
                 return list("start.exits expected 1 got 0")
+        if("movement/area/exit_turf")
+            if(DM_BUILD < 1683)
+                return list(\
+                    "area_a.exits expected 1 got 0",\
+                    "area_b.exits expected 1 got 0")
         if("movement/bounds/contains")
             if(DM_BUILD < 1642)
                 return list("o in next expected 1 got 0")
@@ -938,6 +1006,16 @@
                     "a expected 24 got /datum/operand",\
                     "(b >>= 1) expected 3 got /datum/operand",\
                     "b expected 3 got /datum/operand")
+        if("operators/assign/shift_left_fallback")
+            if(DM_BUILD < 1690)
+                return list(\
+                    "cur != original expected 1 got 0",\
+                    "cur.offset expected 7 got 10")
+        if("operators/assign/shift_right_fallback")
+            if(DM_BUILD < 1690)
+                return list(\
+                    "cur != original expected 1 got 0",\
+                    "cur.offset expected 15 got 10")
         if("operators/compare/equivalence")
             if(DM_BUILD >= 1674 && DM_BUILD < 1689)
                 return list(\
@@ -969,22 +1047,33 @@
                     "both_zero ~! 3 expected 0 got 1",\
                     "both_zero.trace expected \"EN\" got \"NE\"")
         if("operators/compare/instance_rhs")
-            var/list/errors = list(\
-                "fl_expect_cmp_error(3, empty, \"<\") expected \"ERR\" got \"VAL:3\"",\
-                "fl_expect_cmp_error(3, empty, \">\") expected \"ERR\" got \"VAL:3\"",\
-                "fl_expect_cmp_error(3, empty, \"<=\") expected \"ERR\" got \"VAL:3\"",\
-                "fl_expect_cmp_error(3, empty, \">=\") expected \"ERR\" got \"VAL:3\"",\
-                "fl_expect_cmp_error(3, assoc, \"<\") expected \"ERR\" got \"VAL:3\"",\
-                "fl_expect_cmp_error(3, m, \"<\") expected \"ERR\" got \"VAL:3\"",\
-                "fl_expect_cmp_error(3, d, \"<\") expected \"ERR\" got \"VAL:3\"",\
-                "fl_expect_cmp_error(\"abc\", empty, \"<\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"",\
-                "fl_expect_cmp_error(\"abc\", d, \">\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"")
+            if(DM_BUILD < 1648)
+                return list(\
+                    "fl_expect_cmp_error(3, empty, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(-1, empty, \"<\") expected \"ERR\" got \"VAL:-1\"",\
+                    "fl_expect_cmp_error(3, empty, \">\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, empty, \"<=\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, empty, \">=\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, assoc, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, m, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, d, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(\"abc\", empty, \"<\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"",\
+                    "fl_expect_cmp_error(\"abc\", d, \">\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"")
             if(DM_BUILD >= 1648)
-                errors += list(\
+                return list(\
+                    "fl_expect_cmp_error(3, empty, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(-1, empty, \"<\") expected \"ERR\" got \"VAL:-1\"",\
+                    "fl_expect_cmp_error(3, empty, \">\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, empty, \"<=\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, empty, \">=\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, assoc, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, m, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(3, d, \"<\") expected \"ERR\" got \"VAL:3\"",\
+                    "fl_expect_cmp_error(\"abc\", empty, \"<\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"",\
+                    "fl_expect_cmp_error(\"abc\", d, \">\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"",\
                     "fl_expect_cmp_error(3, al, \"<\") expected \"ERR\" got \"VAL:3\"",\
                     "fl_expect_cmp_error(3, empty, \"<=>\") expected \"ERR\" got \"VAL:3\"",\
                     "fl_expect_cmp_error(\"abc\", d, \"<=>\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"")
-            return errors
         if("operators/io/error_arg_release")
             if(DM_BUILD < 1693)
                 return list(\
@@ -1016,6 +1105,15 @@
                     "b == 2 expected 1 got 0",\
                     "c == 4 expected 1 got 0",\
                     "d == 2 expected 1 got 0")
+        if("operators/step/statement_datum")
+            if(DM_BUILD < 1690)
+                return list(\
+                    "cur != original expected 1 got 0",\
+                    "next_val expected 4 got 3")
+            if(DM_BUILD == 1690)
+                return list(\
+                    "istype(cur, /datum/operand/step) expected 1 got 0",\
+                    "next_val expected 4 got null")
         if("operators/throw")
             if(DM_BUILD >= 1648 && DM_BUILD < 1690)
                 return list(\
@@ -1024,6 +1122,14 @@
         if("operators/turn")
             if(DM_BUILD < 1689)
                 return repeated_failure("bad turn", 2)
+        if("operators/turn/mob_area")
+            if(DM_BUILD < 1689)
+                return list(\
+                    "bad turn",\
+                    "m.calls expected 1 got 0",\
+                    "bad turn",\
+                    "m.calls expected 1 got 0",\
+                    "a.calls expected 1 got 0")
         if("perception/visibility/infrared")
             return list("ir_mid in view(6, viewer) expected 1 got 0", "viewer in viewers(6, ir_mid) expected 1 got 0")
         if("perception/visibility/invisibility")
@@ -1652,6 +1758,14 @@
                 return list(\
                     "\"\\a \[a]\" == \"thing\" expected 1 got 0",\
                     "\"\\a \[b]\" == \"a thing\" expected 1 got 0")
+        if("text/article/proper_datum")
+            if(DM_BUILD < 1674)
+                return list("\"\\a \[item]\" == \"thing\" expected 1 got 0")
+        if("text/regex/case_unicode_alternation")
+            if(DM_BUILD < 1642)
+                return list("r.Find(\"keep TBH with ö\") expected 6 got 0")
+        if("text/regex/global_find_start")
+            return list("explicit_r.Find(\"aa bb\", 1) expected 1 got 4")
         if("text/regex/lookbehind")
             if(DM_BUILD < 1683)
                 return list("pattern.Find_char(\"серп\") expected 0 got 2")
@@ -1659,6 +1773,16 @@
             return list(\
                 "r.index expected 3 got 6",\
                 "r.next expected 6 got 9")
+        if("text/split/bounded_plain_end")
+            return list(\
+                "parts.len expected 2 got 3",\
+                "parts\[2] expected \"c,d\" got \"c\"")
+        if("text/unicode/ascii_far_past_end")
+            if(DM_BUILD <= 1693)
+                return list("text2ascii_char(s, 99) expected 0 got 97")
+        if("text/unicode/copy_char_reversed")
+            if(DM_BUILD <= 1693)
+                return list("rev expected \"\" got \"\\ud83d\\ude00Z\"")
         if("text/unicode/span_char_offset")
             return list(\
                 "spantext_char(\"é中abcd\", \"abcd\", 3) expected 4 got 2",\
@@ -1672,6 +1796,9 @@
                 "bad text or out of bounds",\
                 "out expected \"a!def\" got null",\
                 "splicetext_char(\"é中ab\", 4, 2, \"!\") expected \"\\u00e9!b\" got \"\\u00e9\\u4e2da!\"")
+        if("text/utf8/regex_alternation")
+            if(DM_BUILD < 1642)
+                return list("folded.Replace(\"пРиВет.\", \"#\") expected \"#.\" got \"\\u043f\\u0420\\u0438\\u0412\\u0435\\u0442.\"")
         if("text/utf8/regex_case")
             if(DM_VERSION == 515 && DM_BUILD < 1642)
                 return list(\
@@ -1698,6 +1825,11 @@
         if("time/clock/date")
             if(DM_BUILD < 1643 || (world.system_type == "UNIX" && (DM_BUILD in 1668 to 1669)))
                 return list("time2text(0, \"YYYY-MM-DD\", 0) == time2text(null, \"YYYY-MM-DD\", 0) expected 1 got 0")
+        if("time/clock/negative_utc")
+            if(DM_BUILD >= 1670 || world.system_type == "MS Windows")
+                return list(\
+                    "clock_epoch(-720000, 0) expected \"2000-01-01\" got \"today\"",\
+                    "def_has_1999 expected 1 got 0")
         if("time/clock/realtime")
             if(world.system_type == "MS Windows" && (DM_BUILD in 1668 to 1669))
                 return list(\
@@ -1708,6 +1840,11 @@
         if("time/clock/zero")
             if(DM_BUILD < 1668)
                 return list("time2text(0, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0")
+        if("types/atom/luminosity_gender")
+            return list(\
+                "m8.gender expected \"neuter\" got \"male\"",\
+                "m16.gender expected \"neuter\" got \"female\"",\
+                "m24.gender expected \"neuter\" got \"plural\"")
         if("types/disambiguate/proc_subtype")
             return list(\
                 "!isnull(sub_path) expected 1 got 0",\

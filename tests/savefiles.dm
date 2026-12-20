@@ -21,6 +21,10 @@
     test("savefile/hooks", /proc/check_savefile_hooks)
     test("savefile/refs/mutation_independence", /proc/check_savefile_refs_mutation_independence)
     test("savefile/default/explicit_null", /proc/check_savefile_default_explicit_null)
+    test("savefile/issaved/globals", /proc/test_savefile_issaved_globals, 1980004)
+    test("savefile/filters/aliased", /proc/test_savefile_filters_aliased, 2813483)
+    test("savefile/export/icon_base64", /proc/test_savefile_export_icon_base64, 2685001)
+    test("savefile/bounds/initial", /proc/test_savefile_bounds_initial, list(2572104, 2577205))
 
 /datum/stored
     var/changed = "old"
@@ -318,3 +322,141 @@
     CHECK_EQ(t_omitted.text_field, "keep_me")
     CHECK_EQ(t_omitted.num_field, 42)
     CHECK_EQ(t_omitted.untouched, "still_here")
+
+var/nt_sf_saved_plain = "plain"
+var/global/nt_sf_saved_global = "global"
+var/tmp/nt_sf_saved_tmp = "tmp"
+
+/proc/test_savefile_issaved_globals()
+    var/local_value = "local"
+    CHECK_EQ(isnull(issaved(nt_sf_saved_plain)), 0)
+    CHECK_EQ(issaved(nt_sf_saved_plain), 0)
+    CHECK_EQ(isnull(issaved(nt_sf_saved_global)), 0)
+    CHECK_EQ(issaved(nt_sf_saved_global), 0)
+    CHECK_EQ(isnull(issaved(nt_sf_saved_tmp)), 0)
+    CHECK_EQ(issaved(nt_sf_saved_tmp), 0)
+    CHECK_EQ(isnull(issaved(local_value)), 0)
+    CHECK_EQ(issaved(local_value), 0)
+    var/datum/record/r = new
+    CHECK_EQ(issaved(r.name), 1)
+    CHECK_EQ(issaved(r.seen), 0)
+
+/proc/test_savefile_filters_aliased()
+    var/obj/o = new
+    var/savefile/f = new
+    var/list/kinds = list("bloom", "color", "rays", "ripple", "blur", "alpha")
+    for(var/kind in kinds)
+        o.filters = filter(type = kind)
+        f["item"] << o
+        var/obj/restored
+        f["item"] >> restored
+        CHECK_EQ(istype(restored, /obj), 1)
+        CHECK_EQ(length(restored.filters), 1)
+        if(length(restored.filters))
+            CHECK_EQ(restored.filters[1]:type, kind)
+        del restored
+    del o
+
+/proc/nt_sf_make_icon(w, h, fill)
+    var/icon/ic = icon('isolated/grid.gif')
+    ic.Crop(1, 1, w, h)
+    ic.DrawBox(null, 1, 1, w, h)
+    ic.DrawBox(fill, 1, 1, 1, 1)
+    return ic
+
+/proc/test_savefile_export_icon_base64()
+    var/savefile/src_f = new
+    src_f["empty"] << icon()
+    src_f["ic1"] << nt_sf_make_icon(1, 1, "#ff0000")
+    src_f["ic2"] << nt_sf_make_icon(2, 2, "#00ff00")
+    src_f["ic3"] << nt_sf_make_icon(3, 3, "#0000ff")
+    src_f["ic5"] << nt_sf_make_icon(5, 5, "#ffff00")
+    var/exported = src_f.ExportText("/")
+    CHECK_EQ(istext(exported), 1)
+    CHECK_EQ(length(exported) > 0, 1)
+
+    var/savefile/dst_f = new
+    dst_f.ImportText("/", exported)
+    var/got_empty
+    dst_f["empty"] >> got_empty
+    CHECK_EQ(isicon(got_empty), 1)
+
+    var/list/cases = list(
+        list("ic1", 1, "#ff0000"),
+        list("ic2", 2, "#00ff00"),
+        list("ic3", 3, "#0000ff"),
+        list("ic5", 5, "#ffff00"),
+    )
+    for(var/list/spec in cases)
+        var/got
+        dst_f[spec[1]] >> got
+        CHECK_EQ(isicon(got), 1)
+        var/icon/ic = icon(got)
+        CHECK_EQ(ic.Width(), spec[2])
+        CHECK_EQ(ic.Height(), spec[2])
+        CHECK_EQ(ic.GetPixel(1, 1), spec[3])
+
+/obj/sf_bounds_parts
+    bound_x = 5
+    bound_y = 6
+    bound_width = 7
+    bound_height = 8
+
+/obj/sf_bounds_combined
+    bounds = "6,7 to 12,14"
+
+/proc/nt_sf_has_bounds_field(obj/subject)
+    var/savefile/f = new
+    f["entry"] << subject
+    f.cd = "/entry/.0"
+    var/list/entries = f.dir.Copy()
+    return ("bounds" in entries)
+
+/proc/test_savefile_bounds_initial()
+    var/obj/sf_bounds_parts/fresh = new
+    var/obj/sf_bounds_combined/comb = new
+    CHECK_EQ(initial(fresh.bound_x), 5)
+    CHECK_EQ(initial(fresh.bound_y), 6)
+    CHECK_EQ(initial(fresh.bound_width), 7)
+    CHECK_EQ(initial(fresh.bound_height), 8)
+    CHECK_EQ(comb.bound_x, 5)
+    CHECK_EQ(comb.bound_y, 6)
+    CHECK_EQ(comb.bound_width, 7)
+    CHECK_EQ(comb.bound_height, 8)
+    CHECK_EQ(fresh.bounds, comb.bounds)
+    CHECK_EQ(initial(fresh.bounds), fresh.bounds)
+    CHECK_EQ(initial(comb.bounds), comb.bounds)
+
+    CHECK_EQ(nt_sf_has_bounds_field(fresh), 0)
+    CHECK_EQ(nt_sf_has_bounds_field(comb), 0)
+
+    var/obj/sf_bounds_parts/changed = new
+    changed.bound_x = 9
+    CHECK_EQ(initial(changed.bound_x), 5)
+    CHECK_EQ(initial(changed.bound_y), 6)
+    CHECK_EQ(initial(changed.bound_width), 7)
+    CHECK_EQ(initial(changed.bound_height), 8)
+    CHECK_EQ(initial(changed.bounds), fresh.bounds)
+    CHECK_EQ(nt_sf_has_bounds_field(changed), 1)
+
+    var/savefile/saved = new
+    saved["entry"] << changed
+    var/obj/sf_bounds_parts/loaded
+    saved["entry"] >> loaded
+    CHECK_EQ(istype(loaded, /obj/sf_bounds_parts), 1)
+    CHECK_EQ(loaded.bound_x, 9)
+    CHECK_EQ(loaded.bound_y, 6)
+    CHECK_EQ(loaded.bound_width, 7)
+    CHECK_EQ(loaded.bound_height, 8)
+
+    var/obj/sf_bounds_parts/restored = new
+    restored.bound_x = 9
+    restored.bound_x = initial(restored.bound_x)
+    CHECK_EQ(restored.bounds, fresh.bounds)
+    CHECK_EQ(nt_sf_has_bounds_field(restored), 0)
+
+    del fresh
+    del comb
+    del changed
+    del loaded
+    del restored

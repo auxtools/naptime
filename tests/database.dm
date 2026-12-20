@@ -31,6 +31,8 @@ var/database_file
     test("database/results", /proc/check_database_results)
     test("database/interleaved", /proc/check_database_interleaved)
     test("database/error_cases", /proc/check_database_error_cases)
+    test("database/execute/bad_db", /proc/check_database_execute_bad_db, 2802889)
+    test("database/text/stringify", /proc/check_database_text_stringify, 2795673)
 
 /proc/cleanup_database()
     if(database_file)
@@ -681,3 +683,43 @@ var/database_file
     CHECK_EQ(q.GetColumn(3), v_bad_pos)
     CHECK_EQ(q.GetColumn(4), "8499999744")
     CHECK_EQ(q.NextRow(), 0)
+
+/proc/check_database_execute_bad_db()
+    var/database/query/q = new("SELECT 1")
+    var/err_null = null
+    try
+        q.Execute(null)
+    catch(var/exception/e1)
+        err_null = trimtext(e1.name)
+    CHECK_EQ(err_null, "Bad database")
+
+    var/datum/not_a_db = new
+    var/err_datum = null
+    try
+        q.Execute(not_a_db)
+    catch(var/exception/e2)
+        err_datum = trimtext(e2.name)
+    CHECK_EQ(err_datum, "Bad database")
+    del not_a_db
+
+    var/err_num = null
+    try
+        q.Execute(123)
+    catch(var/exception/e3)
+        err_num = trimtext(e3.name)
+    CHECK_EQ(err_num, "Bad database")
+
+    var/database/db = new(database_path())
+    var/database/query/q_bad = new("SELEC 1")
+    CHECK_EQ(!!q_bad.Execute(db), 0)
+    CHECK_EQ(q_bad.Error() != 0, 1)
+    CHECK_EQ(length(q_bad.ErrorMsg()) > 0, 1)
+
+/proc/check_database_text_stringify()
+    var/database/db = new
+    var/database/query/q = new("SELECT 1")
+    var/s_db = "[db]"
+    var/s_q = "[q]"
+    CHECK_EQ(istext(s_db), 1)
+    CHECK_EQ(s_db, "")
+    CHECK_EQ(s_q, "SELECT 1")
