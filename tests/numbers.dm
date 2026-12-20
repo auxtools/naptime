@@ -36,7 +36,11 @@
     test("math/color/clamp", /proc/test_math_color_clamp, 2966117)
     test("math/color/hcy", /proc/test_math_color_hcy, 2966117)
     test("math/color/matrix_compile_alpha", /proc/test_math_color_matrix_compile_alpha, 2025680)
+#if DM_VERSION != 516 || DM_BUILD != 1670
     test("math/color/ambiguous_hue", /proc/test_math_color_ambiguous_hue, 2661447)
+#else
+    skip("math/color/ambiguous_hue", "non-constant isnan() fails or crashes on 516.1670", 2661447)
+#endif
     test("math/literals/large_member", /proc/test_math_literals_large_member, 2945052)
     test("math/rounding", /proc/check_math_rounding)
     test("math/range", /proc/check_math_range)
@@ -232,6 +236,7 @@
     del compiled
     del runtime
 
+#if DM_VERSION != 516 || DM_BUILD != 1670
 /proc/test_math_color_ambiguous_hue()
     for(var/space in list(COLORSPACE_HSV, COLORSPACE_HSL, COLORSPACE_HCY))
         var/list/white = rgb2num("#ffffff", space)
@@ -248,6 +253,7 @@
         CHECK_EQ(isnan(gray[1]), 0)
         CHECK_EQ(gray[1], 0)
         CHECK_EQ(gray[2], 0)
+#endif
 
 /obj/nt_large_literal_member
     var/as_float = 6000000000000.0
