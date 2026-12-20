@@ -54,6 +54,38 @@
     test("compiler/scope/const_parent_flags", /proc/test_const_parent_flags, 2902796)
     test("compiler/types/safe_istype_infer", /proc/test_safe_istype_infer, 2777389)
 
+    test("appearance/overlays/list_add_sub", /proc/test_overlays_list_add_sub, 1714405)
+    test("atoms/locs/repeated_read", /proc/test_atoms_locs_repeated_read, 1852790)
+    test("compiler/scope/global_through_null", /proc/test_global_through_null, 2853662)
+    test("compiler/strings/global_literal", /proc/test_global_string_literal, list(2762414, 2762861, 2766027))
+#if DM_BUILD != 1691
+    test("assignment/safe/nested_step_statement", /proc/test_safe_nested_step_statement, 2841585)
+    test("operators/safe/expr_results", /proc/test_safe_expr_results, 2641668)
+#else
+    skip("assignment/safe/nested_step_statement", "unsafe safe-step on 516.1691", 2841585)
+    skip("operators/safe/expr_results", "unsafe safe-step on 516.1691", 2641668)
+#endif
+    test("compiler/src/reassign_var_key", /proc/test_src_reassign_var_key, 2684901)
+    test("operators/safe/same_name_proc", /proc/test_safe_same_name_proc, 2665357)
+    test("operators/safe/mixed_index", /proc/test_safe_mixed_index, 2662224)
+    test("operators/safe/computed_key_list_rhs", /proc/test_safe_computed_key_list_rhs, 2657148)
+    test("compiler/preprocessor/skipped_raw_quoted", /proc/test_skipped_raw_quoted, 2640327)
+    test("assignment/safe/signed_literal", /proc/test_safe_signed_literal, 2630871)
+    test("compiler/macro/escaped_newline_nested", /proc/test_macro_escaped_newline_nested, 2628069)
+    test("compiler/macro/raw_string_arg", /proc/test_macro_raw_string_arg, 2623036)
+    test("flow/iteration/as_anything", /proc/test_for_as_anything, 2621949)
+    test("compiler/lists/area_path_initializers", /proc/test_area_path_initializers, 2586072)
+    test("compiler/macro/string_concat_savefile", /proc/test_macro_string_concat_savefile, 2581688)
+    test("flow/iteration/index_expr_guard", /proc/test_for_index_expr_guard, 2772554)
+    test("compiler/types/vis_members", /proc/test_compiler_vis_members, 2637393)
+    test("compiler/macro/nested_ref_interp", /proc/test_macro_nested_ref_interp, 2561405)
+    test("compiler/new/modified_type_parens", /proc/test_new_modified_type_parens, 2552663)
+    test("compiler/initial/restore_and_short_circuit", /proc/test_initial_restore_and_short_circuit, 2490364)
+    test("operators/bitwise/xor_and_precedence", /proc/test_bitwise_xor_and_precedence, 2472573)
+    test("compiler/macro/embedded_join_comma", /proc/test_macro_embedded_join_comma, 2467472)
+    test("compiler/static/inherited_proc_local", /proc/test_static_inherited_proc_local, 2404218)
+    test("compiler/lists/macro_key_assoc", /proc/test_lists_macro_key_assoc, 2393451)
+
 var/dividend = 75
 var/quotient = dividend/10
 
@@ -478,3 +510,447 @@ datum/flatest_cont_b
     var/datum/istype_node/none = null
     CHECK_EQ(istype(none?.field), 0)
     CHECK_EQ(istype(none?.child?.field), 0)
+
+/proc/test_overlays_list_add_sub()
+    var/obj/o = new
+    var/list/items = list(image(null, icon_state = "a"), image(null, icon_state = "b"))
+    o.overlays += items
+    CHECK_EQ(o.overlays.len, 2)
+    o.overlays -= items
+    CHECK_EQ(o.overlays.len, 0)
+    del o
+
+/proc/test_atoms_locs_repeated_read()
+    var/obj/o = new(locate(1, 1, 1))
+    var/ok = 1
+    for(var/i = 1 to 500)
+        var/list/seen = o.locs
+        if(!islist(seen) || seen.len != 1 || seen[1] != locate(1, 1, 1))
+            ok = 0
+            break
+    CHECK_EQ(ok, 1)
+    del o
+
+/datum/gtn_y
+    var/z = 42
+
+/datum/gtn_x
+    var/global/datum/gtn_y/y = new
+
+/datum/gtn_w
+    var/datum/gtn_x/x
+
+/proc/test_global_through_null()
+    var/datum/gtn_w/w = new
+    var/res = null
+    var/err = null
+    try
+        res = w.x.y.z
+    catch(var/exception/e)
+        err = e.name
+    CHECK_EQ(err, null)
+    CHECK_EQ(res, 42)
+
+var/gsl_alpha = "naptime_global_alpha"
+var/gsl_beta = "naptime_global_beta"
+var/gsl_brace = {"naptime_brace_text"}
+
+/proc/gsl_static_holder(new_val)
+    var/static/st_alpha = "naptime_static_alpha"
+    var/prev = st_alpha
+    if(new_val)
+        st_alpha = new_val
+    return prev
+
+/proc/test_global_string_literal()
+    var/local_alpha = "naptime_global_alpha"
+    var/local_brace = {"naptime_brace_text"}
+    CHECK_EQ(gsl_alpha, local_alpha)
+    CHECK_EQ(gsl_beta, "naptime_global_beta")
+    CHECK_EQ(gsl_brace, local_brace)
+    CHECK_EQ(length(gsl_alpha), 20)
+    var/first = gsl_static_holder("naptime_static_next")
+    CHECK_EQ(copytext(first, 1, 2), "n")
+    CHECK_EQ(first, "naptime_static_alpha")
+    var/second = gsl_static_holder("naptime_static_alpha")
+    CHECK_EQ(second, "naptime_static_next")
+
+#if DM_BUILD != 1691
+/datum/safe_stat_child
+    var/my_stat = 0
+    var/other = 7
+
+/datum/safe_stat_holder
+    var/datum/safe_stat_child/stats
+
+    New()
+        stats = new
+
+/proc/test_safe_nested_step_statement()
+    var/datum/safe_stat_holder/a = new
+    var/datum/safe_stat_holder/b = new
+    var/datum/safe_stat_holder/n = null
+    a?.stats.my_stat++
+    CHECK_EQ(a.stats.my_stat, 1)
+    CHECK_EQ(a.stats.other, 7)
+    b.stats.my_stat++
+    CHECK_EQ(b.stats.my_stat, 1)
+    CHECK_EQ(b.stats.other, 7)
+    n?.stats.my_stat++
+    CHECK_EQ(n, null)
+
+/datum/safe_expr_box
+    var/v = 10
+
+    proc/marker()
+        return "live"
+
+    proc/read_self_type()
+        var/t = src?.type
+        return t
+
+/proc/test_safe_expr_results()
+    var/datum/safe_expr_box/b = new
+    var/datum/safe_expr_box/n = null
+    CHECK_EQ(b.read_self_type(), /datum/safe_expr_box)
+    var/r_live = b?.marker()
+    var/r_null = n?.marker()
+    CHECK_EQ(r_live, "live")
+    CHECK_EQ(r_null, null)
+    CHECK_EQ(++b?.v, 11)
+    CHECK_EQ(b.v, 11)
+    CHECK_EQ(b?.v++, 11)
+    CHECK_EQ(b.v, 12)
+    CHECK_EQ(--b?.v, 11)
+    CHECK_EQ(b.v, 11)
+    CHECK_EQ(b?.v--, 11)
+    CHECK_EQ(b.v, 10)
+#endif
+
+/datum/src_reassign_node
+    var/id = "target"
+    var/mark = "orig"
+
+    proc/swap_var_key(list/objects)
+        var/key = id
+        src = objects[key]
+        mark = "var_written"
+
+    proc/swap_lit_key(list/objects)
+        src = objects["target"]
+        mark = "lit_written"
+
+/proc/test_src_reassign_var_key()
+    var/datum/src_reassign_node/a1 = new
+    var/datum/src_reassign_node/b1 = new
+    var/list/m1 = list("target" = b1)
+    a1.swap_var_key(m1)
+    CHECK_EQ(a1.mark, "orig")
+    CHECK_EQ(b1.mark, "var_written")
+    var/datum/src_reassign_node/a2 = new
+    var/datum/src_reassign_node/b2 = new
+    var/list/m2 = list("target" = b2)
+    a2.swap_lit_key(m2)
+    CHECK_EQ(a2.mark, "orig")
+    CHECK_EQ(b2.mark, "lit_written")
+
+/proc/same_name_shared_op()
+    return "global"
+
+/datum/same_name_target
+    proc/same_name_shared_op()
+        return "member"
+
+/proc/test_safe_same_name_proc()
+    var/datum/same_name_target/typed = new
+    var/untyped = typed
+    CHECK_EQ(same_name_shared_op(), "global")
+    CHECK_EQ(typed?:same_name_shared_op(), "member")
+    CHECK_EQ(untyped?:same_name_shared_op(), "member")
+    CHECK_EQ(typed?.same_name_shared_op(), "member")
+    CHECK_EQ(typed.same_name_shared_op(), "member")
+    CHECK_EQ(untyped:same_name_shared_op(), "member")
+
+/proc/test_safe_mixed_index()
+    var/list/dat = list("test" = list("item" = 5))
+    CHECK_EQ(dat?["test"]["item"], 5)
+    CHECK_EQ(dat?["test"]?["item"], 5)
+
+/datum/ck_holder
+    var/list/items = list()
+
+/obj/ck_caller
+    layer = 4.5
+
+    proc/assign_into(datum/ck_holder/h, key)
+        h?.items["[key]_t"] = list(world.time)
+        h?.items["[key]_l"] = list(src.layer)
+
+/proc/test_safe_computed_key_list_rhs()
+    var/datum/ck_holder/h = new
+    var/datum/ck_holder/n = null
+    var/obj/ck_caller/c = new
+    var/now_t = world.time
+    c.assign_into(h, "k")
+    CHECK_EQ(islist(h.items["k_t"]), 1)
+    CHECK_EQ(h.items["k_t"][1], now_t)
+    CHECK_EQ(islist(h.items["k_l"]), 1)
+    CHECK_EQ(h.items["k_l"][1], 4.5)
+    CHECK_CALL(c.assign_into(n, "k"))
+    CHECK_EQ(n, null)
+    del c
+
+#if 0
+var/srq_a = @"inactive quoted raw"
+var/srq_b = @(delim)inactive custom delim
+#endif
+var/srq_active_sentinel = "active_ok"
+
+/proc/test_skipped_raw_quoted()
+    CHECK_EQ(srq_active_sentinel, "active_ok")
+
+/datum/signed_safe_box
+    var/info = 1337
+    var/list/items = list()
+
+/proc/test_safe_signed_literal()
+    var/datum/signed_safe_box/x = new
+    x?.info += -1
+    CHECK_EQ(x.info, 1336)
+    x.info = 1337
+    x?.info -= -1
+    CHECK_EQ(x.info, 1338)
+    x?.items += -1
+    CHECK_EQ(x.items.len, 1)
+    CHECK_EQ(x.items[1], -1)
+
+#define ID_OUTER(X) X
+#define ID_INNER(X) X
+
+/proc/test_macro_escaped_newline_nested()
+    var/v = ID_OUTER(ID_INNER(11 + \
+20))
+    CHECK_EQ(v, 31)
+
+#define RAW_ID(X) X
+
+/proc/test_macro_raw_string_arg()
+    var/s = RAW_ID(@"hi")
+    CHECK_EQ(s, "hi")
+    CHECK_EQ(length(s), 2)
+
+/obj/iter_a
+/obj/iter_b
+
+/proc/test_for_as_anything()
+    var/obj/holder = new
+    var/obj/iter_a/a = new(holder)
+    var/obj/iter_b/b = new(holder)
+    var/c_typed = 0
+    for(var/obj/iter_a/o in holder)
+        c_typed++
+    var/c_src = 0
+    for(var/obj/iter_a/o as anything in holder)
+        c_src++
+    var/c_cont = 0
+    for(var/obj/iter_a/o as anything in holder.contents)
+        c_cont++
+    CHECK_EQ(c_typed, 1)
+    CHECK_EQ(c_src, 2)
+    CHECK_EQ(c_cont, 2)
+    del a
+    del b
+    del holder
+
+/area/init_a
+/area/init_b
+
+/datum/area_init_holder
+    var/list/areas = list(/area/init_a, /area/init_b)
+    var/list/languages = list("common", "sol")
+
+/proc/test_area_path_initializers()
+    var/datum/area_init_holder/h = new
+    CHECK_EQ(h.areas.len, 2)
+    CHECK_EQ(h.areas[1], /area/init_a)
+    CHECK_EQ(h.areas[2], /area/init_b)
+    CHECK_EQ(h.languages.Join(","), "common,sol")
+
+#define DIR_PREFIX "data/saves/"
+#define JOIN_PATH(F) DIR_PREFIX + F
+#define SF_KEY(K) "prefix_" + #K
+
+/proc/test_macro_string_concat_savefile()
+    CHECK_EQ("A" + "B", "AB")
+    CHECK_EQ(JOIN_PATH("slot.sav"), "data/saves/slot.sav")
+    var/savefile/sf = new()
+    sf[SF_KEY(entry)] << 77
+    var/out
+    sf[SF_KEY(entry)] >> out
+    CHECK_EQ(out, 77)
+
+/proc/test_for_index_expr_guard()
+    var/list/dest = list(1, 2, 3)
+    var/list/seen = list()
+    var/visits = 0
+    for(dest[dest == dest] in list(4, 5, 6))
+        visits++
+        if(visits > 3)
+            CHECK_EQ(visits, 3)
+            break
+        seen += "[dest[1]]"
+    CHECK_EQ(visits, 3)
+    CHECK_EQ(seen.Join(","), "4,5,6")
+    CHECK_EQ(dest[1], 6)
+
+/turf/vis_member_turf
+    vis_flags = VIS_UNDERLAY
+
+/obj/vis_member_obj
+    vis_flags = VIS_UNDERLAY | VIS_INHERIT_ID
+
+/proc/test_compiler_vis_members()
+    var/turf/vis_member_turf/vt = /turf/vis_member_turf
+    CHECK_EQ(initial(vt.vis_flags), VIS_UNDERLAY)
+    var/turf/t = locate(1, 1, 1)
+    var/saved_flags = t.vis_flags
+    t.vis_flags = VIS_UNDERLAY
+    CHECK_EQ(t.vis_flags, VIS_UNDERLAY)
+    CHECK_EQ(islist(t.vis_locs), 1)
+    t.vis_flags = saved_flags
+    var/obj/vis_member_obj/o = new(t)
+    CHECK_EQ(o.vis_flags, VIS_UNDERLAY | VIS_INHERIT_ID)
+    CHECK_EQ(islist(o.vis_locs), 1)
+    o.vis_flags = VIS_UNDERLAY
+    CHECK_EQ(o.vis_flags, VIS_UNDERLAY)
+    del o
+
+#define REF_INTERP_WRAP(msg) "[msg]"
+
+/proc/test_macro_nested_ref_interp()
+    var/datum/d = new
+    var/direct = "\ref[d]"
+    CHECK_EQ(REF_INTERP_WRAP("\ref[d]"), direct)
+    CHECK_EQ(REF_INTERP_WRAP("["\ref[d]"]"), direct)
+    CHECK_EQ(REF_INTERP_WRAP("["["\ref[d]"]"]"), direct)
+    CHECK_EQ("["["\ref[d]"]"]", direct)
+
+/proc/test_new_modified_type_parens()
+    var/obj/mod_o = new /obj{name = "Hello World"}()
+    var/obj/plain_o = new /obj()
+    CHECK_EQ(istype(mod_o, /obj), 1)
+    CHECK_EQ(mod_o.name, "Hello World")
+    CHECK_EQ(istype(plain_o, /obj), 1)
+    CHECK_EQ(plain_o.name != "Hello World", 1)
+    del mod_o
+    del plain_o
+
+/obj/init_rest_base
+    var/w_class = null
+    var/force = 10
+    var/throwforce = 5
+    var/sharp = 1
+
+/obj/init_rest_base/sub
+    w_class = 3
+    force = 12
+    throwforce = 7
+    sharp = 0
+
+    proc/restore_self_and_sum()
+        w_class = initial(w_class)
+        force = initial(force)
+        throwforce = initial(throwforce) + 4
+        sharp = initial(sharp)
+
+/mob/init_rest_mob
+    var/obj/handcuffed = null
+
+/area/init_rest_area
+    var/has_gravity = 1
+
+/proc/test_initial_restore_and_short_circuit()
+    var/obj/init_rest_base/sub/s = new
+    s.w_class = 99
+    s.w_class = initial(s.w_class)
+    CHECK_EQ(s.w_class, 3)
+    s.w_class = 50
+    s.force = 50
+    s.throwforce = 50
+    s.sharp = 50
+    s.restore_self_and_sum()
+    CHECK_EQ(s.w_class, 3)
+    CHECK_EQ(s.force, 12)
+    CHECK_EQ(s.throwforce, 11)
+    CHECK_EQ(s.sharp, 0)
+
+    var/mob/init_rest_mob/m = new
+    m.handcuffed = s
+    CHECK_EQ(m.handcuffed, s)
+    m.handcuffed = initial(m.handcuffed)
+    CHECK_EQ(m.handcuffed, null)
+
+    var/area/init_rest_area/ar = new
+    ar.has_gravity = 0
+    var/list/levels = list(ar.z)
+    var/grav_ok = 0
+    if((ar.z in levels) && initial(ar.has_gravity))
+        grav_ok = 1
+    CHECK_EQ(grav_ok, 1)
+    del s
+    del m
+
+/proc/test_bitwise_xor_and_precedence()
+    CHECK_EQ(1 ^ 4 & 4, 5)
+    CHECK_EQ(1 ^ (4 & 4), 5)
+    CHECK_EQ((1 ^ 4) & 4, 4)
+    var/a = 1
+    var/b = 4
+    var/c = 4
+    CHECK_EQ(a ^ b & c, 5)
+    CHECK_EQ(a ^ (b & c), 5)
+    CHECK_EQ((a ^ b) & c, 4)
+
+#define EMB_JOIN_ID(s) s
+
+/proc/test_macro_embedded_join_comma()
+    var/list/items = list("a", "b", "c")
+    var/via_macro = EMB_JOIN_ID("[items.Join(", ")]")
+    var/direct = "[items.Join(", ")]"
+    CHECK_EQ(via_macro, "a, b, c")
+    CHECK_EQ(via_macro, direct)
+
+/datum/st_inh_parent
+    proc/label()
+        var/static/v
+        if(!v)
+            v = "parent"
+        return v
+
+/datum/st_inh_parent/sub
+    label()
+        var/static/v
+        if(!v)
+            v = "child"
+        return v
+
+/proc/test_static_inherited_proc_local()
+    var/datum/st_inh_parent/p = new
+    var/datum/st_inh_parent/sub/c = new
+    CHECK_EQ(p.label(), "parent")
+    CHECK_EQ(c.label(), "child")
+    CHECK_EQ(p.label(), "parent")
+    CHECK_EQ(c.label(), "child")
+
+/mob/gender_key_mob
+    var/list/gender_map = list(MALE = "Male")
+
+/proc/test_lists_macro_key_assoc()
+    var/mob/gender_key_mob/m = new
+    CHECK_EQ(m.gender_map[MALE], "Male")
+    CHECK_EQ(m.gender_map["male"], "Male")
+    var/bare_local = "other"
+    var/list/lit_map = list(bare_local = "lit_val")
+    CHECK_EQ(lit_map["bare_local"], "lit_val")
+    CHECK_EQ(lit_map[bare_local], null)
+    del m

@@ -5,6 +5,7 @@
     test("text/article/proper", /proc/test_text_article_proper, 2983668)
     test("text/article/gender", /proc/test_text_article_gender, 2983317)
     test("text/article/proper_datum", /proc/test_text_article_proper_datum, 2983317)
+    test("text/article/unicode_proper", /proc/test_text_article_unicode_proper, 2771136)
     test("text/utf8/split", /proc/test_text_utf8_split, 2980765)
     test("text/utf8/case", /proc/test_text_utf8_case)
     test("text/utf8/regex_case", /proc/test_text_utf8_regex_case)
@@ -14,6 +15,8 @@
     test("time/clock/calendar", /proc/test_time_clock_calendar)
     test("time/clock/negative_utc", /proc/test_time_clock_negative_utc, list(2893707, 2916778))
     test("time/clock/zero", /proc/test_time_clock_zero, 2976272)
+    test("time/clock/subsecond", /proc/test_time_clock_subsecond, 2976272)
+    test("time/clock/week_cutoff", /proc/test_time_clock_week_cutoff, 2025598)
     test("time/clock/date", /proc/test_time_clock_date, 2936687)
     test("time/clock/day", /proc/test_time_clock_day, list(1558895, 2922387))
     test("time/clock/realtime", /proc/test_time_clock_realtime, 2981407)
@@ -38,7 +41,7 @@
     test("text/encoding/html", /proc/check_text_encoding_html)
     test("text/encoding/url", /proc/check_text_encoding_url)
     test("text/encoding/digests", /proc/check_text_encoding_digests, list(2526118, 2662996))
-    test("json/values", /proc/check_json_values)
+    test("json/values", /proc/check_json_values, 2049269)
     test("json/invalid", /proc/check_json_invalid)
     test("text/regex/captures", /proc/check_text_regex_captures, 2520089)
     test("text/regex/replace", /proc/check_text_regex_replace)
@@ -67,6 +70,32 @@
 /proc/test_text_article_proper_datum()
     var/datum/named_proper/item = new
     CHECK_EQ("\a [item]" == "thing", 1)
+
+/proc/test_text_article_unicode_proper()
+    var/obj/en_u = new
+    en_u.name = "Alice"
+    var/obj/en_l = new
+    en_l.name = "apple"
+    var/obj/fr_u = new
+    fr_u.name = "Émile"
+    var/obj/fr_l = new
+    fr_l.name = "école"
+    var/obj/ru_u = new
+    ru_u.name = "Иван"
+    var/obj/ru_l = new
+    ru_l.name = "дом"
+    CHECK_EQ("\the [en_u]", "Alice")
+    CHECK_EQ("\the [en_l]", "the apple")
+    CHECK_EQ("\the [fr_u]", "Émile")
+    CHECK_EQ("\the [fr_l]", "the école")
+    CHECK_EQ("\the [ru_u]", "Иван")
+    CHECK_EQ("\the [ru_l]", "the дом")
+    del en_u
+    del en_l
+    del fr_u
+    del fr_l
+    del ru_u
+    del ru_l
 
 /proc/test_text_article_gender()
     var/datum/noun/thing = new
@@ -135,6 +164,28 @@
     if(world.timeofday < 10)
         sleep(11)
     CHECK_EQ(time2text(0, "hh:mm:ss", 0) == "00:00:00", 1)
+
+/proc/test_time_clock_subsecond()
+    if(world.timeofday < 10)
+        sleep(11)
+    CHECK_EQ(time2text(1, "hh:mm:ss", 0) == "00:00:00", 1)
+    CHECK_EQ(time2text(5, "hh:mm:ss", 0) == "00:00:00", 1)
+    CHECK_EQ(time2text(9, "hh:mm:ss", 0) == "00:00:00", 1)
+    CHECK_EQ(time2text(-1, "hh:mm:ss", 0) == "00:00:00", 1)
+    CHECK_EQ(time2text(-5, "hh:mm:ss", 0) == "00:00:00", 1)
+    CHECK_EQ(time2text(10, "hh:mm:ss", 0), "00:00:01")
+
+/proc/test_time_clock_week_cutoff()
+    CHECK_EQ(clock_epoch(863999, 0), "today")
+    CHECK_EQ(clock_epoch(864000, 0), "today")
+    CHECK_EQ(clock_epoch(864001, 0), "today")
+    CHECK_EQ(clock_epoch(1000000, 0), "today")
+    CHECK_EQ(clock_epoch(6047999, 0), "today")
+    CHECK_EQ(clock_epoch(6048000, 0), "2000-01-01")
+    CHECK_EQ(time2text(6048000, "YYYY-MM-DD hh:mm:ss", 0), "2000-01-08 00:00:00")
+    var/tod = world.timeofday
+    CHECK_EQ(clock_epoch(tod + (864000 - tod), 0), "today")
+    CHECK_EQ(clock_epoch(tod + (6048000 - tod), 0), "2000-01-01")
 
 /proc/test_time_clock_date()
     CHECK_EQ(time2text(0, "YYYY-MM-DD", 0) == time2text(null, "YYYY-MM-DD", 0), 1)
@@ -420,6 +471,17 @@
     CHECK_EQ(json_decode(json_encode(object))["b"], "x")
     CHECK_EQ(json_encode(list()), "\[\]")
     CHECK_EQ(json_encode(null), "null")
+    var/list/nested = json_decode("{\"outer\":{\"key\":\"inner\"},\"key\":\"sibling\"}")
+    CHECK_EQ(nested.len, 2)
+    CHECK_EQ("outer" in nested, 1)
+    CHECK_EQ("key" in nested, 1)
+    var/list/inner = nested["outer"]
+    CHECK_EQ(islist(inner), 1)
+    CHECK_EQ(inner.len, 1)
+    CHECK_EQ("key" in inner, 1)
+    CHECK_EQ(inner["key"], "inner")
+    CHECK_EQ(nested["key"], "sibling")
+    CHECK_EQ(inner["key"], "inner")
 
 /proc/check_json_invalid()
     var/result

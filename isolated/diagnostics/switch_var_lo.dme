@@ -1,0 +1,6 @@
+/proc/check_switch_var_lo(x)
+	var/lo = 1
+	switch(x)
+		if(lo to 5)
+			return 1
+	return 0

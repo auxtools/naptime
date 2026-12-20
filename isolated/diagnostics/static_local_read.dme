@@ -1,0 +1,5 @@
+/datum/sbox_read
+	var/static/val = 7
+/proc/check_static_local_read()
+	var/datum/sbox_read/b
+	return b.val

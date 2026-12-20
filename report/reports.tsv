@@ -3,59 +3,169 @@
 65443	runtime error: bad icon
 65489	Unexpected bytes in HTTP Content after calling World.Export
 67422	ckey does not work the same
+77559	Data Files & Return Carriage
+77754	Mobs vars list half-misses vars
 78062	Setting list.len directly limits the number to 2 bytes
 80935	Icon Text Macro
+83489	Dream Maker doesn't validate argument names
+85024	global << operator Runtime Errors
+85780	reading pixel offsets from a savefile limits them to a -127 to 127 range
+87374	1300+ Listed Objects Cannot be Saved
+87520	Call()'s object argument can't be a list item?
+91690	appearance objects lose information
 92016	parent_type circular reference
 92832	get_step_rand() returns null
+94042	Some strange issues
+94164	call does not call functions with underscores in the name
+97975	Differing behavior between roll() formats
+99099	Underlays not removing
+100645	call fails when proc names have underscores
+109218	Removing null, 0, or "" from /savefile.dir wipes the savefile
+109617	hascall() fails to look up procedure name
+114040	Dynamically generated icons broken
+115176	world.Export() frequently "ignores" returned string on high CPU load
 118074	walk_rand()
+118151	bounds undefined
 786995	"Stuck" mobs.
+1055366	misuse of call() odd run event
 1104190	DreamMaker does not set exit status on failure
+1224959	obounds and refcount errors
 1372784	Uncross not being called
+1389997	Memory leak in some matrix() calls
+1399006	Possible Matrix Memory Leak
+1407161	Ubuntu DreamDaemon Crash - The Return
+1410849	DreamDaemon stack overflow crash due to recursion
+1426048	Certain /matrix operations causes the Garbage collector to not clean up some /matrix datums
+1432817	Dream Deamon 'Join' button not always working in Threaded mode, game runs slower when it does...
+1473719	call() does not accept proc names with _
+1494273	Findtext, spaces and newlines
 1500172	Dream Deamon crash, proc arguments
+1508008	sqlite
+1522185	Can't create a database in a subdirectory
 1558895	time2text no longer works; completely hangs world
+1661779	color var being handled as /tmp/ var
+1663894	User-loaded icons not being loaded from text savefiles
+1714405	Using += and -= operators on atom.overlays var when the right operand is a list causes Bad Ref error
+1821580	image/Del() image/New() overrides are never called
 1822135	BYOND Error: bad instruction
+1852790	"Out of resources" runtime randomly during for loops followed by every global list getting corrupted
+1867917	var/savefile/F problem
 1878028	issaved() doesn't work when called directly
+1886365	world.Export() collisions
+1892738	.
+1923131	Locate malfunction
+1957927	Error log truncated
+1958055	cannot use throw without parenthesis in most cases (despite reference showing such)
+1958074	using world/Error() to catch a throw(/exception) invisibily creates new exception
+1959087	Supercall in turf/Write does something horrible
+1959798	Non-scientific-notation integer literals are silently capped at 2^31
+1960893	& operator is broken (??)
 1971358	New bitwise operator issue
 1980004	issaved() returns null for globals
 1980005	Mobs have no parent type
+1980116	issaved(transform) is not true
 1983385	Two BYOND 'threads' exchanging lots of references to objects through a queue causes bad ref output
+1992328	You can define vars as if you defining procs
 1998801	Crash with too many numbers in color matrix list
+1999868	Matrices & memory
+2010455	Byond trying to create a new /world/ mid round!
 2016783	Using a variable before it is declared does not result in a compiler error, only a warning
+2025598	time2text() differs from the ref
 2025680	Altering the color matrix of a plane master results in the plane disappearing
+2027070	regex.Replace() returns number instead of string
+2035969	Database queries are broken when multiple queries are passed in a single query object.
+2036060	Same named verbs and procs of different types confuses . and : operator.
+2046718	Regex's Negated char classes are not matching newlines
+2049269	JSON decoding... interestingly wrong.
 2051705	Zero-width regex replacements freeze the world
+2076760	DD doesn't reset block on world/Error() when loading new project
+2076942	if (thing) thing.dostuff() ... runtime error: Cannot execute null.dostuff(). WTF?
 2082593	Recent Crashing
 2083899	510.1342 Breaks on grid Overlays
 2085279	Whenever I relog, I can't remove the overlays
+2100053	JSON decoding single-quotes wrongly
+2107172	Images not appearing
+2109651	Assigning a file to world.log does not create the file if the folder does not already exist
+2124748	Native JSON procs doesn't work with the cyrillic symbols
+2130955	Cannot locate() \ref IDs of types derived from /image.
 2131278	using `..` as a value (not a proc) compiles, crashes DD
+2135540	Bitshift operators accept non-numeric operands
 2148512	Crash from static proc invocation
 2152255	Zero-probability entries in pick() crash if they are not first
+2154983	Invalid matrix when matrix is valid
+2162075	world.Export persist is broken
+2171947	Attempting to write to L[1] where L is null gives a confusing error
+2176129	world.Export() treats a 204 return code as an error
+2177902	can min/max return a non-list single item if provided with one?
+2185464	Try/Catch does not surpress vars error message.
+2194530	modified types + savefiles = bad output
+2204189	BYOND Dream Daemon Linux Deleting Game Objs
+2215619	json_encode spits out non-JSON-valid encodings of unicode
+2233113	regex.group is not a list
+2251028	Call Timeout has no return Value
+2284338	DM encounters infinite loop when instancing bad parent_type
 2291810	Dream Deaemon crash with Malloc()
 2294488	mob with parent_type mob hang/crashes compiler
+2297725	Output Operator not working to play sounds
+2300313	Defining a list with mixed associative and non-associative elements can cause runtimes
+2301891	json_decode edge case bugs!
+2304548	** operator is broken
+2305098	json files with trailing newline cause an "Unexpected character" runtime
 2306577	Calling procs from world/Error during stack overflow runtimes causes the proc to never return.
 2320439	The new global and world vars lists are a little too "special"
 2323352	del() and improperly casted image
 2329701	Weird hang issue
+2331913	num2text will fail to show the actually-stored floating point value for large numbers
+2336738	text2path(/list)
+2338289	regex '+' modifier doesn't work on non-capture groups that end in '+'
+2338673	Regexes broken?
+2340645	Server crash on world start
 2342785	Few compiler issues.
+2344098	Locate by type not matching properly
 2348509	Performing some operations on MAs causes unhandled exceptions
 2349322	Animated Filters Crash
+2359097	url_encode leaks byond's internal macro representation
+2359834	Calling html_encode with non-text poisons the return value
 2369089	DreamDaemon Crash on world/Reboot or /Del
+2370368	json_encode(vars) doesn't work as expected
 2370795	Syntax error causes DS to fail to open at all.
 2372083	Recursive mutable_appearances crash Dream Daemon
 2374768	Code crushes Dream Maker
+2374825	Filters causing crashes on reboot
 2375652	Null-conditional operators don't work properly with +=
+2378903	BYOND Error: failed to parse savefile text at line 0 (reading '('): expecting ;
+2380006	Everything works until it doesn't.
 2381958	Attempting to call a string literal as a proc crashes the compiler
+2382013	Brackets in a+(b+c) and a*(b*c) ignored
 2382095	Changing the parent_type of a basic type causes the compiler to hang
 2385361	Filters crash
 2390064	Using 'continue' in do-while does not check condition
+2390908	Raw strings in embedded text
+2393451	Gender constants cannot be used as keys in a list, no error/warning
+2393765	Dot chaining with list vars
+2402692	CLI Linux compiler breaks on absolute paths.
+2404042	#if directive can't deal with (SOME) nested macro definitions
+2404218	Proc-level static vars misbehave with inheritance
+2415946	(null+0)/null is a runtime error
+2445083	do-while loops may lose track of what object methods are being called on
 2449459	jointext() start/end arguments
 2459160	json_encode may return a non-valid JSON in some cases
+2464017	Untouched filters var gets saved
+2467472	makro throws errors when given strings with embedded code as parameters
 2472413	Case-insensitivity not always respected in regexes
+2472573	binary operator precedence
+2473415	Named arguments do not work properly with call() used on a non-variable object
 2473422	Setting parent_type of built in types to their children causes compiler to hang
+2487277	operator<< not called for direct interpolated strings
+2490364	Errors with uses of initial() in BYOND 512.1473
 2492476	Internal hard list never let go
+2492504	Game breaking bug(s) [SOURCE NEEDED]
+2498280	Phantom Error() on changing client.mob
 2502930	`in` randomly not working for a list of text strings (stored from icon_states())
 2513020	Crashbug when using the ?. operator
 2517504	Output of ascii2text() is incorrect
 2517569	json_encode/decode doesn't properly escape unicode characters
+2518448	clamp() breaks when all arguments are constants
 2518994	copytext mangles UTF-8
 2519007	text2ascii(s) is different from text2ascii(s, 1)
 2519009	String index operator doesn't handle UTF-8
@@ -64,81 +174,127 @@
 2519783	splittext outputs one element short
 2520089	Global regex does not update next search index
 2520870	json_encode is not spec compliant
+2521435	Invalid types passed to "new" generate wrong runtime
 2524183	new typ(arglist(list(...))) runtimes in some cases where new typ(...) would not
+2524704	cos() returning wild results
+2525611	replacetext broken with certain args in 513
 2526118	md5() and sha1() compile incorrectly when given constant arguments
 2526713	Cyrillic Sorttext is broken
 2529906	Crash caused by DS attempting to access method as variable
 2539171	del(image) redux
 2539498	cmptext acts like cmptextEx
+2540746	Compiler error for text macros has a typo
 2546182	Easy DreamDaemon crash
+2546307	world.executor strips all but the first space
+2552663	new() became busted
 2553696	splittext() not working as intended.
 2554601	Splitting by regex outputs the whole match instead of a matched group
+2561405	Magical character duplication too weird to succinctly summarize
 2569765	65 535 uses of ?. on a null value causes runtime errors
 2572104	movable.bound_x/y/width/height saves as "bounds" even at initial values
 2575184	Reading world.sleep_offline produces unexpected results
 2577205	initial bound_ variables give bounds string instead
 2578488	Regex character ranges don't work correctly above ASCII
 2581462	Contents and other BYOND special lists aren't lists and can't be located by \ref
+2581688	Defines can no longer be "string added" to other defines.
 2584323	continue Label, crashes inside another loop.
+2586072	Error: "maximum number of internal arrays exceeded"
 2611253	513.1531 "Bad Argument Definition" compiler crash
+2614870	-max_errors does nothing
+2621949	input type 'anything' in for loops fails for special lists
+2623036	Raw strings work incorrectly in macro arguments
+2628069	Compile error with escaped newlines in nested macros
+2630871	`?.`, `+=`, and negative values together result in miscompiled code
+2637393	vis_flags on /image but not /atom
+2637941	Duplicate variable names do not cause errors if they are proc arguments
 2639141	flist() fails in paths containing certain characters
+2640327	Raw strings in skipped code cause compilation problems
+2641668	Compile error with RHS expressions and ?.
 2645392	replacetext with a start value greater than the length of the haystack crashes DD
 2646684	replacetext without needle behaves incorrectly
+2647066	LHS ?. expressions messing up internal loc value
 2648073	json_decode() doesn't unicode aware
 2651039	replacetext does not behave according to the ref
+2652280	JUMP_EASING stddef error
+2657148	?. operator throws runtime errors in some cases
+2660264	Dream Maker crashes when converting with rgb2num()
 2661309	Accessing an keyed list on a datum inside a keyed list accesses the datums vars
 2661447	rgb2num() returns invalid values when converting color spaces
 2661833	rgb2num crashes dm for non-string literals
+2662224	?[] compile error
 2662996	sha1() of a constant value compiles incorrectly
+2665357	?. and ?: call operators can call the wrong proc
 2665688	Non-latin names prevent server from starting
+2667038	Dream Daemon & Seeker crashing/freezing for SS13
+2669054	Compiling incremental statements with ?. throws a warning incorrectly
 2672736	?. is broken for lists
 2674071	SendMaps profiling produces malformed JSON
 2674072	the "type" argument for world.Profile is purely positional
+2684901	src Assignment Via List Index as Variable Issue
 2685001	Savefile parser crashes on some base64 icon data
+2686926	Weird behaviour with world.Export()
 2691359	Dream Maker crash upon one additional #define
 2693272	Invalid invalid JSON deserialization with conflicting keys
+2698638	Image particles access runtimes or possibly lack of it
 2702498	url_encode is encoding periods (this is not good)
 2712989	Raw strings with long-form delimiters hang the compiler inside an #if
 2714740	Unexpected runtime error when combining null-conditional operator with list assignment and datum var
 2716407	Box and Vector generators appear to function the same
+2718031	Datums deallocating prematurely
+2737322	Duplicated proc arg names don't cause errors
 2748779	String representation of generators seems incorrect
 2749548	Color generators using color strings give invalid outputs
+2750423	Switch range case doesn't error when given a non-constant var, produces incorrect results
 2750928	Stringify-ing a color generator returns bogus argument text of #02x02x02x
+2762414	static strings only get the value of a blank string if assigned at compile time
 2762861	Dream Daemon will not launch
 2763239	spantext_char emitting code that cause crashes
+2766027	Strings are broken
 2769964	luminosity variable can still overflow into other flags
+2771028	Dream Daemon crash
+2771136	Proper/improper noun detection wrong for non-English words
 2772166	world.Export() can send returned data to the wrong proc
+2772554	Complex left-hand-side param of `for in` loops can cause incorrect code generation
 2775064	text2ascii() returns the first character and not the first byte
 2775421	replacetext on cyrillic uppercase problem
 2776427	regex.Find returns improper results when haystack has Unicode characters after 1582
 2777389	Variable access via ? in a one-argument istype() produces strange compile error
 2785246	Regex callbacks don't have a usr.
 2795673	Outputting a _DM_Database datum hangs the server
+2798254	src is set to world during static var initialization inside procs
 2798255	Reading and writing vars that don't exist on world doesn't throw
 2798257	Reading vars that don't exist on /list doesn't throw
 2802889	query.Execute() has no return value
+2812636	Animated filters memory leak
 2813483	Filter saving crash
 2816779	max(0,null) is null, max(null,0) is 0
 2818385	Matrix math is a bit scuffed
 2818405	calling gradient with only 1 argument causes crash
 2830747	gradient() with a list in a var says "bad gradient"
+2830902	Scoped static variable access doesn't count as using a variable
 2832775	~= only checks the keys of lists passed into it if they are dictionaries
 2833191	Increasing world size can break turf keys with list values
 2837392	sleep_offline documentation error
 2840215	rgb2num doesn't accept nulls
+2841585	Null check on datum var tries to access path instead
 2842295	Temporary list from a loop statement is kept alive post proc cleanup
+2846816	Variable Reuse Fails to Error (Globals are weird)
+2853662	Slight inefficiency in var/global/, and unexpected null behaviour
 2853789	shutdown() proc doesn't seem to shutdown the child world
 2856516	Duplicate variable definitions do not cause a compiler error in specific situations
 2857111	Bad ref when pre-incrementing overloaded increment operator
 2862757	Copy() is broken on nested associative lists.
 2864591	cos(90) returns a float error
+2874780	atom.parent_type is somehow not /datum
 2876217	switch() silent invalid indentation
 2883595	vars does not behave simlar to associative list on comparison
 2884691	world.vars throwing runtimes when referenced
+2884851	Calling Return Is Giving Odd Error.
 2885674	Passing start position to regex doesn't reset the search position of global regex patterns
 2887169	Vauge/Incorrect debug information in runtime errors.
 2893707	time2text sometimes returns different results on Windows and Linux
 2894832	% operator broken
+2894866	del(world) does not stop the world until the end of the tick.
 2895330	Using type::var to refer to the var we are defining crashes dreammaker
 2902796	parent_type::var does not compile as a constant expression
 2904976	`splittext()` with regex delimiter doesn't substring properly
@@ -152,6 +308,7 @@
 2923714	Unidentified Crash
 2926432	Warning ( empty_parent ) triggering incorrectly.
 2932286	unrecognized token error when chaining assignments in var definitions
+2933249	datum variable oddities
 2935108	Bogus extra /turf types in typesof()
 2935930	Infinite loop when accessing global variable via instance
 2936687	Strange behavior of time2text
@@ -162,6 +319,7 @@
 2946317	__PROC__ causes compile failure if in a string interop after any /world typepath in code
 2946444	Initial of proc doesn't always lint on compiletime, and causes a crash when called
 2947345	sleep_offline is mucky mucky
+2947412	Try-catch statements will break "in" style loops but not C++ style loops
 2950020	Excessively high sleeps in a while overflows into a negative bricks the scheduler.
 2950238	: operator on arrays used in a terniary statement results in a compilation failure
 2952641	trimtext returns null for ""
@@ -253,6 +411,7 @@
 2987788	DreamMaker segfaults when no dme is provided
 2988110	AList self removal is incorrect.
 2988144	Very large numbers are nulled upon entry into a database table
+2988195	Nesting more than 12 lists deep throws an "infinite macro recursion suspected" error.
 2988673	compilation error when trying to macro astype
 2988770	arglist() gives runtime error regarding empty arg list.
 2988798	Uncross isn't called against /area

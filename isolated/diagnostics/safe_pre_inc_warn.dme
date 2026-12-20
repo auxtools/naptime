@@ -1,0 +1,4 @@
+/datum/safe_warn_inc
+	var/field = 1
+	proc/bump()
+		++src?.field

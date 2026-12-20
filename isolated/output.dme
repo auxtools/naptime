@@ -1,6 +1,10 @@
 #include "../framework/runner.dm"
 
 var/outputs = 0
+var/world_ctrl_count = 0
+var/world_ctrl_value
+var/world_ctrl_target
+var/world_ctrl_window
 
 /proc/known_failures(id)
     if(id == "operators/output/release" && DM_BUILD < 1689)
@@ -11,9 +15,14 @@ var/outputs = 0
         return list("refcount(target) - before expected 0 got 1")
     return null
 
-/world/proc/operator<<(value, target)
+/world/proc/operator<<(value, target, window)
     if(value == "hello")
         outputs++
+    else if(value == "world-ctrl-marker")
+        world_ctrl_count++
+        world_ctrl_value = value
+        world_ctrl_target = target
+        world_ctrl_window = window
     else
         ..()
 
@@ -36,11 +45,15 @@ var/outputs = 0
     test("operators/output/return_explicit", /proc/check_return_explicit, 2961383)
     test("operators/output/release", /proc/check_release, 2992664)
     test("operators/output/release_sound", /proc/check_release_sound, 2992664)
+    test("operators/output/overload_forms", /proc/check_overload_forms, 2487277)
+    test("operators/output/overload_control_args", /proc/check_overload_control_args, list(2487277, 2492504))
 #else
     skip("operators/output/return", "unsafe output overload before 516.1652", 2961383)
     skip("operators/output/return_explicit", "unsafe output overload before 516.1652", 2961383)
     skip("operators/output/release", "unsafe output overload before 516.1652", 2992664)
     skip("operators/output/release_sound", "unsafe output overload before 516.1652", 2992664)
+    skip("operators/output/overload_forms", "unsafe output overload before 516.1652", 2487277)
+    skip("operators/output/overload_control_args", "unsafe output overload before 516.1652", list(2487277, 2492504))
 #endif
     test("operators/output/resource_error", /proc/check_resource_error, 2993781)
 #if DM_BUILD >= 1693
@@ -99,6 +112,60 @@ var/outputs = 0
     CHECK_EQ(refcount(value) - n, 0)
     if(DM_BUILD >= 1689)
         del m
+
+/datum/output_recorder
+    var/list/seen_values = list()
+    var/list/seen_targets = list()
+    var/list/seen_windows = list()
+
+    proc/operator<<(value, target, window)
+        seen_values += value
+        seen_targets += target
+        seen_windows += window
+        return value
+
+/proc/check_overload_forms()
+    var/datum/output_recorder/r = new
+    var/expected_str = "[r]"
+    r << "[r]"
+    r << text("num=[]", 789)
+    var/tmp_str = "tmp:[r]"
+    r << tmp_str
+    r << 123
+    r << "456"
+    CHECK_EQ(r.seen_values.len, 5)
+    if(r.seen_values.len == 5)
+        CHECK_EQ(r.seen_values[1], expected_str)
+        CHECK_EQ(r.seen_values[2], "num=789")
+        CHECK_EQ(r.seen_values[3], tmp_str)
+        CHECK_EQ(r.seen_values[4], 123)
+        CHECK_EQ(r.seen_values[5], "456")
+    del r
+
+/proc/check_overload_control_args()
+    var/datum/output_recorder/r = new
+    r << output("ctrl-msg", "grid:1,1")
+    CHECK_EQ(r.seen_values.len, 1)
+    if(r.seen_values.len == 1)
+        CHECK_EQ(r.seen_values[1], "ctrl-msg")
+        CHECK_EQ(r.seen_targets[1], r)
+        CHECK_EQ(r.seen_windows[1], "grid:1,1")
+    del r
+
+    world_ctrl_count = 0
+    world_ctrl_value = null
+    world_ctrl_target = null
+    world_ctrl_window = null
+    world << output("world-ctrl-marker", "grid:1,1")
+    CHECK_EQ(world_ctrl_count, 1)
+    CHECK_EQ(world_ctrl_value, "world-ctrl-marker")
+    CHECK_EQ(world_ctrl_window, "grid:1,1")
+
+    var/mob/plain = new
+    world_ctrl_count = 0
+    plain << output("world-ctrl-marker", "grid:1,1")
+    CHECK_EQ(world_ctrl_count, DM_BUILD < 1665 ? 1 : 0)
+    del plain
 #endif
 
 /proc/check_resource_error()

@@ -1,0 +1,3 @@
+/obj/click_control
+	Click()
+		return

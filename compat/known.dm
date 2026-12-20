@@ -451,6 +451,14 @@
         if("calls/arglist/release")
             if(DM_BUILD < 1690)
                 return list("refcount(items) expected 1 got 2")
+        if("calls/dispatch/cross_type_verb")
+            return list(\
+                "colon_err expected null got \"undefined proc or verb /obj/nt_ct_obj/nt ct probe().\"",\
+                "colon_res expected \"obj_verb\" got null")
+        if("calls/dispatch/inline_new_sleep")
+            return list(\
+                "r3 expected 1 got null",\
+                "e3.Join(\",\") expected \"done:path,after:path\" got \"after:path\"")
         if("calls/dynamic/waitfor")
             return list(\
                 "r1 expected \"done:var\" got null",\
@@ -546,6 +554,11 @@
         if("flow/post_reads", "flow/ternary")
             if(DM_BUILD <= 1672)
                 return list("Cannot read null.val")
+        if("flow/iteration/index_expr_guard")
+            return list(\
+                "visits expected 3 got 4",\
+                "visits expected 3 got 4",\
+                "dest\[1] expected 6 got null")
         if("flow/safe_statics_and_nonstatic_scoped")
             if(DM_BUILD <= 1672)
                 return list(\
@@ -655,9 +668,22 @@
         if("lists/calls_after_index")
             if(DM_BUILD <= 1690)
                 return list("list index out of bounds")
+        if("lists/create/mixed_repeated_keys")
+            return list(\
+                "err1 expected \"\" got \"list index out of bounds\"",\
+                "islist(b1) expected 1 got 0",\
+                "err2 expected \"\" got \"list index out of bounds\"",\
+                "islist(b2) expected 1 got 0",\
+                "err3 expected \"\" got \"list index out of bounds\"",\
+                "islist(b3) expected 1 got 0")
         if("lists/find/nested")
             if(DM_BUILD >= 1674 && DM_BUILD <= 1688)
                 return list("e1 ~= e2 expected 1 got 0")
+        if("lists/index/datum_rejected")
+            if(DM_BUILD < 1641)
+                return list(\
+                    "caught expected 1 got 0",\
+                    "read_val expected null got 42")
         if("lists/list_object_keys")
             if(DM_BUILD <= 1672)
                 return list("bad index")
@@ -705,6 +731,14 @@
         if("lists/nested_2d_lists", "lists/safe_list_ops")
             if(DM_BUILD <= 1684)
                 return list("cannot read from list")
+        if("lists/locate/base_types")
+            return list(\
+                "oa == o1 expected 1 got 0",\
+                "oa_t == o1 expected 1 got 0",\
+                "ma == m1 expected 1 got 0",\
+                "ma_t == m1 expected 1 got 0",\
+                "toa == o1 expected 1 got 0",\
+                "tma == m1 expected 1 got 0")
         if("lists/nested_list_assign")
             if(DM_BUILD <= 1672)
                 return list("Cannot read null.idx_list")
@@ -874,6 +908,17 @@
                 return list(\
                     "4294967296 expected 4294967296 got 2147483648",\
                     "-4294967296 expected -4294967296 got -2147483648")
+        if("math/literals/large_hex")
+            if(DM_BUILD < 1644)
+                return list(\
+                    "10000000000 expected 10000000000 got 2147483648",\
+                    "-10000000000 expected -10000000000 got -2147483648",\
+                    "0x100000000 expected 4294967296 got 2147483648",\
+                    "-0x100000000 expected -4294967296 got -2147483648")
+            if(DM_BUILD >= 1644)
+                return list(\
+                    "0x100000000 expected 4294967296 got 1.15292150461e+18",\
+                    "-0x100000000 expected -4294967296 got -1.15292150461e+18")
         if("math/literals/large_member")
             if(DM_BUILD < 1644)
                 return list(\
@@ -1722,6 +1767,14 @@
                     "\"branch\" in f.dir expected 1 got 0",\
                     "\"branch\" in f.dir expected 1 got 0",\
                     "\"d2\" in f.dir expected 1 got 0")
+        if("savefile/dir/remove_nonexistent")
+            return list(\
+                "f_null.dir.len expected 3 got 0",\
+                "f_null\[\"hi\"] expected 6 got null",\
+                "f_zero.dir.len expected 3 got 0",\
+                "f_zero\[\"s\"] expected 53 got null",\
+                "f_empty.dir.len expected 3 got 0",\
+                "f_empty\[\"lol\"] expected \"LOL\" got null")
         if("savefile/directory")
             if(DM_BUILD >= 1674 && DM_BUILD < 1680)
                 return list(\
@@ -1761,6 +1814,8 @@
         if("text/article/proper_datum")
             if(DM_BUILD < 1674)
                 return list("\"\\a \[item]\" == \"thing\" expected 1 got 0")
+        if("text/convert/text2path_builtins")
+            return list("text2path(s_list) expected /list got null")
         if("text/regex/case_unicode_alternation")
             if(DM_BUILD < 1642)
                 return list("r.Find(\"keep TBH with ö\") expected 6 got 0")
@@ -1837,6 +1892,23 @@
                     "clock_epoch(9468144 * 1000, 0) expected \"2000-01-01\" got \"today\"")
             if(DM_BUILD >= 1668 && DM_BUILD < 1670)
                 return list("date expected \"2030-01-01\" got \"wrapped from today\"")
+        if("time/clock/subsecond")
+            if(DM_BUILD < 1668)
+                return list(\
+                    "time2text(1, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
+                    "time2text(5, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
+                    "time2text(9, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
+                    "time2text(-1, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
+                    "time2text(-5, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0")
+        if("time/clock/week_cutoff")
+            if(DM_BUILD in 1668 to 1669)
+                return list(\
+                    "clock_epoch(863999, 0) expected \"today\" got \"2000-01-01\"",\
+                    "clock_epoch(864000, 0) expected \"today\" got \"2000-01-01\"",\
+                    "clock_epoch(864001, 0) expected \"today\" got \"2000-01-01\"",\
+                    "clock_epoch(1000000, 0) expected \"today\" got \"2000-01-01\"",\
+                    "clock_epoch(6047999, 0) expected \"today\" got \"2000-01-01\"",\
+                    "clock_epoch(tod + (864000 - tod), 0) expected \"today\" got \"2000-01-01\"")
         if("time/clock/zero")
             if(DM_BUILD < 1668)
                 return list("time2text(0, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0")
@@ -1868,6 +1940,12 @@
                     "mob_value.parent_type == /atom/movable expected 1 got 0",\
                     "area_value.parent_type == /atom expected 1 got 0",\
                     "list(/atom).Find(area_value.parent_type) expected 1 got 0")
+        if("types/parent/identity_extra")
+            if(DM_BUILD < 1641)
+                return list(\
+                    "lookup\[t.parent_type] expected null got \"atom_val\"",\
+                    "im.parent_type == /datum expected 1 got 0",\
+                    "lookup\[im.parent_type] expected \"datum_val\" got null")
         if("vector/index_write")
             return list("cannot write to indexed value in this type of list")
         if("vector/iterate")

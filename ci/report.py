@@ -485,7 +485,7 @@ def catalog():
                     raise ValueError(f"Standalone proc mismatch for {name}: expected {STANDALONE[name]['proc']}, registered {proc}")
                 cases[name]["standalone"] = build_standalone(name, file, STANDALONE[name], ROOT)
 
-    for suite in ("diagnostics", "logging", "progress"):
+    for suite in ("diagnostics", "logging", "progress", "world_del"):
         script = f"isolated/{suite}.sh"
         for line in (ROOT / script).read_text(encoding="utf-8").splitlines():
             if line.startswith("probe "):
@@ -555,7 +555,9 @@ def parse(text, platform):
                   and rows == {"lists/insert/memory": ("p", "")})
         http = (diagnostics == ["BUG: Http error: HTTP server returned unexpected status: 404"]
                 and version == "516.1664" and rows.get("http/status", (None,))[0] == "b")
-        if not (memory or http):
+        modpath = (diagnostics == ["BUG: Attempted to write ref type 41"]
+                   and rows.get("savefile/paths/modified_type", (None,))[0] == "b")
+        if not (memory or http or modpath):
             raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
     summaries = SUMMARY.findall(text)
     if not rows or len(summaries) != 1 or tuple(int(n or 0) for n in summaries[0]) != tuple(counts[k] for k in STATES):

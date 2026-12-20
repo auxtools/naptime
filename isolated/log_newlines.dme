@@ -1,0 +1,54 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("files/newlines/text_and_log", /proc/check_log_newlines, 77559)
+    finish()
+    del(world)
+
+/proc/check_log_newlines()
+    var/orig_log = world.log
+    var/t_path = "naptime-t2f-[world.process].txt"
+    var/l_path = "naptime-wlog-[world.process].txt"
+    if(fexists(t_path))
+        fdel(t_path)
+    if(fexists(l_path))
+        fdel(l_path)
+
+    var/t_ok = 0
+    var/err
+    try
+        t_ok = text2file("line_one", t_path) && text2file("line_two", t_path)
+        world.log = file(l_path)
+        world.log << "line_one"
+        world.log << "line_two"
+        world.log = orig_log
+    catch(var/exception/e)
+        world.log = orig_log
+        err = e
+
+    CHECK_EQ(err, null)
+    CHECK_EQ(t_ok, 1)
+    CHECK_EQ(fexists(t_path), 1)
+    CHECK_EQ(fexists(l_path), 1)
+
+    var/t_txt = file2text(t_path)
+    var/l_txt = file2text(l_path)
+    var/cr = ascii2text(13)
+    CHECK_EQ(t_txt, "line_one\nline_two\n")
+    CHECK_EQ(l_txt, "line_one\nline_two\n")
+    CHECK_EQ(findtext(t_txt, cr), 0)
+    CHECK_EQ(findtext(l_txt, cr), 0)
+
+    if(world.system_type == UNIX)
+        // Exact raw byte lengths without CR: 8 + 1 + 8 + 1 = 18 bytes
+        CHECK_EQ(length(file(t_path)), 18)
+        CHECK_EQ(length(file(l_path)), 18)
+
+    fdel(t_path)
+    fdel(l_path)
+    CHECK_EQ(fexists(t_path), 0)
+    CHECK_EQ(fexists(l_path), 0)

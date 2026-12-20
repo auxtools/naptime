@@ -144,6 +144,7 @@ for path in naptime.log isolated/naptime.log; do
 done
 tr -d '\r' < run.log | sed -E '/^The BYOND hub reports that port [0-9]+ is not reachable\.$/d' > output
 if [[ $world == isolated/logging ]]; then source isolated/logging.sh; fi
+if [[ $world == isolated/world_del ]]; then source isolated/world_del.sh; fi
 
 invalid_run() {
     cat output
@@ -157,6 +158,8 @@ if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
                 grep -q '  1 known ' output || invalid_run ;;
         "isolated/insert BUG: Out of memory.")
             grep -q '^1 passed ' output || invalid_run ;;
+        "isolated/modpath_save BUG: Attempted to write ref type 41")
+            grep -q '  1 known ' output || invalid_run ;;
         *) invalid_run ;;
     esac
 fi

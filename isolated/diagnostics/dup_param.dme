@@ -1,0 +1,2 @@
+/proc/check_dup_param(var/buzz, var/buzz)
+	return buzz

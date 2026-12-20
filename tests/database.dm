@@ -24,7 +24,7 @@ var/database_file
 #endif
     test("database/open", /proc/check_database_open)
     test("database/transactions", /proc/check_database_transactions)
-    test("database/binding", /proc/check_database_binding)
+    test("database/binding", /proc/check_database_binding, 1508008)
     test("database/types", /proc/check_database_types)
     test("database/rows_affected", /proc/check_database_rows_affected)
     test("database/reuse", /proc/check_database_reuse)
@@ -33,6 +33,8 @@ var/database_file
     test("database/error_cases", /proc/check_database_error_cases)
     test("database/execute/bad_db", /proc/check_database_execute_bad_db, 2802889)
     test("database/text/stringify", /proc/check_database_text_stringify, 2795673)
+    test("database/open/subdir", /proc/check_database_open_subdir, 1522185)
+    test("database/query/multi_statement", /proc/check_database_multi_statement, 2035969)
 
 /proc/cleanup_database()
     if(database_file)
@@ -723,3 +725,42 @@ var/database_file
     CHECK_EQ(istext(s_db), 1)
     CHECK_EQ(s_db, "")
     CHECK_EQ(s_q, "SELECT 1")
+
+/proc/check_database_open_subdir()
+    var/dir = "nt-db-sub-[world.process]"
+    var/path = "[dir]/nested.sqlite"
+    CHECK_EQ(fexists(path), 0)
+    if(fexists(path))
+        return
+    var/database/db = new(path)
+    var/database/query/q = new("CREATE TABLE sub_t (id INTEGER PRIMARY KEY, val TEXT)")
+    CHECK_EQ(!!q.Execute(db), 1)
+    CHECK_EQ(db.Error(), 0)
+    q.Add("INSERT INTO sub_t (id, val) VALUES (?, ?)", 1, "nested-ok")
+    CHECK_EQ(!!q.Execute(db), 1)
+    q.Add("SELECT val FROM sub_t WHERE id = ?", 1)
+    CHECK_EQ(!!q.Execute(db), 1)
+    CHECK_EQ(q.NextRow(), 1)
+    CHECK_EQ(q.GetColumn(1), "nested-ok")
+    CHECK_EQ(q.NextRow(), 0)
+    CHECK_EQ(fexists(path), 1)
+    del q
+    del db
+    CHECK_EQ(fdel(path), 1)
+    fdel("[dir]/")
+
+/proc/check_database_multi_statement()
+    var/database/db = new(database_path())
+    var/database/query/setup = new("CREATE TABLE ms_t (id INTEGER PRIMARY KEY AUTOINCREMENT, val TEXT)")
+    CHECK_EQ(!!setup.Execute(db), 1)
+    var/database/query/q = new("INSERT INTO ms_t (val) VALUES (?); SELECT last_insert_rowid()", "once")
+    CHECK_EQ(!!q.Execute(db), 1)
+    var/database/query/cnt = new("SELECT COUNT(*) FROM ms_t")
+    CHECK_EQ(!!cnt.Execute(db), 1)
+    CHECK_EQ(cnt.NextRow(), 1)
+    CHECK_EQ(cnt.GetColumn(1), 1)
+    CHECK_EQ(cnt.NextRow(), 0)
+    del cnt
+    del q
+    del setup
+    del db

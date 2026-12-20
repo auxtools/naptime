@@ -1,0 +1,13 @@
+/world/visibility = 0
+
+/world/New()
+    var/version = "DM [DM_VERSION].[DM_BUILD]  DD [world.byond_version].[world.byond_build]"
+    text2file(version, "complete.log")
+    if(!world.params["list"])
+        world.log << "WDEL_BEFORE"
+        del(world)
+        world.log << "WDEL_AFTER_IMMEDIATE"
+        sleep(1)
+        world.log << "WDEL_AFTER_YIELD"
+    else
+        del(world)

@@ -1,0 +1,7 @@
+var/atom/global_dup_atom = new
+/proc/check_dup_local_global_atom()
+	var/x = global_dup_atom
+	if(x)
+		x = null
+	var/x = list()
+	return x

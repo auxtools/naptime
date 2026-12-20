@@ -1,0 +1,2 @@
+/atom/bad_vis_flags
+	vis_flags = VIS_UNDERLAY

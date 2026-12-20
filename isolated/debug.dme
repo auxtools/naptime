@@ -62,6 +62,9 @@ var/list/debug_walk_frames
     test("compiler/debug/eof_no_newline", /proc/check_debug_eof_no_newline, 2887169)
     test("compiler/debug/stack", /proc/check_debug_stack)
     test("compiler/debug/runtime_stack", /proc/check_debug_runtime_stack)
+    test("compiler/debug/src_del_no_error", /proc/check_debug_src_del_no_error, 2498280)
+    test("compiler/debug/error_thrown_identity", /proc/check_debug_error_thrown_identity, 1958074)
+    test("compiler/debug/throw_long_message", /proc/check_debug_throw_long_message, 1957927)
     test("operators/throw/text", /proc/check_text_throw, 2992875)
 #if DM_BUILD >= 1661
     test("compiler/debug/frames", /proc/check_debug_frames)
@@ -278,3 +281,110 @@ var/list/debug_walk_frames
             var/outer_pos = findtextEx(desc, "outerfault(", stack_pos)
             CHECK_EQ(inner_pos > stack_pos, 1)
             CHECK_EQ(outer_pos > inner_pos, 1)
+
+/datum/debug_self_del
+    var/entered = 0
+    var/after_del = 0
+
+    proc/vanish()
+        entered++
+        del src
+        after_del++
+        return "unreachable"
+
+/proc/check_debug_src_del_no_error()
+    var/datum/debug_self_del/d1 = new
+    var/caught = 0
+    var/continued = 0
+    debug_capture = 1
+    debug_error_count = 0
+    debug_captured = null
+    try
+        d1.vanish()
+        continued = 1
+    catch(var/exception/e)
+        caught = !!e
+    debug_capture = 0
+    CHECK_EQ(caught, 0)
+    CHECK_EQ(continued, 1)
+    CHECK_EQ(debug_error_count, 0)
+    CHECK_EQ(debug_captured, null)
+
+    var/datum/debug_self_del/d2 = new
+    var/after_call = 0
+    debug_capture = 1
+    debug_error_count = 0
+    debug_captured = null
+    d2.vanish()
+    after_call = 1
+    debug_capture = 0
+    CHECK_EQ(after_call, 1)
+    CHECK_EQ(debug_error_count, 0)
+    CHECK_EQ(debug_captured, null)
+
+    var/ctrl_caught = 0
+    try
+        CRASH("deliberate-catch")
+    catch(var/exception/ec)
+        ctrl_caught = trimtext(ec.name) == "deliberate-catch"
+    CHECK_EQ(ctrl_caught, 1)
+
+    debug_capture = 1
+    debug_error_count = 0
+    debug_captured = null
+    spawn(0)
+        CRASH("deliberate-world")
+    sleep(2)
+    debug_capture = 0
+    CHECK_EQ(debug_error_count, 1)
+    CHECK_EQ(debug_captured?.name, "deliberate-world")
+    debug_captured = null
+
+/exception/debug_identity_ex
+    var/marker = "init"
+
+/proc/check_debug_error_thrown_identity()
+    var/exception/debug_identity_ex/thrown = new("identity-error")
+    thrown.marker = "custom-tag-1958074"
+    var/before_refs = refcount(thrown)
+    debug_capture = 1
+    debug_error_count = 0
+    debug_captured = null
+    spawn(0)
+        throw thrown
+    sleep(2)
+    debug_capture = 0
+    CHECK_EQ(debug_error_count, 1)
+    CHECK_EQ(debug_captured == thrown, 1)
+    CHECK_EQ(istype(debug_captured, /exception/debug_identity_ex), 1)
+    if(istype(debug_captured, /exception/debug_identity_ex))
+        var/exception/debug_identity_ex/got = debug_captured
+        CHECK_EQ(got.marker, "custom-tag-1958074")
+        CHECK_EQ(trimtext(got.name), "identity-error")
+        got = null
+    debug_captured = null
+    CHECK_EQ(refcount(thrown) - before_refs, 0)
+
+/proc/check_debug_throw_long_message()
+    var/long_msg = "Object reference variable contains a reference to turf 50,50,1, but it does not exist in this chunk sentinel-1957927"
+    CHECK_EQ(length(long_msg) > 90, 1)
+
+    var/caught_msg = null
+    try
+        throw EXCEPTION(long_msg)
+    catch(var/exception/e1)
+        caught_msg = trimtext(e1.name)
+    CHECK_EQ(caught_msg, long_msg)
+
+    debug_capture = 1
+    debug_error_count = 0
+    debug_captured = null
+    spawn(0)
+        throw EXCEPTION(long_msg)
+    sleep(2)
+    debug_capture = 0
+    CHECK_EQ(debug_error_count, 1)
+    CHECK_EQ(istype(debug_captured, /exception), 1)
+    if(istype(debug_captured, /exception))
+        CHECK_EQ(trimtext(debug_captured.name), long_msg)
+    debug_captured = null

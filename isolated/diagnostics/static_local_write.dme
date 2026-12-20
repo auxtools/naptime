@@ -1,0 +1,5 @@
+/datum/sbox_write
+	var/static/val = 7
+/proc/check_static_local_write()
+	var/datum/sbox_write/b = /datum/sbox_write
+	b.val = 9

@@ -1,0 +1,3 @@
+/proc/check_dup_local_param(a)
+	var/a = 8
+	return a

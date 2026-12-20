@@ -86,9 +86,13 @@
     skip("assignment/safe/receiver", "compiler hang on 516.1691", list(2993171, 2993673))
 #endif
 #if DM_BUILD >= 1644
-    test("flow/iteration/catch", /proc/test_flow_iteration_catch)
+    test("flow/iteration/catch", /proc/test_flow_iteration_catch, 2947412)
+    test("flow/iteration/catch_arith_range", /proc/test_flow_iteration_catch_arith_range, 2947412)
+    test("flow/iteration/catch_arith_clause", /proc/test_flow_iteration_catch_arith_clause, 2947412)
 #else
-    skip("flow/iteration/catch", "corrupt stack before 515.1644")
+    skip("flow/iteration/catch", "corrupt stack before 515.1644", 2947412)
+    skip("flow/iteration/catch_arith_range", "corrupt stack before 515.1644", 2947412)
+    skip("flow/iteration/catch_arith_clause", "corrupt stack before 515.1644", 2947412)
 #endif
 #if DM_BUILD < 1690 || DM_BUILD >= 1692
     test("flow/labels/outer", /proc/test_flow_labels_outer, list(2993676, 2993697))
@@ -107,6 +111,9 @@
     skip("assignment/safe/right_call", "compiler hang on 516.1691", 2993171)
     skip("assignment/safe/right_list", "compiler hang on 516.1691", 2993171)
 #endif
+    test("compiler/stddef/easing_constants", /proc/test_stddef_easing_constants, 2652280)
+    test("compiler/lists/paren_len", /proc/test_lists_paren_len, 2393765)
+    test("compiler/strings/raw_first_interp", /proc/test_strings_raw_first_interp, 2390908)
 
 #define PROC_NAME __PROC__
 /datum/language
@@ -428,6 +435,36 @@
         catch(var/n)
             total += i * n
     CHECK_EQ(total, 6)
+
+/proc/test_flow_iteration_catch_arith_range()
+    var/catches = 0
+    var/list/seen = list()
+    for(var/i in 1 to 5)
+        seen += "[i]"
+        try
+            var/d = i - 1
+            var/q = 1 / d
+            if(q == -999)
+                catches += 99
+        catch
+            catches++
+    CHECK_EQ(catches, 1)
+    CHECK_EQ(seen.Join(","), "1,2,3,4,5")
+
+/proc/test_flow_iteration_catch_arith_clause()
+    var/catches = 0
+    var/list/seen = list()
+    for(var/i = 1, i <= 5, i++)
+        seen += "[i]"
+        try
+            var/d = i - 1
+            var/q = 1 / d
+            if(q == -999)
+                catches += 99
+        catch
+            catches++
+    CHECK_EQ(catches, 1)
+    CHECK_EQ(seen.Join(","), "1,2,3,4,5")
 #endif
 
 #if DM_BUILD < 1690 || DM_BUILD >= 1692
@@ -554,3 +591,24 @@
 #else
     unsupported("calls/stack/end", "requires 516", 2969837)
 #endif
+
+/proc/test_stddef_easing_constants()
+    CHECK_EQ(BACK_EASING, 6)
+    CHECK_EQ(QUAD_EASING, 7)
+    CHECK_EQ(JUMP_EASING, 8)
+    CHECK_EQ(QUAD_EASING != JUMP_EASING, 1)
+
+/proc/test_lists_paren_len()
+    var/list/items = list()
+    CHECK_EQ((items).len, 0)
+    CHECK_EQ((items).len, items.len)
+    items += "a"
+    items += "b"
+    CHECK_EQ((items).len, 2)
+    CHECK_EQ((items).len, items.len)
+
+/proc/test_strings_raw_first_interp()
+    var/raw_first = "[@"A"]["B"]\nC"
+    var/norm_first = "["A"]["B"]\nC"
+    CHECK_EQ(raw_first, "AB\nC")
+    CHECK_EQ(raw_first, norm_first)

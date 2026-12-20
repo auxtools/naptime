@@ -1,4 +1,16 @@
+#define NT_CUSTOM_ERROR
 #include "../framework/runner.dm"
+
+var/reboot_err_capture = 0
+var/reboot_err_count = 0
+var/reboot_err_last = null
+
+/world/Error(exception/e)
+    if(reboot_err_capture)
+        reboot_err_count++
+        reboot_err_last = istype(e) ? trimtext(e.name) : "[e]"
+        return
+    nt_world_error(e)
 
 /world
     maxx = 80
@@ -16,12 +28,30 @@
         for(var/turf/t in orange(1, goal))
             t.density = 1
         var/reached = reaches(goal)
+        reboot_err_capture = 1
+        reboot_err_count = 0
+        reboot_err_last = null
+        spawn(0)
+            throw EXCEPTION("reboot-phase-1")
+        sleep(2)
+        reboot_err_capture = 0
+        text2file("[reboot_err_count]|[reboot_err_last]", "naptime-err.txt")
+        var/obj/flt_pre = new
+        flt_pre.filters += filter(type = "drop_shadow", size = 2)
+        flt_pre.filters += filter(type = "outline", size = 1)
+        flt_pre.filters += filter(type = "blur", size = 1)
+        flt_pre.filters += filter(type = "color", color = list(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1))
+        flt_pre.filters += filter(type = "bloom", size = 1)
+        text2file("[flt_pre.filters.len]", "naptime-flt.txt")
+        del flt_pre
         if(text2file("naptime [reached]", "naptime-path.txt"))
             world.Reboot()
             return
     nt_start()
     test("movement/path/reboot", /proc/check_reboot)
     test("movement/path/far_target", /proc/test_path_far_target, 786995)
+    test("server/reboot/error_handler", /proc/check_reboot_error_handler, list(2076760, 2771028))
+    test("server/reboot/filters", /proc/check_reboot_filters, 2374825)
     finish()
     del(world)
 
@@ -75,3 +105,37 @@
     del walker
     del mover
     del wall
+
+/proc/check_reboot_error_handler()
+    var/phase1 = fexists("naptime-err.txt") ? trimtext(file2text("naptime-err.txt")) : "missing"
+    CHECK_EQ(phase1, "1|reboot-phase-1")
+    if(fexists("naptime-err.txt"))
+        CHECK_EQ(fdel("naptime-err.txt"), 1)
+    CHECK_EQ(reboot_err_count, 0)
+    reboot_err_capture = 1
+    reboot_err_last = null
+    spawn(0)
+        throw EXCEPTION("reboot-phase-2")
+    sleep(2)
+    reboot_err_capture = 0
+    CHECK_EQ(reboot_err_count, 1)
+    CHECK_EQ(reboot_err_last, "reboot-phase-2")
+
+/proc/check_reboot_filters()
+    var/pre_cnt = fexists("naptime-flt.txt") ? trimtext(file2text("naptime-flt.txt")) : "missing"
+    CHECK_EQ(pre_cnt, "5")
+    if(fexists("naptime-flt.txt"))
+        CHECK_EQ(fdel("naptime-flt.txt"), 1)
+    var/obj/flt_post = new
+    var/err = null
+    try
+        flt_post.filters += filter(type = "drop_shadow", size = 2)
+        flt_post.filters += filter(type = "outline", size = 1)
+        flt_post.filters += filter(type = "blur", size = 1)
+        flt_post.filters += filter(type = "color", color = list(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1))
+        flt_post.filters += filter(type = "bloom", size = 1)
+    catch(var/exception/e)
+        err = trimtext(e.name)
+    CHECK_EQ(err, null)
+    CHECK_EQ(flt_post.filters.len, 5)
+    del flt_post

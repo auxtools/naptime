@@ -1,0 +1,10 @@
+/proc/max_err_1()
+	return missing_var_one
+/proc/max_err_2()
+	return missing_var_two
+/proc/max_err_3()
+	return missing_var_three
+/proc/max_err_4()
+	return missing_var_four
+/proc/max_err_5()
+	return missing_var_five

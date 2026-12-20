@@ -1,0 +1,2 @@
+/mob/proc/bad_param_dotted(a.b.c.d)
+	return 1

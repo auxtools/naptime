@@ -1,0 +1,5 @@
+/proc/check_switch_text_lo(x)
+	switch(x)
+		if("1" to 5)
+			return 1
+	return 0

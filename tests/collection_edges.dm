@@ -12,6 +12,10 @@
     test("lists/copy/nested", /proc/ce_lists_copy_nested, 2862757)
     test("lists/associations/edges", /proc/ce_lists_associations_edges)
     test("lists/operators/inplace", /proc/ce_lists_operators_inplace)
+    test("lists/operators/intersect_values", /proc/ce_lists_operators_intersect_values, 1960893)
+    test("lists/index/datum_rejected", /proc/ce_lists_index_datum_rejected, 2933249)
+    test("lists/locate/base_types", /proc/ce_lists_locate_base_types, 2344098)
+    test("lists/create/mixed_repeated_keys", /proc/ce_lists_create_mixed_repeated_keys, 2300313)
     test("lists/equivalence/shallow", /proc/ce_lists_equivalence_shallow, 2832775)
     test("lists/create/modified_arglist", /proc/ce_lists_create_modified_arglist)
     test("lists/params/edges", /proc/ce_lists_params_edges)
@@ -47,6 +51,8 @@
 #endif
     test("lists/special/islist", /proc/ce_lists_special_islist)
     test("lists/special/vars", /proc/ce_lists_special_vars)
+    test("lists/special/vars_enumeration", /proc/ce_lists_special_vars_enumeration, 77754)
+    test("lists/image/new_self_collect", /proc/ce_lists_image_new_self_collect, 2107172)
     test("lists/special/vars_intersect", /proc/ce_lists_special_vars_intersect, 2883595)
     test("lists/special/invalid_var_read", /proc/ce_lists_special_invalid_var_read, 2798257)
     test("lists/special/locate_ref", /proc/ce_lists_special_locate_ref, 2581462)
@@ -65,6 +71,7 @@
     test("savefile/hooks/serialization", /proc/ce_savefile_hooks_serialization, 1878028)
     test("savefile/export/subtrees", /proc/ce_savefile_export_subtrees)
     test("savefile/locks/memory", /proc/ce_savefile_locks_memory)
+    test("savefile/list_batch_roundtrip", /proc/ce_savefile_list_batch_roundtrip, 87374)
 
 /datum/ce_item
     var/label = "default"
@@ -1247,3 +1254,266 @@
     var/list/back
     f["compat"] >> back
     CHECK_EQ(back["a"], 1)
+
+/datum/ce_plain_rec
+    var/amount = 42
+
+/datum/ce_rec_wrap
+    var/datum/ce_plain_rec/inner
+
+/datum/ce_rec_wrap/New()
+    ..()
+    inner = new
+
+/datum/ce_rec_wrap/proc/operator[](k)
+    return inner
+
+/datum/ce_rec_override
+    var/amount = 77
+
+/datum/ce_rec_override/proc/operator[](k)
+    if(k == "amount")
+        return amount
+    return null
+
+/proc/ce_lists_index_datum_rejected()
+    var/datum/ce_rec_wrap/wrap = new
+    var/datum/ce_plain_rec/rec = wrap["slot"]
+    CHECK_EQ(rec.amount, 42)
+    CHECK_EQ(rec.vars["amount"], 42)
+    var/caught = 0
+    var/read_val
+    try
+        read_val = rec["amount"]
+    catch(var/exception/e)
+        caught = istype(e)
+    CHECK_EQ(caught, 1)
+    CHECK_EQ(read_val, null)
+    var/datum/ce_rec_override/ov = new
+    CHECK_EQ(ov["amount"], 77)
+    del ov
+    del rec
+    del wrap
+
+/proc/ce_lists_operators_intersect_values()
+    var/s = "shared"
+    var/list/lit = list("shared") & list("shared")
+    CHECK_EQ(lit.len, 1)
+    CHECK_EQ(lit[1], "shared")
+    var/list/var_hit = list(s) & list(s)
+    CHECK_EQ(var_hit.len, 1)
+    CHECK_EQ(var_hit[1], "shared")
+    var/list/miss = list("alpha") & list("beta")
+    CHECK_EQ(miss.len, 0)
+    var/mob/actor = new
+    var/list/mob_hit = list(actor) & list(actor)
+    CHECK_EQ(mob_hit.len, 1)
+    CHECK_EQ(mob_hit[1], actor)
+    del actor
+
+/obj/ce_enum_obj
+    animate_movement = SLIDE_STEPS
+    screen_loc = "1,1"
+    mouse_opacity = 0
+
+/mob/ce_enum_mob
+    animate_movement = FORWARD_STEPS
+    screen_loc = "2,3"
+    mouse_opacity = 0
+
+/proc/ce_count_var_name(datum/target, key)
+    var/hits = 0
+    for(var/v in target.vars)
+        if(v == key)
+            hits++
+    return hits
+
+/proc/ce_lists_special_vars_enumeration()
+    var/mob/ce_enum_mob/m = new
+    var/obj/ce_enum_obj/o = new
+    CHECK_EQ(m.vars["screen_loc"], "2,3")
+    CHECK_EQ("screen_loc" in m.vars, 1)
+    CHECK_EQ(m.vars.Find("screen_loc") > 0, 1)
+    CHECK_EQ(ce_count_var_name(m, "screen_loc"), 1)
+    CHECK_EQ(m.vars["animate_movement"], FORWARD_STEPS)
+    CHECK_EQ("animate_movement" in m.vars, 1)
+    CHECK_EQ(m.vars.Find("animate_movement") > 0, 1)
+    CHECK_EQ(ce_count_var_name(m, "animate_movement"), 1)
+    CHECK_EQ(m.vars["mouse_opacity"], 0)
+    CHECK_EQ("mouse_opacity" in m.vars, 1)
+    CHECK_EQ(m.vars.Find("mouse_opacity") > 0, 1)
+    CHECK_EQ(ce_count_var_name(m, "mouse_opacity"), 1)
+
+    CHECK_EQ(o.vars["screen_loc"], "1,1")
+    CHECK_EQ("screen_loc" in o.vars, 1)
+    CHECK_EQ(o.vars.Find("screen_loc") > 0, 1)
+    CHECK_EQ(ce_count_var_name(o, "screen_loc"), 1)
+    CHECK_EQ(o.vars["animate_movement"], SLIDE_STEPS)
+    CHECK_EQ("animate_movement" in o.vars, 1)
+    CHECK_EQ(o.vars.Find("animate_movement") > 0, 1)
+    CHECK_EQ(ce_count_var_name(o, "animate_movement"), 1)
+    CHECK_EQ(o.vars["mouse_opacity"], 0)
+    CHECK_EQ("mouse_opacity" in o.vars, 1)
+    CHECK_EQ(o.vars.Find("mouse_opacity") > 0, 1)
+    CHECK_EQ(ce_count_var_name(o, "mouse_opacity"), 1)
+    del m
+    del o
+
+/image/ce_collect_before
+    New(list/bucket)
+        if(islist(bucket))
+            bucket += src
+        ..()
+
+/image/ce_collect_after
+    New(list/bucket)
+        ..()
+        if(islist(bucket))
+            bucket += src
+
+/proc/ce_lists_image_new_self_collect()
+    var/list/before_list = list()
+    var/list/after_list = list()
+    var/image/b1 = new /image/ce_collect_before(before_list)
+    var/image/b2 = new /image/ce_collect_before(before_list)
+    var/image/a1 = new /image/ce_collect_after(after_list)
+    var/image/a2 = new /image/ce_collect_after(after_list)
+    CHECK_EQ(before_list.len, 2)
+    CHECK_EQ(before_list[1] == b1, 1)
+    CHECK_EQ(before_list[2] == b2, 1)
+    CHECK_EQ(istype(before_list[1], /image), 1)
+    CHECK_EQ(after_list.len, 2)
+    CHECK_EQ(after_list[1] == a1, 1)
+    CHECK_EQ(after_list[2] == a2, 1)
+    CHECK_EQ(istype(after_list[1], /image), 1)
+    var/list/via_add = list()
+    via_add.Add(before_list)
+    via_add.Add(after_list)
+    CHECK_EQ(via_add.len, 4)
+    CHECK_EQ(via_add[1] == b1 && via_add[2] == b2 && via_add[3] == a1 && via_add[4] == a2, 1)
+    var/list/via_plus = before_list + after_list
+    CHECK_EQ(via_plus.len, 4)
+    CHECK_EQ(via_plus[1] == b1 && via_plus[2] == b2 && via_plus[3] == a1 && via_plus[4] == a2, 1)
+    del b1
+    del b2
+    del a1
+    del a2
+
+/datum/ce_batch_item
+    var/label = ""
+    var/list/items
+
+/datum/ce_batch_item/New(t, n)
+    ..()
+    label = t
+    items = list(t, n)
+
+/proc/ce_savefile_list_batch_roundtrip()
+    var/list/batch = list()
+    var/count = 256
+    for(var/i in 1 to count)
+        batch += new /datum/ce_batch_item("slot_[i]", i)
+    var/savefile/f = new
+    f["batch"] << batch
+    var/list/restored
+    f["batch"] >> restored
+    CHECK_EQ(islist(restored), 1)
+    CHECK_EQ(restored.len, count)
+    var/datum/ce_batch_item/first = restored[1]
+    var/datum/ce_batch_item/mid = restored[128]
+    var/datum/ce_batch_item/last = restored[count]
+    CHECK_EQ(istype(first), 1)
+    CHECK_EQ(first.label, "slot_1")
+    CHECK_EQ(islist(first.items) && first.items.len == 2 && first.items[1] == "slot_1" && first.items[2] == 1, 1)
+    CHECK_EQ(istype(mid), 1)
+    CHECK_EQ(mid.label, "slot_128")
+    CHECK_EQ(islist(mid.items) && mid.items[2] == 128, 1)
+    CHECK_EQ(istype(last), 1)
+    CHECK_EQ(last.label, "slot_256")
+    CHECK_EQ(islist(last.items) && last.items.len == 2 && last.items[1] == "slot_256" && last.items[2] == count, 1)
+    batch.Cut()
+    restored.Cut()
+
+/proc/ce_lists_locate_base_types()
+    var/obj/o1 = new
+    var/mob/m1 = new
+    var/list/lo = list(o1)
+    var/list/lm = list(m1)
+    var/oa = locate(/atom) in lo
+    var/od = locate(/datum) in lo
+    var/om = locate(/atom/movable) in lo
+    var/obad = locate(/mob) in lo
+    var/atom/oa_t = locate(/atom) in lo
+    var/ma = locate(/atom) in lm
+    var/md = locate(/datum) in lm
+    var/mm = locate(/atom/movable) in lm
+    var/mbad = locate(/obj) in lm
+    var/atom/ma_t = locate(/atom) in lm
+    CHECK_EQ(istype(o1, /atom), 1)
+    CHECK_EQ(od == o1, 1)
+    CHECK_EQ(om == o1, 1)
+    CHECK_EQ(obad, null)
+    CHECK_EQ(oa == o1, 1)
+    CHECK_EQ(oa_t == o1, 1)
+    CHECK_EQ(istype(m1, /atom), 1)
+    CHECK_EQ(md == m1, 1)
+    CHECK_EQ(mm == m1, 1)
+    CHECK_EQ(mbad, null)
+    CHECK_EQ(ma == m1, 1)
+    CHECK_EQ(ma_t == m1, 1)
+
+    var/turf/t = locate(2, 2, 1)
+    o1.loc = t
+    var/toa = locate(/atom) in t
+    var/tod = locate(/datum) in t
+    var/tom = locate(/atom/movable) in t
+    var/tobad = locate(/mob) in t
+    CHECK_EQ(tod == o1, 1)
+    CHECK_EQ(tom == o1, 1)
+    CHECK_EQ(tobad, null)
+    CHECK_EQ(toa == o1, 1)
+    o1.loc = null
+
+    m1.loc = t
+    var/tma = locate(/atom) in t
+    var/tmd = locate(/datum) in t
+    var/tmm = locate(/atom/movable) in t
+    var/tmbad = locate(/obj) in t
+    CHECK_EQ(tmd == m1, 1)
+    CHECK_EQ(tmm == m1, 1)
+    CHECK_EQ(tmbad, null)
+    CHECK_EQ(tma == m1, 1)
+    m1.loc = null
+    del o1
+    del m1
+
+/proc/ce_lists_create_mixed_repeated_keys()
+    var/list/ok1 = list("foo", "foo" = 2, "bar" = 3)
+    CHECK_EQ(ok1["foo"], 2)
+    CHECK_EQ(ok1["bar"], 3)
+    var/list/ok2 = list("foo" = 1, "foo", "bar")
+    CHECK_EQ(ok2.len, 3)
+    var/err1 = ""
+    var/list/b1
+    try
+        b1 = list("foo", "foo" = 2, "foo")
+    catch(var/exception/e1)
+        err1 = trimtext(e1.name)
+    var/err2 = ""
+    var/list/b2
+    try
+        b2 = list("foo", "foo" = 2, "bar")
+    catch(var/exception/e2)
+        err2 = trimtext(e2.name)
+    var/err3 = ""
+    var/list/b3
+    try
+        b3 = list("foo" = 1, "foo" = 2, "bar")
+    catch(var/exception/e3)
+        err3 = trimtext(e3.name)
+    CHECK_EQ(err1, "")
+    CHECK_EQ(islist(b1), 1)
+    CHECK_EQ(err2, "")
+    CHECK_EQ(islist(b2), 1)
+    CHECK_EQ(err3, "")
+    CHECK_EQ(islist(b3), 1)

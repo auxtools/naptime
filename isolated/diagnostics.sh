@@ -19,7 +19,7 @@ probe() {
         record SKIP "unsafe before 516.$first"
         return
     fi
-    if [[ $1 == executor && $platform != linux ]]; then
+    if [[ ( $1 == executor || $1 == executor_args || $1 == abs_path ) && $platform != linux ]]; then
         record UNAVAILABLE "requires Linux"
         return
     fi
@@ -50,7 +50,10 @@ probe() {
         fi
         return
     fi
-    if [[ $1 == cli ]]; then compile -clean; else compile "$1.dme"; fi
+    if [[ $1 == cli ]]; then compile -clean
+    elif [[ $1 == max_errors ]]; then compile -max_errors 2 max_errors.dme
+    elif [[ $1 == abs_path ]]; then compile "$PWD/abs_path.dme"
+    else compile "$1.dme"; fi
     if (( status == 124 || status >= 128 && status != 255 )); then
         cat log
         exit 2
@@ -77,14 +80,27 @@ probe() {
                     if ((number < first)); then result=XPASS; else result=PASS; fi
                 elif ((number < first)) && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi
             fi ;;
-        static_unused)
+        static_unused|static_local_read|static_local_write)
             if [[ $status == 0 && -s $1.dmb ]]; then
                 if grep -Fq '0 errors, 0 warnings' log; then result=XPASS
                 elif grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL; fi
             fi ;;
-        path_operator|indent|indent_control|for_dot_newline|builtin_type)
+        path_operator|indent|indent_control|for_dot_newline|builtin_type|global_as_value|call_number_paren|dup_param|param_dotted|param_call|param_double_call|param_world_member)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
-            elif [[ $status == 255 ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XPASS; fi ;;
+            elif [[ $status == 255 ]] && grep -Fq "$1.dme:$expected" log && grep -Eq '[12] errors?, 0 warnings' log; then result=XPASS; fi ;;
+        call_number)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL
+            elif [[ $status == 255 ]] && grep -Fq "$1.dme:2:error" log; then result=XPASS; fi ;;
+        if_long_macro)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '2 errors, 0 warnings' log; then result=XFAIL; fi ;;
+        parent_root_new)
+            if [[ $status == 255 ]] && grep -Fxq 'error: compiler passed out (please report this bug)' log &&
+               grep -Fq '3 errors, 0 warnings' log; then
+                result=XFAIL
+            elif [[ $status == 255 ]] && grep -Fq "$1.dme:3:error:" log && ! grep -Fq 'compiler passed out' log; then
+                result=XPASS
+            fi ;;
         div_space|div_var)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
                 if ((number < first)); then result=XPASS; else result=PASS; fi
@@ -97,9 +113,23 @@ probe() {
             elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '4 errors, 0 warnings' log; then
                 result=XFAIL
             fi ;;
-        dup_local_new|dup_loop_new)
+        dup_local_new|dup_loop_new|dup_local_global_atom|dup_local_param)
             if [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log &&
                grep -Fq ': previous definition' log && grep -Fq '2 errors, 0 warnings' log; then
+                result=PASS
+            fi ;;
+        static_implicit_var)
+            if [[ ( $status == 255 || $status == 1 ) && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fxq 'error: invalid variable' log && grep -Fq '2 errors, 0 warnings' log; then
+                result=PASS
+            fi ;;
+        proc_in_var_space)
+            if [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '2 errors, 0 warnings' log; then
+                result=PASS
+            fi ;;
+        max_errors)
+            if [[ ( $status == 255 || $status == 1 ) && ! -s max_errors.dmb ]] &&
+               grep -Fq '2 errors, 0 warnings' log && grep -Fq '(max count reached)' log; then
                 result=PASS
             fi ;;
         use_before_decl)
@@ -127,10 +157,15 @@ probe() {
                     result=XFAIL
                 fi
             fi ;;
-        css|io_no_parent|call_string)
+        css|io_no_parent|call_string|atom_click_control|safe_pre_inc_warn|safe_post_dec_warn|abs_path)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=PASS; fi ;;
         executor)
             if [[ $status == 0 && -s executor.dmb ]] && IFS= read -r header < executor.dmb && [[ $header == "$expected" ]]; then result=PASS; fi ;;
+        executor_args)
+            if [[ $status == 0 && -s executor_args.dmb ]] && IFS= read -r header < executor_args.dmb; then
+                if [[ $header == "$expected" ]]; then result=XPASS
+                elif [[ $header == '#!/usr/local/byond/bin/DreamDaemon -CGI-logself' ]]; then result=XFAIL; fi
+            fi ;;
         warning)
             if [[ $status == 0 && -s warning.dmb ]] && grep -Fxq "warning.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
         pragma)
@@ -161,7 +196,8 @@ probe() {
     local reason=
     if [[ $result == XFAIL ]]; then
         reason=$(grep -am1 -E ':[0-9]+:(error|warning)' log || true)
-        if [[ -z $reason ]]; then reason="Compiler accepted $1.dme"; fi
+        if [[ -z $reason && $1 == executor_args ]]; then reason="Compiler wrote header $header"
+        elif [[ -z $reason ]]; then reason="Compiler accepted $1.dme"; fi
     fi
     record "$result" "$reason"
     if [[ $result == FAIL ]]; then echo "Compiler exit $status"; cat log; fi
@@ -225,4 +261,43 @@ probe dup_local_new 1637 '3:error: a: duplicate definition' 2856516
 probe dup_loop_new 1637 '3:error: b: duplicate definition' 2856516
 probe include_missing_nl 1637 '1:error: unable to open "nonexistent_local_target.dm".' 2887169
 probe include_missing_eof 1637 '1:error: unable to open "nonexistent_local_target.dm".' 2887169
+probe static_implicit_var 1637 '4:error: field: invalid variable' 2798254
+probe static_implicit_proc 1637 '7:error: shared_helper: implicit source' 2798254
+probe static_explicit_src 1637 '3:error: src: undefined var' 2798254
+probe static_explicit_usr 1637 '3:error: usr: undefined var' 2798254
+probe dup_local_global_atom 1637 '6:error: x: duplicate definition' 2846816
+probe image_subtype_click 1638 '2:error: Click: undefined proc' 2963265
+probe atom_click_control 1637 '' 2963265
+probe image_particles_read 1637 '3:error: returnim.particles: undefined var' 2698638
+probe image_particles_write 1637 '3:error: im.particles: undefined var' 2698638
+probe static_local_read 1637 '4:warning (unused_var): b: variable defined but not used' 2830902
+probe static_local_write 1637 '4:warning (unused_var): b: variable defined but not used' 2830902
+probe proc_in_var_tab 1637 '4:error: return1: missing =' 2884851
+probe proc_in_var_space 1637 '3:error: inconsistent indentation' 2884851
+probe var_block_new 1637 '2:error: ..: missing =' 1992328
+probe global_as_value 1637 '2:error' 85024
+probe call_number 1637 '2:warning (no_effect): : statement has no effect' 2342785
+probe call_number_paren 1637 '2:error' 2342785
+probe dup_param 1637 '1:error' 2737322
+probe dup_local_param 1637 '2:error: a: duplicate definition' 2637941
+probe switch_var_lo 1637 '4:error: lo: expected a constant number' 2750423
+probe switch_var_hi 1637 '4:error: hi: expected a constant number' 2750423
+probe switch_text_lo 1637 '3:error: "1": expected a constant number' 2750423
+probe switch_text_hi 1637 '3:error: "5": expected a constant number' 2750423
+probe safe_pre_inc_warn 1637 '' 2669054
+probe safe_post_dec_warn 1637 '' 2669054
+probe image_vis_flags 1637 '2:error: vis_flags: undefined var' 2637393
+probe image_vis_locs 1637 '2:error: vis_locs: undefined var' 2637393
+probe atom_vis_flags 1637 '2:error: vis_flags: undefined var' 2637393
+probe macro_escaped_ident 1637 '3:error: asdf: undefined var' 2561405
+probe orphan_possessive 1637 '2:error: "\His": macro \His requires preceding expression' 2540746
+probe if_long_macro 1637 '3:error: unexpected token: G' 2404042
+probe param_dotted 1637 '1:error' 83489
+probe param_call 1637 '1:error' 83489
+probe param_double_call 1637 '1:error' 83489
+probe param_world_member 1637 '1:error' 83489
+probe parent_root_new 1637 '3:error: /: invalid parent type' 2284338
+probe max_errors 1637 '' 2614870
+probe executor_args 1637 '#!/usr/local/byond/bin/DreamDaemon -CGI -logself' 2546307
+probe abs_path 1637 '' 2402692
 finish_checks

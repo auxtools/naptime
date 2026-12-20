@@ -9,6 +9,8 @@
         return list("marker expected null got \"saved\"")
     if(id == "files/text/bom" && DM_BUILD < 1649)
         return list("text2ascii(text) expected 116 got 65279")
+    if(id == "files/text/bom_filename" && DM_BUILD < 1649)
+        return list("text2ascii(from_file) expected 116 got 65279")
     return null
 
 /world/New()
@@ -25,12 +27,16 @@
     unsupported("savefile/version", "requires 516", 2969277)
 #endif
     test("world/port/close", /proc/check_port)
+    test("files/text/bom_filename", /proc/check_bom_filename, 2959019)
+    test("files/text/space_before_newline", /proc/check_space_before_newline, 1494273)
     test("world/config/host", /proc/check_host_config)
     if(world.params["scratch"] && !fexists("cfg/admin.txt"))
         test("world/config/admin", /proc/check_admin, 2958929)
     else
         unavailable("world/config/admin", "requires an empty test directory", 2958929)
     test("files/list/accented_dir", /proc/check_files_accented_dir, 2639141)
+    test("world/log/missing_dir", /proc/check_world_log_missing_dir, 2109651)
+    test("flow/exception/vars_no_log", /proc/check_vars_no_log, 2185464)
     finish()
     del(world)
 
@@ -38,6 +44,66 @@
     var/text = file2text('bom.txt')
     CHECK_EQ(text2ascii(text), 116)
     CHECK_EQ(copytext(text, -4), "text")
+
+/proc/check_bom_filename()
+    var/path = "naptime-bom-[world.process].txt"
+    if(fexists(path))
+        fdel(path)
+    var/err
+    try
+        CHECK_EQ(fcopy('bom.txt', path), 1)
+        CHECK_EQ(fexists(path), 1)
+        var/from_rsc = file2text('bom.txt')
+        var/from_file = file2text(path)
+        CHECK_EQ(text2ascii(from_file), 116)
+        CHECK_EQ(copytext(from_file, -4), "text")
+        CHECK_EQ(from_file, from_rsc)
+    catch(var/e)
+        err = e
+    if(fexists(path))
+        fdel(path)
+    CHECK_EQ(fexists(path), 0)
+    if(err)
+        throw err
+
+/proc/check_space_before_newline()
+    var/lf_path = "naptime-nl-lf-[world.process].txt"
+    var/crlf_path = "naptime-nl-crlf-[world.process].txt"
+    var/nosp_path = "naptime-nl-nosp-[world.process].txt"
+    if(fexists(lf_path))
+        fdel(lf_path)
+    if(fexists(crlf_path))
+        fdel(crlf_path)
+    if(fexists(nosp_path))
+        fdel(nosp_path)
+    var/err
+    try
+        CHECK_EQ(text2file("label: \nnext", lf_path), 1)
+        CHECK_EQ(text2file("label: [ascii2text(13)]\nnext", crlf_path), 1)
+        CHECK_EQ(text2file("label:\nnext", nosp_path), 1)
+        var/lf_text = file2text(lf_path)
+        var/crlf_text = file2text(crlf_path)
+        var/nosp_text = file2text(nosp_path)
+        CHECK_EQ(findtext(lf_text, ": "), 6)
+        CHECK_EQ(findtext(lf_text, ": \nnext"), 6)
+        CHECK_EQ(findtext(crlf_text, ascii2text(13)), 0)
+        CHECK_EQ(findtext(crlf_text, ": "), 6)
+        CHECK_EQ(findtext(crlf_text, ": \nnext"), 6)
+        CHECK_EQ(findtext(nosp_text, ": "), 0)
+        CHECK_EQ(findtext(nosp_text, ":\nnext"), 6)
+    catch(var/e)
+        err = e
+    if(fexists(lf_path))
+        fdel(lf_path)
+    if(fexists(crlf_path))
+        fdel(crlf_path)
+    if(fexists(nosp_path))
+        fdel(nosp_path)
+    CHECK_EQ(fexists(lf_path), 0)
+    CHECK_EQ(fexists(crlf_path), 0)
+    CHECK_EQ(fexists(nosp_path), 0)
+    if(err)
+        throw err
 
 #if DM_VERSION >= 516
 /proc/check_version()
@@ -257,3 +323,74 @@
     CHECK_EQ(fexists(u1), 0)
     if(err)
         throw err
+
+/proc/check_world_log_missing_dir()
+    var/d1 = "nt-log-f-[world.process]"
+    var/d2 = "nt-log-t-[world.process]"
+    var/d3 = "nt-log-p-[world.process]"
+    var/p1 = "[d1]/a.log"
+    var/p2 = "[d2]/b.log"
+    var/p3 = "[d3]/c.log"
+    var/p3_pre = "[d3]/pre.txt"
+    CHECK_EQ(fexists(p1), 0)
+    CHECK_EQ(fexists(p2), 0)
+    CHECK_EQ(fexists(p3), 0)
+    if(fexists(p1) || fexists(p2) || fexists(p3))
+        return
+    CHECK_EQ(text2file("pre", p3_pre), 1)
+    var/saved_log = world.log
+    world.log = file(p1)
+    world.log << "file-marker-2109651"
+    world.log = p2
+    world.log << "text-marker-2109651"
+    world.log = file(p3)
+    world.log << "pre-marker-2109651"
+    world.log = saved_log
+
+    CHECK_EQ(fexists(p1), 1)
+    CHECK_EQ(fexists(p2), 1)
+    CHECK_EQ(fexists(p3), 1)
+    CHECK_EQ(findtextEx(file2text(p1), "file-marker-2109651") > 0, 1)
+    CHECK_EQ(findtextEx(file2text(p2), "text-marker-2109651") > 0, 1)
+    CHECK_EQ(findtextEx(file2text(p3), "pre-marker-2109651") > 0, 1)
+
+    CHECK_EQ(fdel(p1), 1)
+    fdel("[d1]/")
+    CHECK_EQ(fdel(p2), 1)
+    fdel("[d2]/")
+    CHECK_EQ(fdel(p3), 1)
+    CHECK_EQ(fdel(p3_pre), 1)
+    fdel("[d3]/")
+
+/proc/check_vars_no_log()
+    var/path = "nt-vars-err-[world.process].log"
+    CHECK_EQ(fexists(path), 0)
+    if(fexists(path))
+        return
+    var/mob/m = new
+    var/err = null
+    var/saved_log = world.log
+    world.log = file(path)
+    world.log << "BEGIN_2185464"
+    try
+        m.vars["no_such_nt_var_2185464"] = 1
+    catch(var/exception/e)
+        err = trimtext(e.name)
+    world.log << "END_2185464"
+    world.log = saved_log
+
+    CHECK_EQ(istext(err) && length(err) > 0, 1)
+    CHECK_EQ("no_such_nt_var_2185464" in m.vars, 0)
+    m.vars["name"] = "renamed-2185464"
+    CHECK_EQ(m.name, "renamed-2185464")
+
+    var/raw = fexists(path) ? file2text(path) : ""
+    var/begin_pos = findtextEx(raw, "BEGIN_2185464")
+    var/end_pos = findtextEx(raw, "END_2185464")
+    CHECK_EQ(begin_pos > 0, 1)
+    CHECK_EQ(end_pos > begin_pos, 1)
+    if(begin_pos > 0 && end_pos > begin_pos)
+        var/between = trimtext(copytext(raw, begin_pos + length("BEGIN_2185464"), end_pos))
+        CHECK_EQ(length(between), 0)
+    CHECK_EQ(fdel(path), 1)
+    del m

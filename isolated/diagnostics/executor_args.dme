@@ -1,0 +1,1 @@
+/world/executor = "/usr/local/byond/bin/DreamDaemon -CGI -logself"

@@ -1,0 +1,4 @@
+/datum/st_exp_usr
+	proc/f()
+		var/static/x = usr
+		return x
