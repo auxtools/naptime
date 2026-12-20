@@ -23,12 +23,10 @@ var/nt_il_del_count = 0
 /proc/nt_il_drop_via_proc()
     var/image/tmp = image(icon_state = "gc_proc")
     tmp = null
-    return 1
 
 /proc/nt_il_drop_via_new()
     var/image/tmp = new /image(icon_state = "gc_new")
     tmp = null
-    return 1
 
 /proc/check_image_new_del()
     // 1. Explicit image() construction and del
@@ -52,13 +50,13 @@ var/nt_il_del_count = 0
     // 3. Garbage collection after dropping last reference
     n0 = nt_il_new_count
     d0 = nt_il_del_count
-    CHECK_EQ(nt_il_drop_via_proc(), 1)
+    CHECK_CALL(nt_il_drop_via_proc())
     CHECK_EQ(nt_il_new_count - n0, 1)
     CHECK_EQ(nt_il_del_count - d0, 1)
 
     n0 = nt_il_new_count
     d0 = nt_il_del_count
-    CHECK_EQ(nt_il_drop_via_new(), 1)
+    CHECK_CALL(nt_il_drop_via_new())
     CHECK_EQ(nt_il_new_count - n0, 1)
     CHECK_EQ(nt_il_del_count - d0, 1)
 

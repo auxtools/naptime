@@ -282,43 +282,47 @@ var/list/debug_walk_frames
             CHECK_EQ(inner_pos > stack_pos, 1)
             CHECK_EQ(outer_pos > inner_pos, 1)
 
-/datum/debug_self_del
-    var/entered = 0
-    var/after_del = 0
+var/debug_self_del_entered = 0
+var/debug_self_del_after = 0
 
+/datum/debug_self_del
     proc/vanish()
-        entered++
+        debug_self_del_entered++
         del src
-        after_del++
+        debug_self_del_after++
         return "unreachable"
 
 /proc/check_debug_src_del_no_error()
     var/datum/debug_self_del/d1 = new
     var/caught = 0
-    var/continued = 0
+    debug_self_del_entered = 0
+    debug_self_del_after = 0
     debug_capture = 1
     debug_error_count = 0
     debug_captured = null
     try
         d1.vanish()
-        continued = 1
     catch(var/exception/e)
         caught = !!e
     debug_capture = 0
     CHECK_EQ(caught, 0)
-    CHECK_EQ(continued, 1)
+    CHECK_EQ(d1, null)
+    CHECK_EQ(debug_self_del_entered, 1)
+    CHECK_EQ(debug_self_del_after, 0)
     CHECK_EQ(debug_error_count, 0)
     CHECK_EQ(debug_captured, null)
 
     var/datum/debug_self_del/d2 = new
-    var/after_call = 0
+    debug_self_del_entered = 0
+    debug_self_del_after = 0
     debug_capture = 1
     debug_error_count = 0
     debug_captured = null
     d2.vanish()
-    after_call = 1
     debug_capture = 0
-    CHECK_EQ(after_call, 1)
+    CHECK_EQ(d2, null)
+    CHECK_EQ(debug_self_del_entered, 1)
+    CHECK_EQ(debug_self_del_after, 0)
     CHECK_EQ(debug_error_count, 0)
     CHECK_EQ(debug_captured, null)
 

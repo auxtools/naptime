@@ -19,6 +19,10 @@ probe() {
         record SKIP "unsafe before 516.$first"
         return
     fi
+    if ((number == 1691)) && [[ $1 == safe_pre_inc_warn || $1 == safe_post_dec_warn ]]; then
+        record SKIP "compiler hangs on 516.1691"
+        return
+    fi
     if [[ ( $1 == executor || $1 == executor_args || $1 == abs_path ) && $platform != linux ]]; then
         record UNAVAILABLE "requires Linux"
         return
@@ -75,7 +79,7 @@ probe() {
             if [[ $status == 0 || $status == 255 ]] && grep -Fq "$expected" log &&
                grep -Fq "$warning" log && grep -Fq '1 error, 1 warning' log; then result=PASS; fi ;;
         duplicate_def)
-            if [[ $status == 255 ]] && grep -Fxq 'duplicate_def.dme:3:error: final: duplicate definition' log; then
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq 'duplicate_def.dme:3:error: final: duplicate definition' log; then
                 if grep -Fxq "$1.dme:$expected" log && grep -Fq '2 errors, 0 warnings' log; then
                     if ((number < first)); then result=XPASS; else result=PASS; fi
                 elif ((number < first)) && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi
@@ -87,34 +91,41 @@ probe() {
             fi ;;
         path_operator|indent|indent_control|for_dot_newline|builtin_type|global_as_value|call_number_paren|dup_param|param_dotted|param_call|param_double_call|param_world_member)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
-            elif [[ $status == 255 ]] && grep -Fq "$1.dme:$expected" log && grep -Eq '[12] errors?, 0 warnings' log; then result=XPASS; fi ;;
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Eq '[12] errors?, 0 warnings' log; then result=XPASS; fi ;;
         call_number)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL
-            elif [[ $status == 255 ]] && grep -Fq "$1.dme:2:error" log; then result=XPASS; fi ;;
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:2:error" log; then result=XPASS; fi ;;
         if_long_macro)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
-            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '2 errors, 0 warnings' log; then result=XFAIL; fi ;;
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fxq "$1.dme:8:error: unexpected token: HING" log && grep -Fq '2 errors, 0 warnings' log; then
+                result=XFAIL
+            fi ;;
         parent_root_new)
-            if [[ $status == 255 ]] && grep -Fxq 'error: compiler passed out (please report this bug)' log &&
+            if [[ $status == 255 && ! -s $1.dmb ]] &&
+               grep -Fxq 'error: compiler passed out (please report this bug)' log &&
+               grep -Fxq "$1.dme:1:error: foobar:  compile failed (possible infinite cross-reference loop)" log &&
+               grep -Fxq "$1.dme:3:error: parent_type:  compile failed (possible infinite cross-reference loop)" log &&
+               grep -Fxq "$1.dme:3:error: /:  compile failed (possible infinite cross-reference loop)" log &&
                grep -Fq '3 errors, 0 warnings' log; then
                 result=XFAIL
-            elif [[ $status == 255 ]] && grep -Fq "$1.dme:3:error:" log && ! grep -Fq 'compiler passed out' log; then
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && ! grep -Fq 'compiler passed out' log; then
                 result=XPASS
             fi ;;
         div_space|div_var)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
                 if ((number < first)); then result=XPASS; else result=PASS; fi
-            elif [[ $status == 255 ]] && ((number < first)) && grep -Fxq "$1.dme:$expected" log; then
+            elif [[ $status == 255 && ! -s $1.dmb ]] && ((number < first)) && grep -Fxq "$1.dme:$expected" log; then
                 result=XFAIL
             fi ;;
         macro_chain)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
                 result=XPASS
-            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '4 errors, 0 warnings' log; then
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '4 errors, 0 warnings' log; then
                 result=XFAIL
             fi ;;
         dup_local_new|dup_loop_new|dup_local_global_atom|dup_local_param)
-            if [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log &&
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
                grep -Fq ': previous definition' log && grep -Fq '2 errors, 0 warnings' log; then
                 result=PASS
             fi ;;
@@ -124,12 +135,19 @@ probe() {
                 result=PASS
             fi ;;
         proc_in_var_space)
-            if [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '2 errors, 0 warnings' log; then
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fxq "$1.dme:4:error: inconsistent indentation" log && grep -Fq '2 errors, 0 warnings' log; then
                 result=PASS
             fi ;;
         max_errors)
-            if [[ ( $status == 255 || $status == 1 ) && ! -s max_errors.dmb ]] &&
-               grep -Fq '2 errors, 0 warnings' log && grep -Fq '(max count reached)' log; then
+            local primary_count
+            primary_count=$(grep -c -E '^max_errors\.dme:[0-9]+:error:' log || true)
+            if [[ ( $status == 255 || $status == 1 || ( $platform == windows && ${#launcher[@]} == 0 && $status == 127 ) ) && ! -s max_errors.dmb && $primary_count == 2 ]] &&
+               grep -Fxq 'max_errors.dme:2:error: returnmissing_var_one: undefined var' log &&
+               grep -Fxq 'max_errors.dme:4:error: returnmissing_var_two: undefined var' log &&
+               grep -Fq 'Suppressing further errors after 2' log &&
+               grep -Fq 'max_errors.dmb - 2 errors, 0 warnings' log &&
+               grep -Fq '(max count reached)' log; then
                 result=PASS
             fi ;;
         use_before_decl)
@@ -144,13 +162,13 @@ probe() {
             if [[ $1 == macro_space && $number -lt 1641 ]]; then expected='5:error: unrecognized token'; fi
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
                 if ((expect_error)); then result=XPASS; else result=PASS; fi
-            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then
                 if ((expect_error)); then result=XFAIL; fi
             fi ;;
         implied|optimize)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
                 result=XPASS
-            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log; then
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log; then
                 if [[ $1 == optimize ]] && grep -Fq '1 error, 0 warnings' log; then
                     result=XFAIL
                 elif [[ $1 == implied ]] && grep -Fxq 'implied.dme:2:error: value: unknown variable type' log && grep -Fq '2 errors, 0 warnings' log; then
@@ -171,9 +189,9 @@ probe() {
         pragma)
             if [[ $status == 0 || $status == 255 ]] && grep -Fq "pragma.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=PASS; fi ;;
         final)
-            if [[ $status == 255 ]] && grep -Fxq "final.dme:$expected" log && grep -Fxq 'final.dme:2:error: n: final definition' log && grep -Fq '2 errors,' log; then result=PASS; fi ;;
+            if [[ $status == 255 && ! -s final.dmb ]] && grep -Fxq "final.dme:$expected" log && grep -Fxq 'final.dme:2:error: n: final definition' log && grep -Fq '2 errors,' log; then result=PASS; fi ;;
         parent)
-            if [[ $status == 0 && -f parent.dmb ]]; then
+            if [[ $status == 0 && -s parent.dmb ]]; then
                 if ! grep -q 'warning (' log; then
                     result=PASS
                     if [[ $number == 1638 ]]; then result=XPASS; fi
@@ -185,11 +203,11 @@ probe() {
             if [[ $platform == windows ]]; then expected='dm.exe [options]'; fi
             if [[ $status == 1 ]] && grep -Fq "$expected" log; then result=PASS; fi ;;
         style|page|css_unit)
-            if [[ $status == 255 || $status == 1 ]] && grep -aFq "$expected" log; then result=PASS; fi ;;
+            if [[ ( $status == 255 || $status == 1 ) && ! -s $1.dmb ]] && grep -aFq "$expected" log; then result=PASS; fi ;;
         *)
-            if [[ $status == 255 ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error,' log; then
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error,' log; then
                 if ((number < first)); then result=XPASS; else result=PASS; fi
-            elif ((number < first && status == 0)) && [[ -f $1.dmb ]]; then
+            elif ((number < first && status == 0)) && [[ -s $1.dmb ]]; then
                 result=XFAIL
             fi ;;
     esac

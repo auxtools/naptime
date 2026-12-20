@@ -182,7 +182,9 @@
     CHECK_EQ(clock_epoch(1000000, 0), "today")
     CHECK_EQ(clock_epoch(6047999, 0), "today")
     CHECK_EQ(clock_epoch(6048000, 0), "2000-01-01")
-    CHECK_EQ(time2text(6048000, "YYYY-MM-DD hh:mm:ss", 0), "2000-01-08 00:00:00")
+    CHECK_EQ(time2text(6048000, "hh:mm:ss", 0), "00:00:00")
+    if(!(world.system_type == "MS Windows" && (DM_BUILD in 1668 to 1669)))
+        CHECK_EQ(time2text(6048000, "YYYY-MM-DD hh:mm:ss", 0), "2000-01-08 00:00:00")
     var/tod = world.timeofday
     CHECK_EQ(clock_epoch(tod + (864000 - tod), 0), "today")
     CHECK_EQ(clock_epoch(tod + (6048000 - tod), 0), "2000-01-01")

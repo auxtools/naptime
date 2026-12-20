@@ -553,10 +553,18 @@ def parse(text, platform):
     if diagnostics:
         memory = (diagnostics == ["BUG: Out of memory."] and platform == "linux"
                   and rows == {"lists/insert/memory": ("p", "")})
-        http = (diagnostics == ["BUG: Http error: HTTP server returned unexpected status: 404"]
-                and version == "516.1664" and rows.get("http/status", (None,))[0] == "b")
+        http_map = {
+            "BUG: Http error: HTTP server returned unexpected status: 404": "http/status",
+            "BUG: Http error: HTTP server returned unexpected status: 204": "http/status_204",
+            "BUG: Http error: HTTP server returned unexpected status: 403": "http/status_403",
+        }
+        http = (version == "516.1664"
+                and bool(rows) and all(name.startswith("http/") for name in rows)
+                and len(diagnostics) == len(set(diagnostics))
+                and all(line in http_map and rows.get(http_map[line], (None,))[0] == "b" for line in diagnostics))
         modpath = (diagnostics == ["BUG: Attempted to write ref type 41"]
-                   and rows.get("savefile/paths/modified_type", (None,))[0] == "b")
+                   and set(rows) == {"savefile/paths/modified_type"}
+                   and rows["savefile/paths/modified_type"][0] == "b")
         if not (memory or http or modpath):
             raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
     summaries = SUMMARY.findall(text)

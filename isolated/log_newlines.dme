@@ -1,6 +1,12 @@
 #include "../framework/runner.dm"
 
 /proc/known_failures(id)
+    if(id == "files/newlines/text_and_log" && DM_BUILD == 1665)
+        if(world.system_type == UNIX)
+            return list(\
+                "l_txt expected \"line_one\\nline_two\\n\" got \"\"",\
+                "length(file(l_path)) expected 18 got 0")
+        return list("l_txt expected \"line_one\\nline_two\\n\" got \"\"")
     return null
 
 /world/New()

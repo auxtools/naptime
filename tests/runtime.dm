@@ -908,7 +908,8 @@ var/nt_scope_value = "global"
             del x
     catch(var/exception/e1)
         err_missing = trimtext(e1.name)
-    CHECK_EQ(istext(err_missing) && length(err_missing) > 0, 1)
+    var/missing_reported = istext(err_missing) && findtextEx(err_missing, bad_path) > 0 ? bad_path : err_missing
+    CHECK_EQ(missing_reported, bad_path)
 
     var/datum/inst = new
     var/err_inst = null
@@ -918,7 +919,7 @@ var/nt_scope_value = "global"
             del y
     catch(var/exception/e2)
         err_inst = trimtext(e2.name)
-    CHECK_EQ(istext(err_inst) && length(err_inst) > 0, 1)
+    CHECK_EQ(err_inst, "new() called with an object of type /datum instead of the type path itself")
     del inst
 
     var/null_path = null
@@ -929,7 +930,8 @@ var/nt_scope_value = "global"
             del z
     catch(var/exception/e3)
         err_null = trimtext(e3.name)
-    CHECK_EQ(istext(err_null) && length(err_null) > 0, 1)
+    CHECK_EQ(err_null, "Cannot create objects of type null.")
+    CHECK_EQ(err_inst != err_null, 1)
 
 /proc/check_lists_null_write()
     var/list/L = null
@@ -938,7 +940,8 @@ var/nt_scope_value = "global"
         L[1] = null
     catch(var/exception/e1)
         err_null = trimtext(e1.name)
-    CHECK_EQ(istext(err_null) && length(err_null) > 0, 1)
+    var/null_reported = istext(err_null) && findtext(err_null, "null") > 0 ? "null" : err_null
+    CHECK_EQ(null_reported, "null")
     CHECK_EQ(L, null)
 
     var/list/ok = list(0)
@@ -1019,15 +1022,13 @@ var/nt_sleep_evals = 0
     CHECK_EQ(nt_sleep_evals, 1)
     CHECK_EQ(log_saved.Join(","), "before,eval,after")
 
-    var/resumed_null = 0
-    sleep(null)
-    resumed_null = 1
-    CHECK_EQ(resumed_null, 1)
+    CHECK_CALL(sleep(null))
 
     var/datum/nt_sleep_self_del/victim = new
     var/list/log_del = list("start")
     sleep(victim.del_and_delay(log_del))
     log_del += "resumed"
+    CHECK_EQ(victim, null)
     CHECK_EQ(log_del.Join(","), "start,del_src,resumed")
 
 /proc/check_spawn_step_ticks()

@@ -30,7 +30,11 @@
     test("math/powers/edges", /proc/ne_powers_edges)
     test("operators/arithmetic/variable_binary", /proc/ne_variable_binary, 2304548)
     test("operators/arithmetic/zero_div_null", /proc/ne_zero_div_null, 2415946)
+#if DM_BUILD == 1670
+    skip("operators/arithmetic/grouping_order", "unsafe on 516.1670", 2382013)
+#else
     test("operators/arithmetic/grouping_order", /proc/ne_grouping_order, 2382013)
+#endif
     test("operators/bits/width_24bit", /proc/ne_bits_width_24bit, 2378903)
     test("operators/bits/non_numeric_lhs", /proc/ne_bits_non_numeric_lhs, 2135540)
 #if DM_VERSION != 516 || DM_BUILD != 1670

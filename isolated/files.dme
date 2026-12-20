@@ -11,6 +11,15 @@
         return list("text2ascii(text) expected 116 got 65279")
     if(id == "files/text/bom_filename" && DM_BUILD < 1649)
         return list("text2ascii(from_file) expected 116 got 65279")
+    if(id == "world/log/missing_dir" && DM_BUILD == 1665)
+        return list(\
+            "findtextEx(file2text(p1), \"file-marker-2109651\") > 0 expected 1 got 0",\
+            "findtextEx(file2text(p2), \"text-marker-2109651\") > 0 expected 1 got 0",\
+            "findtextEx(file2text(p3), \"pre-marker-2109651\") > 0 expected 1 got 0")
+    if(id == "flow/exception/vars_no_log" && DM_BUILD == 1665)
+        return list(\
+            "begin_pos > 0 expected 1 got 0",\
+            "end_pos > begin_pos expected 1 got 0")
     return null
 
 /world/New()

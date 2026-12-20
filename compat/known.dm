@@ -516,6 +516,11 @@
                 "q.GetColumn(3) expected 8499999744 got null",\
                 "q.GetColumn(2) expected -8499999744 got null",\
                 "q.GetColumn(3) expected -8499999744 got null")
+        if("database/query/multi_statement")
+            return list(\
+                "got_row expected 1 got 0",\
+                "cnt.GetColumn(1) expected 1 got 2",\
+                "returned_id expected 1 got null")
         if("flow/calls_and_aliases")
             if(DM_BUILD <= 1672)
                 return list(\
@@ -556,7 +561,6 @@
                 return list("Cannot read null.val")
         if("flow/iteration/index_expr_guard")
             return list(\
-                "visits expected 3 got 4",\
                 "visits expected 3 got 4",\
                 "dest\[1] expected 6 got null")
         if("flow/safe_statics_and_nonstatic_scoped")
@@ -684,6 +688,8 @@
                 return list(\
                     "caught expected 1 got 0",\
                     "read_val expected null got 42")
+        if("lists/index/null_write")
+            return list("null_reported expected \"null\" got \"cannot write to indexed value in this type of list\"")
         if("lists/list_object_keys")
             if(DM_BUILD <= 1672)
                 return list("bad index")
@@ -841,6 +847,15 @@
             return list(\
                 "is_list expected 1 got 0",\
                 "got_name expected \"locate_ref_vars_sentinel\" got null")
+        if("lists/special/vars_enumeration")
+            if(world.system_type == "MS Windows" && DM_BUILD == 1660)
+                return list(\
+                    "\"screen_loc\" in m.vars expected 1 got 0",\
+                    "\"animate_movement\" in m.vars expected 1 got 0",\
+                    "\"mouse_opacity\" in m.vars expected 1 got 0",\
+                    "\"screen_loc\" in o.vars expected 1 got 0",\
+                    "\"animate_movement\" in o.vars expected 1 got 0",\
+                    "\"mouse_opacity\" in o.vars expected 1 got 0")
         if("lists/values/cut")
             if(DM_BUILD >= 1648 && DM_BUILD < 1688)
                 return list("refcount(key) expected 1 got 3")
@@ -1780,6 +1795,9 @@
                 return list(\
                     "entries.Find(\"sample\") expected 1 got 0",\
                     "\"sample\" in entries expected 1 got 0")
+        if("savefile/image/vars_roundtrip")
+            if(DM_BUILD >= 1665 && DM_BUILD <= 1668)
+                return list("read_err expected null got \"undefined variable /var/pixloc\"")
         if("spatial/grid/queries")
             if(DM_BUILD == 1645)
                 return list(\
@@ -1901,7 +1919,7 @@
                     "time2text(-1, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
                     "time2text(-5, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0")
         if("time/clock/week_cutoff")
-            if(DM_BUILD in 1668 to 1669)
+            if(world.system_type == "UNIX" && (DM_BUILD in 1668 to 1669))
                 return list(\
                     "clock_epoch(863999, 0) expected \"today\" got \"2000-01-01\"",\
                     "clock_epoch(864000, 0) expected \"today\" got \"2000-01-01\"",\
@@ -1909,6 +1927,10 @@
                     "clock_epoch(1000000, 0) expected \"today\" got \"2000-01-01\"",\
                     "clock_epoch(6047999, 0) expected \"today\" got \"2000-01-01\"",\
                     "clock_epoch(tod + (864000 - tod), 0) expected \"today\" got \"2000-01-01\"")
+            if(world.system_type == "MS Windows" && (DM_BUILD in 1668 to 1669))
+                return list(\
+                    "clock_epoch(6048000, 0) expected \"2000-01-01\" got \"today\"",\
+                    "clock_epoch(tod + (6048000 - tod), 0) expected \"2000-01-01\" got \"today\"")
         if("time/clock/zero")
             if(DM_BUILD < 1668)
                 return list("time2text(0, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0")
@@ -1934,6 +1956,8 @@
                 return list(\
                     "result expected null got 2",\
                     "rejected expected 1 got 0")
+        if("types/new/invalid_argument")
+            return list("missing_reported expected \"/obj/no_such_nt_type_2521435\" got \"Cannot create objects of type null.\"")
         if("types/parent/identity")
             if(DM_BUILD < 1641)
                 return list(\

@@ -140,7 +140,8 @@ var/world_ctrl_window
         CHECK_EQ(r.seen_values[3], tmp_str)
         CHECK_EQ(r.seen_values[4], 123)
         CHECK_EQ(r.seen_values[5], "456")
-    del r
+    if(DM_BUILD >= 1665)
+        del r
 
 /proc/check_overload_control_args()
     var/datum/output_recorder/r = new
@@ -150,7 +151,8 @@ var/world_ctrl_window
         CHECK_EQ(r.seen_values[1], "ctrl-msg")
         CHECK_EQ(r.seen_targets[1], r)
         CHECK_EQ(r.seen_windows[1], "grid:1,1")
-    del r
+    if(DM_BUILD >= 1665)
+        del r
 
     world_ctrl_count = 0
     world_ctrl_value = null
@@ -165,7 +167,8 @@ var/world_ctrl_window
     world_ctrl_count = 0
     plain << output("world-ctrl-marker", "grid:1,1")
     CHECK_EQ(world_ctrl_count, DM_BUILD < 1665 ? 1 : 0)
-    del plain
+    if(DM_BUILD >= 1665)
+        del plain
 #endif
 
 /proc/check_resource_error()

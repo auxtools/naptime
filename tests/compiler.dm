@@ -700,14 +700,15 @@ var/gsl_brace = {"naptime_brace_text"}
     CHECK_EQ(n, null)
     del c
 
-#if 0
-var/srq_a = @"inactive quoted raw"
-var/srq_b = @(delim)inactive custom delim
-#endif
-var/srq_active_sentinel = "active_ok"
-
 /proc/test_skipped_raw_quoted()
-    CHECK_EQ(srq_active_sentinel, "active_ok")
+    var/srq_a = "kept_a"
+    var/srq_b = "kept_b"
+#if 0
+    srq_a = @"inactive quoted raw"
+    srq_b = @(delim)inactive custom delim
+#endif
+    CHECK_EQ(srq_a, "kept_a")
+    CHECK_EQ(srq_b, "kept_b")
 
 /datum/signed_safe_box
     var/info = 1337
@@ -796,7 +797,6 @@ var/srq_active_sentinel = "active_ok"
     for(dest[dest == dest] in list(4, 5, 6))
         visits++
         if(visits > 3)
-            CHECK_EQ(visits, 3)
             break
         seen += "[dest[1]]"
     CHECK_EQ(visits, 3)

@@ -153,9 +153,14 @@ invalid_run() {
 grep -Fq "naptime  DM ${build:+$build  DD $build  }" output || invalid_run
 if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
     case "$world $diagnostic" in
-        "isolated/http BUG: Http error: HTTP server returned unexpected status: 404")
-            grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output &&
-                grep -q '  1 known ' output || invalid_run ;;
+        "isolated/http "*)
+            grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output || invalid_run
+            if grep -Evx 'BUG: Http error: HTTP server returned unexpected status: (404|204|403)' <<< "$diagnostic" >/dev/null; then
+                invalid_run
+            fi
+            known_count=$(printf '%s\n' "$diagnostic" | wc -l)
+            [[ $(printf '%s\n' "$diagnostic" | sort -u | wc -l) == "$known_count" ]] || invalid_run
+            grep -Fq "  $known_count known " output || invalid_run ;;
         "isolated/insert BUG: Out of memory.")
             grep -q '^1 passed ' output || invalid_run ;;
         "isolated/modpath_save BUG: Attempted to write ref type 41")

@@ -4,10 +4,10 @@
     var/version = "DM [DM_VERSION].[DM_BUILD]  DD [world.byond_version].[world.byond_build]"
     text2file(version, "complete.log")
     if(!world.params["list"])
-        world.log << "WDEL_BEFORE"
+        text2file("WDEL_BEFORE", "markers.log")
         del(world)
-        world.log << "WDEL_AFTER_IMMEDIATE"
+        text2file("WDEL_AFTER_IMMEDIATE", "markers.log")
         sleep(1)
-        world.log << "WDEL_AFTER_YIELD"
+        text2file("WDEL_AFTER_YIELD", "markers.log")
     else
         del(world)

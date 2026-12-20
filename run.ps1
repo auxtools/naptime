@@ -71,7 +71,7 @@ try {
 
     # Share fixture setup with the Bash runner.
     $fixture = $Suite -and (Test-Path -LiteralPath "$PSScriptRoot/isolated/$Suite.sh")
-    if ($Wsl -or $fixture -or $Suite -in 'peer', 'http') {
+    if ($Wsl -or $fixture -or $Suite -in 'peer', 'http', 'modpath_save') {
         $options = @(foreach ($flag in $flags) { "--$flag" })
         foreach ($name in 'build', 'suite', 'filter', 'seed') {
             if ($PSBoundParameters.ContainsKey($name)) { $options += "--$name", $PSBoundParameters[$name] }

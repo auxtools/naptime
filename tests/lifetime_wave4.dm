@@ -392,12 +392,11 @@ var/list/nt_lt4_tracked_dels = list()
     for(var/i = 1 to 12)
         o.transform = matrix(1, 0, 2, 0, 1, 3)
     del o
-    return 1
 
 /proc/test_lt4_transform_read_release()
     CHECK_EQ(nt_lt4_xform_rmw_helper(), 1)
     CHECK_EQ(nt_lt4_xform_readonly_helper(), 12)
-    CHECK_EQ(nt_lt4_xform_noread_helper(), 1)
+    CHECK_CALL(nt_lt4_xform_noread_helper())
     var/base = nt_lt4_count_matrices()
 
     CHECK_EQ(nt_lt4_xform_rmw_helper(), 1)
@@ -406,7 +405,7 @@ var/list/nt_lt4_tracked_dels = list()
     CHECK_EQ(nt_lt4_xform_readonly_helper(), 12)
     CHECK_EQ(nt_lt4_count_matrices(), base)
 
-    CHECK_EQ(nt_lt4_xform_noread_helper(), 1)
+    CHECK_CALL(nt_lt4_xform_noread_helper())
     CHECK_EQ(nt_lt4_count_matrices(), base)
 
 // --- 1389997: Discarded matrix() constructors release cleanly ---
@@ -414,34 +413,33 @@ var/list/nt_lt4_tracked_dels = list()
 /proc/nt_lt4_mat_ctor_zero()
     for(var/i = 1 to 20)
         matrix()
-    return 1
 
 /proc/nt_lt4_mat_ctor_rotate()
     for(var/i = 1 to 20)
         matrix(45, MATRIX_ROTATE)
-    return 1
 
 /proc/nt_lt4_mat_ctor_scale()
     for(var/i = 1 to 20)
         matrix(2, 3, MATRIX_SCALE)
-    return 1
 
 /proc/nt_lt4_mat_ctor_translate()
     for(var/i = 1 to 20)
         matrix(4, 5, MATRIX_TRANSLATE)
-    return 1
 
 /proc/test_lt4_matrix_ctor_release()
-    CHECK_EQ(nt_lt4_mat_ctor_zero(), 1)
+    nt_lt4_mat_ctor_zero()
     var/base = nt_lt4_count_matrices()
 
-    CHECK_EQ(nt_lt4_mat_ctor_rotate(), 1)
+    CHECK_CALL(nt_lt4_mat_ctor_zero())
     CHECK_EQ(nt_lt4_count_matrices(), base)
 
-    CHECK_EQ(nt_lt4_mat_ctor_scale(), 1)
+    CHECK_CALL(nt_lt4_mat_ctor_rotate())
     CHECK_EQ(nt_lt4_count_matrices(), base)
 
-    CHECK_EQ(nt_lt4_mat_ctor_translate(), 1)
+    CHECK_CALL(nt_lt4_mat_ctor_scale())
+    CHECK_EQ(nt_lt4_count_matrices(), base)
+
+    CHECK_CALL(nt_lt4_mat_ctor_translate())
     CHECK_EQ(nt_lt4_count_matrices(), base)
 
 // --- 118151: Reading image vars and round-tripping image-bearing datum ---
@@ -454,15 +452,18 @@ var/list/nt_lt4_tracked_dels = list()
     var/image/img = image('isolated/grid.gif', icon_state = "s1")
     var/read_err
     var/seen_vars = 0
+    var/seen_state = null
     try
         for(var/v in img.vars)
             var/tmp_val = img.vars[v]
-            if(!isnull(tmp_val) || isnull(tmp_val))
-                seen_vars++
+            seen_vars++
+            if(v == "icon_state")
+                seen_state = tmp_val
     catch(var/exception/e1)
         read_err = e1.name
     CHECK_EQ(read_err, null)
     CHECK_EQ(seen_vars > 0, 1)
+    CHECK_EQ(seen_state, "s1")
 
     var/datum/nt_lt4_img_carrier/carrier = new
     carrier.pic = img

@@ -755,10 +755,15 @@ var/database_file
     CHECK_EQ(!!setup.Execute(db), 1)
     var/database/query/q = new("INSERT INTO ms_t (val) VALUES (?); SELECT last_insert_rowid()", "once")
     CHECK_EQ(!!q.Execute(db), 1)
-    var/database/query/cnt = new("SELECT COUNT(*) FROM ms_t")
+    var/got_row = q.NextRow()
+    var/returned_id = got_row ? q.GetColumn(1) : null
+    CHECK_EQ(got_row, 1)
+    var/database/query/cnt = new("SELECT COUNT(*), MIN(id) FROM ms_t")
     CHECK_EQ(!!cnt.Execute(db), 1)
     CHECK_EQ(cnt.NextRow(), 1)
     CHECK_EQ(cnt.GetColumn(1), 1)
+    var/stored_id = cnt.GetColumn(2)
+    CHECK_EQ(returned_id, stored_id)
     CHECK_EQ(cnt.NextRow(), 0)
     del cnt
     del q

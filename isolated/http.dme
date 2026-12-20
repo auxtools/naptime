@@ -3,6 +3,10 @@
 /proc/known_failures(id)
     if(id == "http/status" && DM_BUILD == 1664)
         return list("islist(response) expected 1 got 0")
+    if(id == "http/status_204" && DM_BUILD == 1664)
+        return list("islist(response) expected 1 got 0")
+    if(id == "http/status_403" && DM_BUILD == 1664)
+        return list("islist(response) expected 1 got 0")
     return null
 
 /world/New()

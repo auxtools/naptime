@@ -46,7 +46,7 @@ compile() {
     timeout -k 2 30 "${compiler[@]}" "$@" > log 2>&1 || status=$?
     if [[ $platform == windows ]]; then
         sed -i 's/\r$//' log
-        if [[ $1 == *.dme && ( $status == 0 || $status == 1 || $status == 127 ) ]] &&
+        if [[ $1 == *.dme && ( $status == 0 || $status == 1 || ( ${#launcher[@]} == 0 && $status == 127 ) ) ]] &&
            grep -aEq ':[0-9]+:error( \([a-z_]+\))?:' log && grep -aFq ".dmb - " log; then
             status=255
         fi
