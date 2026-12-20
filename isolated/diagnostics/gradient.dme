@@ -1,0 +1,2 @@
+/world/New()
+    world.log << gradient(list(0, "#ff0000", 1, "#00ff00"))

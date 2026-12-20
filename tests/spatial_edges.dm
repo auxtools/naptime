@@ -4,6 +4,7 @@
     test("spatial/pixel/slide", /proc/check_se_pixel_slide)
     test("spatial/grid/queries", /proc/check_se_grid_queries)
     test("spatial/events/side_effects", /proc/check_se_events_side_effects)
+    test("spatial/containment/map_edge", /proc/check_se_containment_map_edge)
     test("appearance/filters/early", /proc/check_se_filters_early)
     test("appearance/overlays/basic", /proc/check_se_overlays_basic)
     test("appearance/render/targets", /proc/check_se_render_targets)
@@ -1038,3 +1039,70 @@
     del b
     del a
 #endif
+
+/proc/check_se_containment_map_edge()
+    var/turf/sw = locate(1, 1, 1)
+    var/turf/ne = locate(world.maxx, world.maxy, 1)
+    var/list/events = list()
+    var/obj/se_trace_box/box = new(sw)
+    box.events = events
+    var/obj/se_trace_mover/mover = new(sw)
+    mover.events = events
+    mover.density = 0
+
+    CHECK_EQ(get_step(mover, WEST), null)
+    CHECK_EQ(get_step(mover, SOUTH), null)
+    CHECK_EQ(step(mover, WEST), 0)
+    CHECK_EQ(step(mover, SOUTH), 0)
+    CHECK_EQ(mover.loc, sw)
+    CHECK_EQ(mover in sw.contents, 1)
+    CHECK_EQ(events.len, 0)
+
+    box.allow_enter = 0
+    CHECK_EQ(mover.Move(box), 0)
+    CHECK_EQ(mover.loc, sw)
+    CHECK_EQ(mover in sw.contents, 1)
+    CHECK_EQ(mover in box.contents, 0)
+    CHECK_EQ(events.Join(","), "enter:1")
+
+    events.Cut()
+    box.allow_enter = 1
+    CHECK_EQ(mover.Move(box), 1)
+    CHECK_EQ(mover.loc, box)
+    CHECK_EQ(mover in box.contents, 1)
+    CHECK_EQ(mover in sw.contents, 0)
+    CHECK_EQ(events.Join(","), "enter:1,entered:1:1")
+
+    events.Cut()
+    box.allow_exit = 0
+    CHECK_EQ(mover.Move(sw), 0)
+    CHECK_EQ(mover.loc, box)
+    CHECK_EQ(mover in box.contents, 1)
+    CHECK_EQ(mover in sw.contents, 0)
+    CHECK_EQ(events.Join(","), "exit:1:1")
+
+    events.Cut()
+    box.allow_exit = 1
+    CHECK_EQ(mover.Move(sw), 1)
+    CHECK_EQ(mover.loc, sw)
+    CHECK_EQ(mover in sw.contents, 1)
+    CHECK_EQ(mover in box.contents, 0)
+    CHECK_EQ(events.Join(","), "exit:1:1,exited:1")
+
+    events.Cut()
+    CHECK_EQ(mover.Move(ne), 1)
+    CHECK_EQ(mover.loc, ne)
+    CHECK_EQ(mover in ne.contents, 1)
+    CHECK_EQ(mover in sw.contents, 0)
+    CHECK_EQ(get_step(mover, EAST), null)
+    CHECK_EQ(get_step(mover, NORTH), null)
+    CHECK_EQ(step(mover, EAST), 0)
+    CHECK_EQ(step(mover, NORTH), 0)
+    CHECK_EQ(mover.loc, ne)
+    CHECK_EQ(mover in ne.contents, 1)
+
+    mover.loc = null
+    CHECK_EQ(mover.loc, null)
+    CHECK_EQ(mover in ne.contents, 0)
+    del mover
+    del box

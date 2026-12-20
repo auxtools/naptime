@@ -38,6 +38,7 @@ var/ticks = 0
 
 /world/Del()
     test("world/shutdown", /proc/check_shutdown)
+    test("world/shutdown/vis_locs", /proc/check_shutdown_vis_locs, 2369089)
     finish()
     ..()
 
@@ -50,6 +51,20 @@ var/ticks = 0
 /proc/check_shutdown()
     CHECK_EQ(istype(started, /obj/marker), 1)
     CHECK_EQ(started:loc, locate(1, 1, 1))
+
+/proc/check_shutdown_vis_locs()
+    var/turf/tile = locate(1, 1, 1)
+    var/obj/holder = new
+    var/obj/visual = new
+    tile.vis_contents += visual
+    holder.vis_contents += visual
+    CHECK_EQ(visual.vis_locs.len, 2)
+    CHECK_EQ(tile in visual.vis_locs, 1)
+    CHECK_EQ(holder in visual.vis_locs, 1)
+    del visual
+    CHECK_EQ(tile.vis_contents.len, 0)
+    CHECK_EQ(holder.vis_contents.len, 0)
+    del holder
 
 /proc/check_repop()
     var/turf/a = locate(1, 1, 1)
@@ -99,6 +114,9 @@ var/ticks = 0
     world.maxx = 3
     var/turf/edge = locate(3, 1, 1)
     var/turf/kept = locate(1, 1, 1)
+    var/list/regular = list()
+    regular[edge] = "edge"
+    regular[kept] = "kept"
     var/alist/items = alist()
     items[edge] = 1
     items[kept] = 2
@@ -108,6 +126,10 @@ var/ticks = 0
     holder.vis_contents += edge
     world.maxx = 2
     CHECK_EQ(edge, null)
+    CHECK_EQ(regular.len, 2)
+    CHECK_EQ(regular[1], null)
+    CHECK_EQ(kept in regular, 1)
+    CHECK_EQ(regular[kept], "kept")
     CHECK_EQ(length(items), 1)
     CHECK_EQ(items[kept], 2)
     CHECK_EQ(length(picture.vis_contents), 0)

@@ -1,8 +1,10 @@
 /proc/register_filters()
     test("appearance/filters/copy", /proc/test_appearance_filters_copy, 2961021)
     test("appearance/image/offsets", /proc/test_appearance_image_offsets, 2960992)
+    test("appearance/image/offsets_named", /proc/test_appearance_image_offsets_named, 2960992)
     test("appearance/invisibility", /proc/test_appearance_invisibility)
     test("appearance/filters/outline", /proc/test_appearance_filters_outline)
+    test("appearance/filters/animate_parallel", /proc/test_appearance_filters_animate_parallel, 2385361)
 #if DM_BUILD >= 1655
     test("appearance/filters/offset", /proc/test_appearance_filters_offset)
 #else
@@ -29,8 +31,15 @@
 #endif
 #if DM_BUILD >= 1648
     test("appearance/filters/replace", /proc/test_appearance_filters_replace, list(2992239, 2993729))
+    test("appearance/filters/replace_type", /proc/test_appearance_filters_replace_type, 2980598)
 #else
     unsupported("appearance/filters/replace", "requires 516", list(2992239, 2993729))
+    unsupported("appearance/filters/replace_type", "requires 516", 2980598)
+#endif
+#if DM_BUILD >= 1690
+    test("appearance/filters/owner_delete", /proc/test_appearance_filters_owner_delete, 2993175)
+#else
+    skip("appearance/filters/owner_delete", "unsafe filter reference before 516.1690", 2993175)
 #endif
 
 /proc/test_appearance_filters_copy()
@@ -52,6 +61,17 @@
     CHECK_EQ(i.pixel_z, 64)
     CHECK_EQ(i.pixel_w, 128)
 
+/proc/test_appearance_image_offsets_named()
+    var/image/both = image(icon(), null, "state", 2, NORTH, pixel_z = 64, pixel_w = 128)
+    CHECK_EQ(both.pixel_z, 64)
+    CHECK_EQ(both.pixel_w, 128)
+    var/image/w_only = image(icon(), null, "state", 2, NORTH, pixel_w = 128)
+    CHECK_EQ(w_only.pixel_z, 0)
+    CHECK_EQ(w_only.pixel_w, 128)
+    var/image/z_only = image(icon(), null, "state", 2, NORTH, pixel_z = 64)
+    CHECK_EQ(z_only.pixel_z, 64)
+    CHECK_EQ(z_only.pixel_w, 0)
+
 /proc/test_appearance_invisibility()
     var/mutable_appearance/a = new
     a.invisibility = 31
@@ -60,6 +80,16 @@
 /proc/test_appearance_filters_outline()
     var/outline = filter(type = "outline", size = -2)
     CHECK_EQ(outline:size, -2)
+
+/proc/test_appearance_filters_animate_parallel()
+    var/obj/o = new
+    for(var/i = 1 to 2)
+        o.filters += filter(type = "blur")
+        animate(o, alpha = 0, time = 1, flags = ANIMATION_PARALLEL)
+        animate(o.filters[o.filters.len], size = 2, time = 1)
+        animate(size = 0, time = 1)
+    CHECK_EQ(length(o.filters), 2)
+    del o
 
 /proc/test_appearance_filters_offset()
     var/radial = filter(type = "radial_blur", size = 3, offset = 4)
@@ -118,4 +148,50 @@
     CHECK_EQ(m.filters[1]:size, 2)
     CHECK_EQ(m.filters["b"]:size, 2)
     del m
+
+/proc/test_appearance_filters_replace_type()
+    var/obj/o = new
+    o.filters += filter(type = "blur", name = "first", size = 1)
+    o.filters += filter(type = "motion_blur", name = "middle", x = 2, y = 1)
+    o.filters += filter(type = "outline", name = "last", size = 2, color = "#ffff00")
+    o.filters += filter(type = "rays", name = "middle", color = "#ff00ff")
+    CHECK_EQ(length(o.filters), 3)
+    var/middle_count = 0
+    var/first_ok = 0
+    var/last_ok = 0
+    for(var/i = 1 to length(o.filters))
+        var/f = o.filters[i]
+        if(f:name == "middle")
+            middle_count++
+            CHECK_EQ(f:type, "rays")
+        else if(f:name == "first")
+            first_ok += (f:type == "blur" && f:size == 1)
+        else if(f:name == "last")
+            last_ok += (f:type == "outline" && f:size == 2)
+    CHECK_EQ(middle_count, 1)
+    CHECK_EQ(first_ok, 1)
+    CHECK_EQ(last_ok, 1)
+    CHECK_EQ(o.filters["middle"]:type, "rays")
+    del o
+#endif
+
+#if DM_BUILD >= 1690
+/proc/test_appearance_filters_owner_delete()
+    var/obj/old = new
+    var/list/held = old.filters
+    held += filter(type = "blur", size = 5)
+    var/effect = held[1]
+    del old
+    var/obj/fresh = new
+    try
+        held += filter(type = "blur", size = 9)
+    catch
+    CHECK_EQ(length(fresh.filters), 0)
+    fresh.filters += filter(type = "blur", size = 4)
+    try
+        effect:size = 3
+    catch
+    CHECK_EQ(length(fresh.filters), 1)
+    CHECK_EQ(fresh.filters[1]:size, 4)
+    del fresh
 #endif

@@ -53,13 +53,13 @@
 #endif
 #if DM_BUILD >= 1689
     test("alist/pick", /proc/test_alist_pick, 2991929)
-    test("flow/pick/zero", /proc/test_flow_pick_zero, 2991804)
+    test("flow/pick/zero", /proc/test_flow_pick_zero, list(2152255, 2991804))
 #elif DM_BUILD >= 1648
     skip("alist/pick", "pick can crash before 516.1689", 2991929)
-    skip("flow/pick/zero", "invalid bytecode before 516.1689", 2991804)
+    skip("flow/pick/zero", "invalid bytecode before 516.1689", list(2152255, 2991804))
 #else
     unsupported("alist/pick", "requires 516", 2991929)
-    skip("flow/pick/zero", "invalid bytecode before 516.1689", 2991804)
+    skip("flow/pick/zero", "invalid bytecode before 516.1689", list(2152255, 2991804))
 #endif
 #if DM_BUILD >= 1690
     test("alist/locate", /proc/test_alist_locate, 2993176)

@@ -6,6 +6,7 @@
     test("types/reference", /proc/check_types_reference)
     test("types/lifecycle", /proc/check_types_lifecycle)
     test("calls/dispatch", /proc/check_calls_dispatch)
+    test("calls/ext/member_library", /proc/check_calls_ext_member_library, 63738)
     test("calls/arguments", /proc/check_calls_arguments)
     test("calls/pointer", /proc/check_calls_pointer)
     test("flow/exception/value", /proc/check_flow_exception_value)
@@ -150,6 +151,31 @@ var/nt_scope_value = "global"
     CHECK_EQ(call(a, /datum/sample/proc/identity)(), a)
     CHECK_EQ(call(/proc/sum_args)(2, 3, 4), 9)
     CHECK_EQ(usr, null)
+
+/datum/ext_lib_holder
+    var/lib = "nonexistent_dir_63738/missing_lib_63738"
+
+/proc/check_calls_ext_member_library()
+    var/datum/ext_lib_holder/holder = new
+    var/ext_lit = null
+    var/ext_mem = null
+    var/call_mem = null
+    try
+        call_ext("nonexistent_dir_63738/missing_lib_63738", "missing_export_63738")("hi")
+    catch(var/exception/e1)
+        ext_lit = trimtext(e1.name)
+    try
+        call_ext(holder.lib, "missing_export_63738")("hi")
+    catch(var/exception/e2)
+        ext_mem = trimtext(e2.name)
+    try
+        call(holder.lib, "missing_export_63738")("hi")
+    catch(var/exception/e3)
+        call_mem = trimtext(e3.name)
+    CHECK_EQ(istext(ext_lit), 1)
+    CHECK_EQ(ext_mem, ext_lit)
+    CHECK_EQ(findtextEx(ext_mem, "Safety violation:") == 1, 1)
+    CHECK_EQ(call_mem, "library call must use a constant library name or call_ext()")
 
 /proc/check_calls_arguments()
     var/datum/sample/s = new

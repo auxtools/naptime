@@ -1,22 +1,97 @@
 /proc/register_savefiles()
     test("savefile/directory", /proc/test_savefile_directory, 2986172)
     test("savefile/default", /proc/test_savefile_default, 2983319)
+    test("savefile/default/null_vs_missing", /proc/test_savefile_default_null_vs_missing, 2983319)
+    test("savefile/empty_string/plain", /proc/test_savefile_empty_string_plain, 2918495)
+    test("savefile/empty_string/assoc_key", /proc/test_savefile_empty_string_assoc_key, 2918495)
+    test("savefile/empty_string/assoc_value", /proc/test_savefile_empty_string_assoc_value, 2918495)
 #if DM_BUILD >= 1648
     test("savefile/alist/type", /proc/test_savefile_alist_type, 2968195)
     test("savefile/alist/numeric", /proc/test_savefile_alist_numeric, 2968195)
     test("savefile/alist/legacy", /proc/test_savefile_alist_legacy, 2968195)
+    test("savefile/alist/legacy_version", /proc/test_savefile_alist_legacy_version, 2968195)
 #else
     unsupported("savefile/alist/type", "requires 516", 2968195)
     unsupported("savefile/alist/numeric", "requires 516", 2968195)
     unsupported("savefile/alist/legacy", "requires 516", 2968195)
+    unsupported("savefile/alist/legacy_version", "requires 516", 2968195)
 #endif
     test("savefile/buffer", /proc/check_savefile_buffer)
     test("savefile/export", /proc/check_savefile_export)
     test("savefile/hooks", /proc/check_savefile_hooks)
+    test("savefile/refs/mutation_independence", /proc/check_savefile_refs_mutation_independence)
+    test("savefile/default/explicit_null", /proc/check_savefile_default_explicit_null)
 
 /datum/stored
     var/changed = "old"
     var/unchanged = "default"
+
+/datum/stored_nullable
+    var/changed = "old"
+    var/unchanged = "default"
+    var/cleared = "default"
+
+/proc/test_savefile_default_null_vs_missing()
+    var/savefile/file = new
+    var/datum/stored_nullable/source = new
+    source.changed = "new"
+    source.cleared = null
+    file["entry"] << source
+    file.cd = "/entry/.0"
+    var/list/before = file.dir.Copy()
+    CHECK_EQ(before.Find("unchanged"), 0)
+    CHECK_EQ(before.Find("cleared") > 0, 1)
+    CHECK_EQ(file["unchanged"], null)
+    CHECK_EQ(file["cleared"], null)
+    file.cd = "/"
+    var/datum/stored_nullable/result
+    file["entry"] >> result
+    CHECK_EQ(result.changed, "new")
+    CHECK_EQ(result.unchanged, "default")
+    CHECK_EQ(result.cleared, null)
+
+/datum/stored_empty_plain
+    var/list/items = list("")
+
+/datum/stored_empty_key
+    var/list/items = list("" = "sentinel")
+
+/datum/stored_empty_value
+    var/list/items = list("key" = "")
+
+/proc/test_savefile_empty_string_plain()
+    var/savefile/file = new
+    var/datum/stored_empty_plain/source = new
+    file["entry"] << source
+    var/datum/stored_empty_plain/result
+    file["entry"] >> result
+    CHECK_EQ(result.items.len, 1)
+    CHECK_EQ(istext(result.items[1]), 1)
+    CHECK_EQ(result.items[1], "")
+    CHECK_EQ(length(result.items[1]), 0)
+
+/proc/test_savefile_empty_string_assoc_key()
+    var/savefile/file = new
+    var/datum/stored_empty_key/source = new
+    file["entry"] << source
+    var/datum/stored_empty_key/result
+    file["entry"] >> result
+    CHECK_EQ(result.items.len, 1)
+    CHECK_EQ(istext(result.items[1]), 1)
+    CHECK_EQ(result.items[1], "")
+    CHECK_EQ(result.items[""], "sentinel")
+
+/proc/test_savefile_empty_string_assoc_value()
+    var/savefile/file = new
+    var/datum/stored_empty_value/source = new
+    file["entry"] << source
+    var/datum/stored_empty_value/result
+    file["entry"] >> result
+    CHECK_EQ(result.items.len, 1)
+    CHECK_EQ(result.items[1], "key")
+    CHECK_EQ(istext(result.items["key"]), 1)
+    CHECK_EQ(result.items["key"], "")
+    CHECK_EQ(length(result.items["key"]), 0)
 
 /proc/test_savefile_directory()
     var/savefile/file = new
@@ -65,6 +140,16 @@
     var/value
     file["items"] >> value
     CHECK_EQ(istype(value, /alist), 0)
+    CHECK_EQ(value["a"], 2)
+
+/proc/test_savefile_alist_legacy_version()
+    var/savefile/file = new
+    file.byond_version = 515
+    file["items"] << alist("a" = 2)
+    var/value
+    file["items"] >> value
+    CHECK_EQ(istype(value, /alist), 0)
+    CHECK_EQ(islist(value), 1)
     CHECK_EQ(value["a"], 2)
 #endif
 
@@ -120,3 +205,116 @@
     CHECK_EQ(copy.name, "original")
     CHECK_EQ(copy.seen, 123)
     CHECK_EQ(copy == s, 0)
+
+/datum/sf_cycle_root
+    var/label = "root_default"
+    var/datum/sf_cycle_child/left
+    var/datum/sf_cycle_child/right
+    var/list/list_a
+    var/list/list_b
+
+/datum/sf_cycle_child
+    var/label = "child_default"
+    var/datum/sf_cycle_root/parent
+
+/proc/check_sf_cycle_graph(datum/sf_cycle_root/restored, datum/sf_cycle_root/orig, list/orig_sub, tag)
+    CHECK_EQ(istype(restored, /datum/sf_cycle_root), 1)
+    CHECK_EQ(restored == orig, 0)
+    CHECK_EQ(restored.left == orig.left, 0)
+    CHECK_EQ(restored.left == restored.right, 1)
+    CHECK_EQ(restored.left.parent == restored, 1)
+    CHECK_EQ(restored.list_a == restored.list_b, 1)
+    CHECK_EQ(restored.list_a == orig_sub, 0)
+    CHECK_EQ(restored.label, "root_saved")
+    CHECK_EQ(restored.left.label, "child_saved")
+    CHECK_EQ(restored.list_a[1], "elem_saved")
+    restored.left.label = "child_[tag]"
+    CHECK_EQ(restored.right.label, "child_[tag]")
+    restored.label = "root_[tag]"
+    CHECK_EQ(restored.left.parent.label, "root_[tag]")
+    restored.list_a[1] = "elem_[tag]"
+    CHECK_EQ(restored.list_b[1], "elem_[tag]")
+    CHECK_EQ(orig.label, "root_after_save")
+    CHECK_EQ(orig.left.label, "child_after_save")
+    CHECK_EQ(orig_sub[1], "elem_after_save")
+
+/proc/check_savefile_refs_mutation_independence()
+    var/datum/sf_cycle_root/orig = new
+    var/datum/sf_cycle_child/child = new
+    var/list/orig_sub = list("elem_saved", 2)
+    orig.label = "root_saved"
+    child.label = "child_saved"
+    orig.left = child
+    orig.right = child
+    child.parent = orig
+    orig.list_a = orig_sub
+    orig.list_b = orig_sub
+
+    var/savefile/f = new
+    f["graph"] << orig
+
+    orig.label = "root_after_save"
+    child.label = "child_after_save"
+    orig_sub[1] = "elem_after_save"
+
+    var/datum/sf_cycle_root/r1
+    var/datum/sf_cycle_root/r2
+    f["graph"] >> r1
+    f["graph"] >> r2
+
+    check_sf_cycle_graph(r1, orig, orig_sub, "r1")
+    check_sf_cycle_graph(r2, orig, orig_sub, "r2")
+    CHECK_EQ(r1 == r2, 0)
+    CHECK_EQ(r1.left == r2.left, 0)
+    CHECK_EQ(r1.label, "root_r1")
+    CHECK_EQ(r1.left.label, "child_r1")
+
+    del r2.left
+    del r2
+    del r1.left
+    del r1
+    del child
+    del orig
+
+/datum/sf_nonnull_defaults
+    var/text_field = "keep_me"
+    var/num_field = 42
+    var/untouched = "still_here"
+
+/proc/check_savefile_default_explicit_null()
+    var/datum/sf_nonnull_defaults/nulled = new
+    nulled.text_field = null
+    nulled.num_field = null
+    var/datum/sf_nonnull_defaults/omitted = new
+
+    var/savefile/f = new
+    f["nulled"] << nulled
+    f["omitted"] << omitted
+
+    var/datum/sf_nonnull_defaults/r_nulled
+    var/datum/sf_nonnull_defaults/r_omitted
+    f["nulled"] >> r_nulled
+    f["omitted"] >> r_omitted
+
+    CHECK_EQ(isnull(r_nulled.text_field), 1)
+    CHECK_EQ(isnull(r_nulled.num_field), 1)
+    CHECK_EQ(r_nulled.untouched, "still_here")
+
+    CHECK_EQ(r_omitted.text_field, "keep_me")
+    CHECK_EQ(r_omitted.num_field, 42)
+    CHECK_EQ(r_omitted.untouched, "still_here")
+
+    var/exported = f.ExportText("/")
+    var/savefile/f_text = new
+    f_text.ImportText("/", exported)
+    var/datum/sf_nonnull_defaults/t_nulled
+    var/datum/sf_nonnull_defaults/t_omitted
+    f_text["nulled"] >> t_nulled
+    f_text["omitted"] >> t_omitted
+
+    CHECK_EQ(isnull(t_nulled.text_field), 1)
+    CHECK_EQ(isnull(t_nulled.num_field), 1)
+    CHECK_EQ(t_nulled.untouched, "still_here")
+    CHECK_EQ(t_omitted.text_field, "keep_me")
+    CHECK_EQ(t_omitted.num_field, 42)
+    CHECK_EQ(t_omitted.untouched, "still_here")

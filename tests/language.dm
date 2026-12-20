@@ -87,9 +87,9 @@
     skip("flow/labels/outer", "label rejected on 516.1690 and 516.1691", list(2993676, 2993697))
 #endif
 #if DM_BUILD >= 1646
-    test("flow/sleep/large", /proc/test_flow_sleep_large)
+    test("flow/sleep/large", /proc/test_flow_sleep_large, 2950020)
 #else
-    skip("flow/sleep/large", "unsafe delay before 515.1646")
+    skip("flow/sleep/large", "unsafe delay before 515.1646", 2950020)
 #endif
 #if DM_BUILD != 1691
     test("assignment/safe/right_call", /proc/test_assignment_safe_right_call, 2993171)

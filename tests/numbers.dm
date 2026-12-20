@@ -1,5 +1,5 @@
 /proc/register_numbers()
-    test("math/range/minmax_null", /proc/test_fl_minmax_null, 2983357)
+    test("math/range/minmax_null", /proc/test_fl_minmax_null, list(2816779, 2983357))
     test("math/matrix/equality", /proc/test_math_matrix_equality, 2984326)
     test("math/matrix/equality_fields", /proc/test_math_matrix_equality_fields, 2984326)
     test("math/literals/large", /proc/test_math_literals_large)
@@ -10,6 +10,7 @@
     test("math/lerp/vector", /proc/test_math_lerp_vector)
     test("vector/text", /proc/test_vector_text, 2958948)
     test("vector/write", /proc/test_vector_write, 2973464)
+    test("vector/write_compound", /proc/test_vector_write_compound, 2973464)
 #else
     unsupported("math/sign", "requires 516")
     unsupported("math/lerp/number", "requires 516")
@@ -17,6 +18,7 @@
     unsupported("math/lerp/vector", "requires 516")
     unsupported("vector/text", "requires 516", 2958948)
     unsupported("vector/write", "requires 516", 2973464)
+    unsupported("vector/write_compound", "requires 516", 2973464)
 #endif
     test("math/infinity/constant", /proc/test_math_inf_constant, 2983298)
 #if DM_VERSION != 516 || DM_BUILD != 1670
@@ -33,6 +35,13 @@
 #endif
     test("math/color/clamp", /proc/test_math_color_clamp, 2966117)
     test("math/color/hcy", /proc/test_math_color_hcy, 2966117)
+    test("math/color/matrix_compile_alpha", /proc/test_math_color_matrix_compile_alpha, 2025680)
+#if DM_VERSION != 516 || DM_BUILD != 1670
+    test("math/color/ambiguous_hue", /proc/test_math_color_ambiguous_hue, 2661447)
+#else
+    skip("math/color/ambiguous_hue", "non-constant isnan() fails or crashes on 516.1670", 2661447)
+#endif
+    test("math/literals/large_member", /proc/test_math_literals_large_member, 2945052)
     test("math/rounding", /proc/check_math_rounding)
     test("math/range", /proc/check_math_range)
     test("math/powers", /proc/check_math_powers)
@@ -41,6 +50,7 @@
     test("math/random/seed", /proc/check_math_random_seed)
     test("math/random/hash", /proc/check_math_random_hash)
     test("operators/arithmetic", /proc/check_operators_arithmetic)
+    test("operators/arithmetic/divide_null_runtime", /proc/test_operators_divide_null_runtime, 2983436)
     test("operators/bits", /proc/check_operators_bits)
     test("operators/truth", /proc/check_operators_truth)
     test("math/color/channels", /proc/check_math_color_channels)
@@ -135,6 +145,40 @@
     CHECK_EQ(v.x, 1)
     CHECK_EQ(v.y, 2)
     CHECK_EQ(v.z, 9)
+
+/datum/nt_vector_holder
+    var/vector/velocity
+
+    New()
+        velocity = vector(1, 1, 1)
+
+    proc/add_z(vector/other)
+        CHECK_CALL(src.velocity.z += other.z)
+
+/proc/test_vector_write_compound()
+    var/vector/v = vector(1, 1, 1)
+    v.x += 1
+    CHECK_EQ(v.x, 2)
+    CHECK_EQ(v.y, 1)
+    CHECK_EQ(v.z, 1)
+    v.y += 2
+    CHECK_EQ(v.x, 2)
+    CHECK_EQ(v.y, 3)
+    CHECK_EQ(v.z, 1)
+    CHECK_CALL(v.z += 3)
+    CHECK_EQ(v.x, 2)
+    CHECK_EQ(v.y, 3)
+    CHECK_EQ(v.z, 4)
+    var/datum/nt_vector_holder/body = new
+    var/vector/other = vector(0, 0, 10)
+    body.add_z(other)
+    CHECK_EQ(body.velocity.x, 1)
+    CHECK_EQ(body.velocity.y, 1)
+    CHECK_EQ(body.velocity.z, 11)
+    CHECK_EQ(other.x, 0)
+    CHECK_EQ(other.y, 0)
+    CHECK_EQ(other.z, 10)
+    del body
 #endif
 
 /proc/test_math_inf_constant()
@@ -170,8 +214,57 @@
 
 /proc/test_math_color_hcy()
     var/space = COLORSPACE_HCY
+    CHECK_EQ(rgb(30, 50, 150, space = space), rgb(30, 50, 100, space = space))
+    CHECK_EQ(rgb(30, 50, -1, space = space), rgb(30, 50, 0, space = space))
     CHECK_EQ(rgb(30, 150, 50, space = space), rgb(30, 100, 50, space = space))
     CHECK_EQ(rgb(30, -1, 50, space = space), rgb(30, 0, 50, space = space))
+
+/obj/nt_color_matrix_compile
+    color = list(null, null, null, null, "#333")
+
+/proc/test_math_color_matrix_compile_alpha()
+    var/obj/nt_color_matrix_compile/compiled = new
+    var/obj/runtime = new
+    runtime.color = list(null, null, null, null, "#333")
+    var/list/ct = compiled.color
+    var/list/rt = runtime.color
+    CHECK_EQ(islist(ct), 1)
+    CHECK_EQ(ct.len, 20)
+    CHECK_EQ(rt.len, 20)
+    CHECK_EQ(ct[20], 0)
+    CHECK_EQ(ct ~= rt, 1)
+    del compiled
+    del runtime
+
+#if DM_VERSION != 516 || DM_BUILD != 1670
+/proc/test_math_color_ambiguous_hue()
+    for(var/space in list(COLORSPACE_HSV, COLORSPACE_HSL, COLORSPACE_HCY))
+        var/list/white = rgb2num("#ffffff", space)
+        CHECK_EQ(isnan(white[1]), 0)
+        CHECK_EQ(white[1], 0)
+        CHECK_EQ(white[2], 0)
+        CHECK_EQ(white[3], 100)
+        var/list/black = rgb2num("#000000", space)
+        CHECK_EQ(isnan(black[1]), 0)
+        CHECK_EQ(black[1], 0)
+        CHECK_EQ(black[2], 0)
+        CHECK_EQ(black[3], 0)
+        var/list/gray = rgb2num("#808080", space)
+        CHECK_EQ(isnan(gray[1]), 0)
+        CHECK_EQ(gray[1], 0)
+        CHECK_EQ(gray[2], 0)
+#endif
+
+/obj/nt_large_literal_member
+    var/as_float = 6000000000000.0
+    var/as_int = 6000000000000
+
+/proc/test_math_literals_large_member()
+    var/obj/nt_large_literal_member/holder = new
+    CHECK_EQ(holder.as_int, holder.as_float)
+    CHECK_EQ(holder.as_int > 2 ** 31, 1)
+    CHECK_EQ(holder.as_float > 2 ** 31, 1)
+    del holder
 
 /proc/test_fl_minmax_null()
     CHECK_EQ(min(0, null), DM_VERSION == 515 ? null : 0)
@@ -244,6 +337,20 @@
     CHECK_EQ(noise_hash(list(1, 5, -2)), value)
     CHECK_EQ(value >= 0 && value < 1, 1)
     CHECK_EQ(noise_hash(1, 5, -2), value)
+
+/proc/nt_divide_runtime(dividend, divisor)
+    return dividend / divisor
+
+/proc/test_operators_divide_null_runtime()
+    CHECK_EQ(nt_divide_runtime(10, 2), 5)
+    var/result
+    var/error_name
+    try
+        result = nt_divide_runtime(10, null)
+    catch(var/exception/e)
+        error_name = trimtext(e.name)
+    CHECK_EQ(error_name, "Undefined operation: 10 / null")
+    CHECK_EQ(isnull(result), 1)
 
 /proc/check_operators_arithmetic()
     var/n = 7
