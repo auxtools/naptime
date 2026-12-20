@@ -22,7 +22,7 @@
 
 /world/New()
     nt_start()
-    test("modes/pixel/turf_contents", /proc/test_pixel_turf_contents)
+    test("modes/pixel/turf_contents", /proc/test_pixel_turf_contents, 1372784)
     test("modes/pixel/slide_and_bounds", /proc/test_pixel_slide_and_bounds)
     test("modes/pixel/map_edge", /proc/test_pixel_map_edge, 2983992)
     test("modes/pixel/tile_mover", /proc/test_pixel_tile_mover)

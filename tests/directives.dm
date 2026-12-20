@@ -4,9 +4,9 @@
     test("compiler/pragma/warnings", /proc/check_compiler_pragma_warnings)
     test("compiler/pragma/multiple", /proc/check_compiler_pragma_multiple)
 #if DM_BUILD >= 1648
-    test("compiler/pragma/compatibility", /proc/check_compiler_pragma_compatibility)
+    test("compiler/pragma/compatibility", /proc/check_compiler_pragma_compatibility, 2864591)
 #else
-    unsupported("compiler/pragma/compatibility", "requires 516.1648")
+    unsupported("compiler/pragma/compatibility", "requires 516.1648", 2864591)
 #endif
     test("compiler/comments", /proc/check_compiler_comments)
 

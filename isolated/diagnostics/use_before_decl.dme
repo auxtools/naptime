@@ -1,0 +1,4 @@
+/proc/use_early()
+    x = 1
+    var/x
+    return x

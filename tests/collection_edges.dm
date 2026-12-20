@@ -8,10 +8,11 @@
     test("lists/mutate/remove_edges", /proc/ce_lists_mutate_remove_edges)
     test("lists/mutate/swap_assoc", /proc/ce_lists_mutate_swap_assoc)
     test("lists/mutate/resize_assoc", /proc/ce_lists_mutate_resize_assoc)
-    test("lists/copy/nested", /proc/ce_lists_copy_nested)
+    test("lists/mutate/resize_large", /proc/ce_lists_mutate_resize_large, 78062)
+    test("lists/copy/nested", /proc/ce_lists_copy_nested, 2862757)
     test("lists/associations/edges", /proc/ce_lists_associations_edges)
     test("lists/operators/inplace", /proc/ce_lists_operators_inplace)
-    test("lists/equivalence/shallow", /proc/ce_lists_equivalence_shallow)
+    test("lists/equivalence/shallow", /proc/ce_lists_equivalence_shallow, 2832775)
     test("lists/create/modified_arglist", /proc/ce_lists_create_modified_arglist)
     test("lists/params/edges", /proc/ce_lists_params_edges)
 #if DM_BUILD >= 1648
@@ -46,6 +47,12 @@
 #endif
     test("lists/special/islist", /proc/ce_lists_special_islist)
     test("lists/special/vars", /proc/ce_lists_special_vars)
+    test("lists/special/vars_intersect", /proc/ce_lists_special_vars_intersect, 2883595)
+    test("lists/special/invalid_var_read", /proc/ce_lists_special_invalid_var_read, 2798257)
+    test("lists/special/locate_ref", /proc/ce_lists_special_locate_ref, 2581462)
+    test("lists/special/locate_ref_vars", /proc/ce_lists_special_locate_ref_vars, 2581462)
+    test("lists/safe_list_mutations", /proc/ce_lists_safe_mutations, 2672736)
+    test("lists/chain/keyed_member", /proc/ce_lists_chain_keyed_member, 2661309)
     test("lists/special/contents", /proc/ce_lists_special_contents)
     test("lists/special/overlays", /proc/ce_lists_special_overlays)
     test("lists/special/vis_contents", /proc/ce_lists_special_vis_contents)
@@ -55,7 +62,7 @@
     test("savefile/eof/buffers", /proc/ce_savefile_eof_buffers)
     test("savefile/refs/graphs", /proc/ce_savefile_refs_graphs)
     test("savefile/nested/savefile", /proc/ce_savefile_nested_savefile)
-    test("savefile/hooks/serialization", /proc/ce_savefile_hooks_serialization)
+    test("savefile/hooks/serialization", /proc/ce_savefile_hooks_serialization, 1878028)
     test("savefile/export/subtrees", /proc/ce_savefile_export_subtrees)
     test("savefile/locks/memory", /proc/ce_savefile_locks_memory)
 
@@ -68,6 +75,13 @@
 
 /datum/ce_item/sub
     var/extra = "sub_default"
+
+/datum/ce_cat
+    var/list/items
+
+/datum/ce_cat/New()
+    ..()
+    items = list("meow" = list())
 
 /datum/ce_node
     var/name = ""
@@ -756,6 +770,112 @@
             found_label = v
     CHECK_EQ(found_label, "via_vars")
 #endif
+
+/proc/ce_lists_special_vars_intersect()
+    var/datum/ce_item/d = new
+    d.label = "filtered_val"
+    var/list/filtered = d.vars & list("label")
+    CHECK_EQ(filtered.len, 1)
+    CHECK_EQ(filtered[1], "label")
+    CHECK_EQ(filtered["label"], "filtered_val")
+
+/proc/ce_lists_special_invalid_var_read()
+    var/obj/typed = list("icon" = "kept")
+    var/dot_err
+    try
+        var/unused1 = typed.icon
+        unused1 = unused1
+    catch(var/exception/e1)
+        dot_err = trimtext(e1.name)
+    CHECK_EQ(istext(dot_err) && length(dot_err) > 0, 1)
+    var/list/plain = list("icon_state" = "ok")
+    CHECK_EQ(plain["icon_state"], "ok")
+    var/colon_err
+    try
+        var/unused2 = plain:icon_state
+        unused2 = unused2
+    catch(var/exception/e2)
+        colon_err = trimtext(e2.name)
+    CHECK_EQ(istext(colon_err) && length(colon_err) > 0, 1)
+
+/proc/ce_lists_special_locate_ref()
+    var/list/plain = list("ctrl")
+    var/list/plain_ref = locate("\ref[plain]")
+    CHECK_EQ(islist(plain_ref), 1)
+    CHECK_EQ(plain_ref[1], "ctrl")
+    var/turf/t = locate(1, 1, 1)
+    var/list/c_ref = locate("\ref[t.contents]")
+    CHECK_EQ(islist(c_ref), 1)
+    var/obj/ce_actor/probe = new(t)
+    CHECK_EQ(probe in c_ref, 1)
+    del probe
+    var/obj/ce_actor/host = new
+    host.overlays += "ov_marker"
+    var/list/o_ref = locate("\ref[host.overlays]")
+    CHECK_EQ(islist(o_ref), 1)
+    CHECK_EQ(o_ref.len, 1)
+    del host
+
+/proc/ce_lists_special_locate_ref_vars()
+    var/turf/t = locate(1, 1, 1)
+    var/prev_name = t.name
+    t.name = "locate_ref_vars_sentinel"
+    var/list/v_ref = locate("\ref[t.vars]")
+    var/is_list = islist(v_ref)
+    var/got_name = is_list ? v_ref["name"] : null
+    t.name = prev_name
+    CHECK_EQ(is_list, 1)
+    CHECK_EQ(got_name, "locate_ref_vars_sentinel")
+
+/proc/ce_lists_safe_mutations()
+    var/list/live = list("a", "b", "c")
+    var/list/absent
+    CHECK_EQ(live?.Find("b"), 2)
+    CHECK_EQ(absent?.Find("b"), null)
+    live?.Remove("b")
+    absent?.Remove("b")
+    CHECK_EQ(live.Join(","), "a,c")
+    live?.Cut()
+    absent?.Cut()
+    CHECK_EQ(live.len, 0)
+    live = list(1, 2)
+    live?.len = 0
+    absent?.len = 0
+    CHECK_EQ(live.len, 0)
+    CHECK_EQ(absent, null)
+
+/proc/ce_lists_chain_keyed_member()
+    var/list/holder = list("cat" = new /datum/ce_cat)
+    holder["cat"].items["meow"] += "mew"
+    CHECK_EQ(istype(holder["cat"], /datum/ce_cat), 1)
+    var/list/meow = holder["cat"].items["meow"]
+    CHECK_EQ(meow.len, 1)
+    CHECK_EQ(meow[1], "mew")
+    holder["cat"].items["other"] = "mow"
+    CHECK_EQ(holder["cat"].items["other"], "mow")
+    CHECK_EQ(meow.len, 1)
+    holder["cat"]:items["meow"] += "purr"
+    CHECK_EQ(meow.len, 2)
+    CHECK_EQ(meow[2], "purr")
+    holder["cat"]?.items["safe"] = 7
+    CHECK_EQ(holder["cat"].items["safe"], 7)
+    var/list/empty_holder = list("cat" = null)
+    empty_holder["cat"]?.items["safe"] = 9
+    CHECK_EQ(empty_holder["cat"], null)
+
+/proc/ce_lists_mutate_resize_large()
+    var/list/a = new(65536)
+    CHECK_EQ(a.len, 65536)
+    a.len = 65537
+    CHECK_EQ(a.len, 65537)
+    a.Cut()
+    var/list/b = new(65535)
+    CHECK_EQ(b.len, 65535)
+    ++b.len
+    CHECK_EQ(b.len, 65536)
+    ++b.len
+    CHECK_EQ(b.len, 65537)
+    b.Cut()
 
 /proc/ce_lists_special_contents()
     var/obj/ce_actor/box1 = new

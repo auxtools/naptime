@@ -51,7 +51,7 @@
     test("math/random/hash", /proc/check_math_random_hash)
     test("operators/arithmetic", /proc/check_operators_arithmetic)
     test("operators/arithmetic/divide_null_runtime", /proc/test_operators_divide_null_runtime, 2983436)
-    test("operators/bits", /proc/check_operators_bits)
+    test("operators/bits", /proc/check_operators_bits, 1971358)
     test("operators/truth", /proc/check_operators_truth)
     test("math/color/channels", /proc/check_math_color_channels)
     test("math/color/gradient", /proc/check_math_color_gradient)

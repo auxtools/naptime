@@ -82,9 +82,31 @@ probe() {
                 if grep -Fq '0 errors, 0 warnings' log; then result=XPASS
                 elif grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL; fi
             fi ;;
-        path_operator|indent|builtin_type)
+        path_operator|indent|indent_control|for_dot_newline|builtin_type)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
             elif [[ $status == 255 ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XPASS; fi ;;
+        div_space|div_var)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
+                if ((number < first)); then result=XPASS; else result=PASS; fi
+            elif [[ $status == 255 ]] && ((number < first)) && grep -Fxq "$1.dme:$expected" log; then
+                result=XFAIL
+            fi ;;
+        macro_chain)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
+                result=XPASS
+            elif [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '4 errors, 0 warnings' log; then
+                result=XFAIL
+            fi ;;
+        dup_local_new|dup_loop_new)
+            if [[ $status == 255 ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fq ': previous definition' log && grep -Fq '2 errors, 0 warnings' log; then
+                result=PASS
+            fi ;;
+        use_before_decl)
+            if [[ ( $status == 255 || $status == 1 ) && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fxq 'error: invalid variable' log && grep -Fq '1 error, 2 warnings' log; then
+                result=PASS
+            fi ;;
         scope_chain|loop_label|macro_astype|macro_astype_dot|macro_space|xref|static_initial)
             local expect_error=1
             if [[ $1 == loop_label && ( $number -lt 1690 || $number -ge 1693 ) ]]; then expect_error=0; fi
@@ -105,8 +127,8 @@ probe() {
                     result=XFAIL
                 fi
             fi ;;
-        css)
-            if [[ $status == 0 && -s css.dmb ]] && grep -Fq "0 errors, 0 warnings" log; then result=PASS; fi ;;
+        css|io_no_parent|call_string)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=PASS; fi ;;
         executor)
             if [[ $status == 0 && -s executor.dmb ]] && IFS= read -r header < executor.dmb && [[ $header == "$expected" ]]; then result=PASS; fi ;;
         warning)
@@ -148,12 +170,12 @@ probe locked 1637 '' 2955753
 probe inode 1689 '' 2991326
 probe executor 1637 '#!/usr/bin/env DreamDaemon'
 probe warning 1637 '1:warning: #warn naptime'
-probe directive 1637 '1:error: #error naptime'
+probe directive 1637 '1:error: #error naptime' 1104190
 probe pragma 1637 '3:error (new_name): lentext:'
 probe implied 1648 '2:error: __IMPLIED_TYPE__: __IMPLIED_TYPE__ macro cannot be used here'
 probe optimize 1690 '1:error: expected on or off'
 probe final 1637 '4:error: n: override not allowed'
-probe parent 1639 ''
+probe parent 1639 '' 2926432
 probe initial 1644 '6:error: a.result: cannot use initial() with a proc' 2946444
 probe cross 1638 '2:error: a.Cross: undefined proc'
 probe loc 1643 '2:error: returna.loc: undefined var'
@@ -162,7 +184,7 @@ probe divide 1673 '1:error: null: attempted division by zero' 2983436
 probe gradient 1637 '2:error: gradient: expected 2 or more arguments (found 1)' 2818405
 probe void 1682 '5:error: missing expression' 2987326
 probe cli 1682 'DreamMaker [options]' 2987788
-probe css 1637 ''
+probe css 1637 '' 2611253
 probe page 1681 'page.dms:1:error: near ;: invalid color value' 2986678
 probe style 1681 'style.dme:1:error: near ;: invalid color value' 2986678
 probe pragma_ignore 1637 '7:warning (unused_var): warned_var:'
@@ -185,4 +207,22 @@ probe macro_astype 1648 '5:error: unrecognized token: ?.' 2988673
 probe macro_astype_dot 1648 '5:error: .: expected end of statement' 2988673
 probe duplicate_def 1683 '5:error: final: previous definition' 2983339
 probe css_unit 1681 "css_unit.dme:1:error: near 1500ms: invalid number: '1500ms'" 2986950
+probe div_space 1690 "2:error: 10: missing comma ',' or right-paren ')'" 2993172
+probe div_var 1690 '5:error: div_h.wait/div_g: undefined var' 2993172
+probe for_dot_newline 1637 '5:error' 2935930
+probe indent_control 1637 '6:error' 2970135
+probe macro_chain 1637 "6:error: _END: missing comma ',' or right-paren ')'" 2976632
+probe path_cross_root 1637 '4:error: return/mob/living.proc/cross_root_target: undefined type path' 2965208
+probe self_scope 1637 '3:error: type::stuff:  compile failed (possible infinite cross-reference loop)' 2895330
+probe call_string 1637 '' '2381958 2342785'
+probe parent_value 1637 '2:error: ..: .. is not a var' 2131278
+probe parent_cycle 1637 '2:error: /atom: invalid parent type' '92016 2294488 2382095 2473422'
+probe use_before_decl 1637 '2:warning (var_before_def): x: use of x precedes its definition' 2016783
+probe empty_for_comma 1637 '2:error: for: malformed for statement' 2374768
+probe io_no_parent 1637 '' 2911625
+probe switch_after_else 1637 '8:error: +=: expected "if" or "else"' 2876217
+probe dup_local_new 1637 '3:error: a: duplicate definition' 2856516
+probe dup_loop_new 1637 '3:error: b: duplicate definition' 2856516
+probe include_missing_nl 1637 '1:error: unable to open "nonexistent_local_target.dm".' 2887169
+probe include_missing_eof 1637 '1:error: unable to open "nonexistent_local_target.dm".' 2887169
 finish_checks

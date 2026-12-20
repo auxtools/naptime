@@ -10,7 +10,9 @@ from ci import report
 
 GENERATED = {
     "compiler/limits/locals": ("variables.dm", 512),
+    "compiler/limits/overrides_initial": ("variables.dm", 300),
     "compiler/limits/static": ("statics.dm", 512),
+    "compiler/limits/globals": ("globals.dm", 512),
     "compiler/macro/stringify": ("large.dm", 1),
 }
 

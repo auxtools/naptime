@@ -8,7 +8,7 @@
     test("perception/verbs/arguments", /proc/test_perception_verb_arguments)
     test("perception/verbs/context", /proc/test_perception_verb_context)
     test("perception/verbs/return_slot", /proc/test_perception_verb_return)
-    test("perception/text/icon_macro", /proc/test_perception_icon_macro)
+    test("perception/text/icon_macro", /proc/test_perception_icon_macro, 80935)
 
 /area/perception_dark
     luminosity = 0

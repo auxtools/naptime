@@ -5,6 +5,7 @@
 #endif
 #if DM_BUILD >= 1690
 #include "statics.dm"
+#include "globals.dm"
 #endif
 #if DM_BUILD >= 1686
 #include "types.dm"
@@ -16,21 +17,25 @@
 /world/New()
     nt_start()
 #if DM_BUILD >= 1686
-    test("compiler/limits/prototypes", /proc/check_types, 2989802)
+    test("compiler/limits/prototypes", /proc/check_types, list(2691359, 2989802))
 #else
-    skip("compiler/limits/prototypes", "startup can hang before 516.1686", 2989802)
+    skip("compiler/limits/prototypes", "startup can hang before 516.1686", list(2691359, 2989802))
 #endif
 #if DM_BUILD >= 1689
-    test("compiler/limits/locals", /proc/check_locals, 2991568)
+    test("compiler/limits/locals", /proc/check_locals, list(2691359, 2991568))
     test("compiler/limits/overrides", /proc/check_overrides, 2992603)
+    test("compiler/limits/overrides_initial", /proc/check_overrides_initial, 2992603)
 #else
-    skip("compiler/limits/locals", "invalid variable IDs before 516.1689", 2991568)
+    skip("compiler/limits/locals", "invalid variable IDs before 516.1689", list(2691359, 2991568))
     skip("compiler/limits/overrides", "invalid variable IDs before 516.1689", 2992603)
+    skip("compiler/limits/overrides_initial", "invalid variable IDs before 516.1689", 2992603)
 #endif
 #if DM_BUILD >= 1690
     test("compiler/limits/static", /proc/check_statics, 2993156)
+    test("compiler/limits/globals", /proc/check_globals, 2993156)
 #else
     skip("compiler/limits/static", "invalid static IDs before 516.1690", 2993156)
+    skip("compiler/limits/globals", "invalid global IDs before 516.1690", 2993156)
 #endif
     finish()
     del(world)

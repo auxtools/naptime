@@ -1,0 +1,27 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    return null
+
+/obj/utf8_cyrillic_named
+    name = "Привет"
+
+/obj/utf8_ascii_named
+    name = "Hello"
+
+/world/New()
+    nt_start()
+    test("world/startup/utf8_name", /proc/check_world_startup_utf8_name, 2665688)
+    finish()
+    del(world)
+
+/proc/check_world_startup_utf8_name()
+    var/obj/utf8_cyrillic_named/c = new
+    var/obj/utf8_ascii_named/a = new
+    var/expected = ascii2text(1055) + ascii2text(1088) + ascii2text(1080) + ascii2text(1074) + ascii2text(1077) + ascii2text(1090)
+    CHECK_EQ(c.name, expected)
+    CHECK_EQ(a.name, "Hello")
+    del c
+    del a

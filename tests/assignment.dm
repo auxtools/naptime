@@ -3351,7 +3351,28 @@ var/obj/fld_item/fld_gitem
     CHECK_EQ(na, null)
 #endif
 
+/datum/fld_safe_plain
+    var/x = 1
+
+/proc/fld_stmt_safe_or_null(datum/fld_safe_plain/a)
+    a?.x ||= 10
+
+/proc/fld_stmt_safe_and_null(datum/fld_safe_plain/a)
+    a?.x &&= 10
+
+/proc/fld_test_safe_custom_or_null()
+    var/datum/fld_safe_plain/a = null
+    CHECK_CALL(fld_stmt_safe_or_null(a))
+    CHECK_EQ(a, null)
+
+/proc/fld_test_safe_custom_and_null()
+    var/datum/fld_safe_plain/a = null
+    CHECK_CALL(fld_stmt_safe_and_null(a))
+    CHECK_EQ(a, null)
+
 /proc/register_assignment()
+    test("assignment/safe_custom_logical/null_or", /proc/fld_test_safe_custom_or_null, 2983416)
+    test("assignment/safe_custom_logical/null_and", /proc/fld_test_safe_custom_and_null, 2983416)
     test("assignment/builtin/name_or", /proc/fld_test_cached_builtin_name_or, 2993743)
     test("assignment/builtin/name_or_bare", /proc/fld_test_cached_builtin_name_or_bare)
     test("assignment/builtin/name_and", /proc/fld_test_cached_builtin_name_and, 2993743)
@@ -3378,7 +3399,7 @@ var/obj/fld_item/fld_gitem
     test("assignment/nested_ordinary_logical", /proc/fld_test_nested_ordinary_logical)
     test("assignment/nested_safe_logical", /proc/fld_test_nested_safe_logical)
     test("assignment/plain_and_assign_into", /proc/fld_test_plain_and_assign_into)
-    test("assignment/compound_arith_fields", /proc/fld_test_compound_arith_fields)
+    test("assignment/compound_arith_fields", /proc/fld_test_compound_arith_fields, 2375652)
     test("assignment/compound_bitwise_fields", /proc/fld_test_compound_bitwise_fields)
     test("assignment/unary_fields", /proc/fld_test_unary_fields)
     test("assignment/rhs/static_const_scoped", /proc/fld_test_rhs_static_const_scoped)

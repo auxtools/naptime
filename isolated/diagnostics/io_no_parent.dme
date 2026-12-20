@@ -1,0 +1,9 @@
+/world/proc/operator<<(out, target)
+    if(out == "skip")
+        return
+    ..()
+
+/world/proc/operator>>(out, target)
+    if(out == "skip")
+        return
+    ..()

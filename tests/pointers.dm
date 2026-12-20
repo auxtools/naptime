@@ -3894,9 +3894,9 @@ var/ptr_global_b = 0
     UPDATE_TEST("pointers/safe/list_updates", /proc/ptr_case_safe_list_updates)
     UPDATE_TEST("pointers/safe/call_deref", /proc/ptr_case_safe_call_deref)
     UPDATE_TEST("pointers/safe/nested_updates", /proc/ptr_case_safe_nested_updates)
-    SAFE_TEST("pointers/safe/dot_pre_inc_dec", /proc/ptr_case_safe_dot_pre_inc_dec)
-    SAFE_TEST("pointers/safe/dot_post_inc_dec", /proc/ptr_case_safe_dot_post_inc_dec)
-    SAFE_TEST("pointers/safe/colon_inc_dec", /proc/ptr_case_safe_colon_inc_dec)
+    SAFE_TEST("pointers/safe/dot_pre_inc_dec", /proc/ptr_case_safe_dot_pre_inc_dec, 2375652)
+    SAFE_TEST("pointers/safe/dot_post_inc_dec", /proc/ptr_case_safe_dot_post_inc_dec, 2375652)
+    SAFE_TEST("pointers/safe/colon_inc_dec", /proc/ptr_case_safe_colon_inc_dec, 2375652)
     SAFE_TEST("pointers/safe/index_inc_dec", /proc/ptr_case_safe_index_inc_dec)
 #ifdef HAS_SAFE_UPDATES
     test("pointers/safe/inc_deref", /proc/ptr_case_safe_inc_deref, 2993698)

@@ -1,0 +1,59 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    if(id == "peer/shutdown/default")
+        return list(\
+            "reason != \"fallback\" expected 1 got 0",\
+            "reason != \"fallback\" expected 1 got 0")
+    return null
+
+/world/New()
+    if(world.params["child"])
+        sleep(30)
+        if(world.params["marker"])
+            text2file("fallback", world.params["marker"])
+        del(world)
+        return
+    nt_start()
+    if(world.byond_version == 516 && world.byond_build == 1678)
+        skip("peer/shutdown/default", "startup crash on 516.1678", 2853789)
+    else
+        if(!world.params["list"])
+            sleep(2)
+        test("peer/shutdown/default", /proc/check_peer_shutdown_default, 2853789)
+    finish()
+    del(world)
+
+/world/Topic(topic, address, master, keys)
+    if(!world.params["child"])
+        return ..()
+    if(topic == "hold")
+        return "holding"
+    if(topic == "Del")
+        return ..()
+    return ..()
+
+/proc/check_peer_shutdown_mode(explicit_zero, suffix)
+    var/marker = "shut-[world.process]-[suffix].txt"
+    if(fexists(marker))
+        fdel(marker)
+    var/address = startup("peer_shutdown.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "child=1&marker=[marker]&owner=[world.process]")
+    CHECK_EQ(istext(address), 1)
+    if(!istext(address))
+        return
+    var/port = text2num(copytext(address, findlasttext(address, ":") + 1))
+    CHECK_EQ(port > 0 && port <= 65535, 1)
+    if(port > 0 && port <= 65535)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port]?hold"), "holding")
+    var/rc = explicit_zero ? shutdown(address, 0) : shutdown(address)
+    CHECK_EQ(rc, 0)
+    var/reason = fexists(marker) ? trimtext(file2text(marker)) : "terminated"
+    CHECK_EQ(reason != "fallback", 1)
+    if(fexists(marker))
+        fdel(marker)
+
+/proc/check_peer_shutdown_default()
+    check_peer_shutdown_mode(0, "omitted")
+    check_peer_shutdown_mode(1, "zero")

@@ -1,0 +1,4 @@
+/datum/proc/cross_root_target()
+	return 1
+/proc/check_path_cross_root()
+	return /mob/living.proc/cross_root_target

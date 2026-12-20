@@ -1,0 +1,34 @@
+#include "../framework/runner.dm"
+
+/world
+    visibility = 0
+    sleep_offline = TRUE
+
+/proc/known_failures(id)
+    if(id == "server/offline/sleep_true")
+        return list(\
+            "sleep_initial expected 1 got 0",\
+            "sleep_after_zero expected 0 got 1",\
+            "sleep_after_one expected 1 got 0")
+    return null
+
+var/sleep_initial
+var/sleep_after_zero
+var/sleep_after_one
+
+/world/New()
+    sleep_initial = world.sleep_offline
+    world.sleep_offline = 0
+    sleep_after_zero = world.sleep_offline
+    world.sleep_offline = 1
+    sleep_after_one = world.sleep_offline
+    world.sleep_offline = 0
+    nt_start()
+    test("server/offline/sleep_true", /proc/check_server_offline_sleep_true, 2947345)
+    finish()
+    del(world)
+
+/proc/check_server_offline_sleep_true()
+    CHECK_EQ(sleep_initial, 1)
+    CHECK_EQ(sleep_after_zero, 0)
+    CHECK_EQ(sleep_after_one, 1)

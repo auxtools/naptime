@@ -54,6 +54,7 @@
     s["label"] << "loopback"
     s["nested/flag"] << 1
     s.Flush()
+    s.Unlock()
     var/response = peer_request("savefile", s)
     del s
     CHECK_EQ(fdel(path), 1)

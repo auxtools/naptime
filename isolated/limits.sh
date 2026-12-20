@@ -16,7 +16,21 @@ awk 'BEGIN {
         print "    var/local" i " = " i
         print "    CHECK_EQ(local" i ", " i ")"
     }
+    print "/proc/check_overrides_initial()"
+    print "    var/datum/base/child/item = new"
+    for (i=0; i<300; i++) {
+        print "    item.v" i " = list(\"fresh\")"
+        print "    CHECK_EQ(initial(item.v" i "), null)"
+    }
 }' > variables.dm
+
+awk 'BEGIN {
+    for (i=0; i<512; i++) {
+        print "var/list/global_limit" i " = list(" i ")"
+    }
+    print "/proc/check_globals()"
+    for (i=0; i<512; i++) print "    CHECK_EQ(global_limit" i "[1], " i ")"
+}' > globals.dm
 
 awk 'BEGIN {
     for (i=0; i<512; i++) {

@@ -45,6 +45,9 @@
 #else
     skip("appearance/copy/batch", "overlay crash before 516.1692", 2993700)
 #endif
+    test("objects/delete/image_holders", /proc/test_objects_delete_image_holders, 2539171)
+    test("objects/delete/image_del_override", /proc/test_objects_delete_image_del_override, 2323352)
+    test("objects/lifetime/loop_hardlist", /proc/test_objects_lifetime_loop_hardlist, 2492476)
 
 /datum/arg_receiver
     var/list/received
@@ -358,3 +361,110 @@
             caught_global += (trimtext(e2.name) == "bad proc")
     CHECK_EQ(caught_global, 3)
     CHECK_EQ(refcount(x) - before, 0)
+
+/datum/nt_img_holder
+    var/image/held
+
+/proc/test_objects_delete_image_holders()
+    var/image/survivor = image(icon_state = "keep")
+    var/err
+
+    // 1. Image held only by a local variable
+    var/image/local_img = image(icon_state = "local_only")
+    try
+        del local_img
+    catch(var/exception/e1)
+        err = e1
+    CHECK_EQ(err, null)
+    CHECK_EQ(local_img, null)
+
+    // 2. Image held by a datum field
+    var/datum/nt_img_holder/box = new
+    box.held = image(icon_state = "in_field")
+    try
+        del box.held
+    catch(var/exception/e2)
+        err = e2
+    CHECK_EQ(err, null)
+    CHECK_EQ(box.held, null)
+
+    // 3. Image held by plain list, associative list, overlays, and underlays
+    var/obj/host = new
+    var/image/img = image(loc = host, icon_state = "badge")
+    var/list/refs = list(img)
+    var/list/assoc = list("k" = img)
+    host.overlays += img
+    host.underlays += img
+    CHECK_EQ(length(host.overlays), 1)
+    CHECK_EQ(length(host.underlays), 1)
+    try
+        del img
+    catch(var/exception/e3)
+        err = e3
+    CHECK_EQ(err, null)
+    CHECK_EQ(img, null)
+    CHECK_EQ(refs[1], null)
+    CHECK_EQ(assoc["k"], null)
+
+    // Unrelated image remains usable
+    CHECK_EQ(istype(survivor, /image), 1)
+    CHECK_EQ(survivor.icon_state, "keep")
+    del host
+
+/proc/nt_loop_hardlist_iter(datum/subject)
+    var/list/temp = list(subject)
+    var/seen = 0
+    for(var/x in temp)
+        if(x == subject)
+            seen = 1
+        x = null
+    temp = null
+    for(var/y in list())
+        seen += 0
+    return seen
+
+/proc/test_objects_lifetime_loop_hardlist()
+    var/datum/subject = new
+    var/base = refcount(subject)
+    CHECK_EQ(nt_loop_hardlist_iter(subject), 1)
+    CHECK_EQ(refcount(subject) - base, 0)
+
+var/nt_img_del_hits = 0
+var/nt_obj_del_hits = 0
+
+/image/nt_del_probe
+    Del()
+        nt_img_del_hits++
+        return ..()
+
+/obj/nt_del_probe_obj
+    Del()
+        nt_obj_del_hits++
+        return ..()
+
+/proc/test_objects_delete_image_del_override()
+    nt_img_del_hits = 0
+    nt_obj_del_hits = 0
+
+    var/image/nt_del_probe/direct = new
+    var/alias1 = direct
+    CHECK_EQ(alias1 == direct, 1)
+    del direct
+    CHECK_EQ(nt_img_del_hits, 1)
+    CHECK_EQ(direct, null)
+    CHECK_EQ(alias1, null)
+
+    var/image/nt_del_probe/fresh = new
+    var/atom/casted = fresh
+    var/alias2 = fresh
+    CHECK_EQ(alias2 == fresh, 1)
+    del casted
+    CHECK_EQ(nt_img_del_hits, 2)
+    CHECK_EQ(casted, null)
+    CHECK_EQ(fresh, null)
+    CHECK_EQ(alias2, null)
+
+    var/obj/nt_del_probe_obj/ctrl = new
+    del ctrl
+    CHECK_EQ(nt_obj_del_hits, 1)
+    CHECK_EQ(ctrl, null)

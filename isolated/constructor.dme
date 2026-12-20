@@ -6,9 +6,9 @@
 /world/New()
     nt_start()
 #if DM_BUILD >= 1644
-    test("appearance/constructor/override", /proc/check_constructor)
+    test("appearance/constructor/override", /proc/check_constructor, 2942610)
 #else
-    skip("appearance/constructor/override", "compiler rejects override before 515.1644")
+    skip("appearance/constructor/override", "compiler rejects override before 515.1644", 2942610)
 #endif
     finish()
     del(world)
