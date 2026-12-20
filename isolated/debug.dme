@@ -32,7 +32,7 @@ var/list/debug_for_frames
             "debug_error_count expected 1 got 0",\
             "debug_captured?.name expected \"text failure\" got null")
     if(id == "compiler/debug/deep_throw_stack")
-        return list("found_count expected 25 got 18")
+        return list("unmarked_gaps.Join(\",\") expected \"\" got \"6->4,4->2,2->end\"")
     return null
 
 /world/Error(exception/e)
@@ -536,18 +536,53 @@ var/debug_self_del_after = 0
         CHECK_EQ(istext(debug_captured.desc), 1)
         if(istext(debug_captured.desc))
             var/ddesc = debug_captured.desc
-            var/last_pos = findtextEx(ddesc, "call stack:")
-            CHECK_EQ(last_pos > 0, 1)
-            var/in_order = 1
-            var/found_count = 0
-            for(var/k = 25, k >= 1, k--)
-                var/tag = k < 10 ? "nt df0[k](" : "nt df[k]("
-                var/pos = findtextEx(ddesc, tag, last_pos)
-                if(pos > last_pos)
-                    found_count++
-                    last_pos = pos
-                else if(pos > 0)
-                    in_order = 0
-            CHECK_EQ(in_order, 1)
-            CHECK_EQ(found_count, 25)
+            var/cs_pos = findtextEx(ddesc, "call stack:")
+            CHECK_EQ(cs_pos > 0, 1)
+            var/list/tokens = list()
+            if(cs_pos > 0)
+                var/list/lines = splittext(copytext(ddesc, cs_pos + 11), "\n")
+                for(var/raw in lines)
+                    var/line = trimtext(raw)
+                    if(line == "")
+                        continue
+                    if(line == "..." || line == "\[...]")
+                        tokens += "..."
+                    else if(findtextEx(line, "nt df") == 1 && length(line) >= 8 && copytext(line, 8, 9) == "(")
+                        var/n = text2num(copytext(line, 6, 8))
+                        if(isnum(n) && n >= 1 && n <= 25)
+                            tokens += n
+                    else if(tokens.len > 0)
+                        break
+            var/top_frame = (tokens.len >= 1 && isnum(tokens[1])) ? tokens[1] : 0
+            var/order_ok = (top_frame == 25)
+            var/shown_frames = 0
+            var/prev_num = 0
+            var/saw_gap = 0
+            var/list/unmarked_gaps = list()
+            for(var/tok in tokens)
+                if(tok == "...")
+                    if(prev_num == 0 || saw_gap)
+                        order_ok = 0
+                    saw_gap = 1
+                else
+                    shown_frames++
+                    if(prev_num > 0)
+                        if(tok >= prev_num)
+                            order_ok = 0
+                        else if(tok == prev_num - 1)
+                            if(saw_gap)
+                                order_ok = 0
+                        else if(!saw_gap)
+                            unmarked_gaps += "[prev_num]->[tok]"
+                    prev_num = tok
+                    saw_gap = 0
+            if(prev_num > 1)
+                if(!saw_gap)
+                    unmarked_gaps += "[prev_num]->end"
+            else if(prev_num == 1 && saw_gap)
+                order_ok = 0
+            CHECK_EQ(top_frame, 25)
+            CHECK_EQ(order_ok, 1)
+            CHECK_EQ(shown_frames >= 2, 1)
+            CHECK_EQ(unmarked_gaps.Join(","), "")
     debug_captured = null

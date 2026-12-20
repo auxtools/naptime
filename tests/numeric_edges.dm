@@ -757,18 +757,22 @@
 
 /proc/ne_null_div_zero_runtime()
     CHECK_EQ(ne_div_zero_helper(null, 2), 0)
-    var/caught_zero = 0
+    var/res_zero = "unset"
+    var/err_zero = null
     try
-        ne_div_zero_helper(0, 0)
+        res_zero = ne_div_zero_helper(0, 0)
     catch(var/exception/e1)
-        caught_zero = 1
-    CHECK_EQ(caught_zero, 1)
-    var/caught = 0
+        err_zero = trimtext(e1.name)
+    CHECK_EQ(err_zero, "Division by zero")
+    CHECK_EQ(res_zero, "unset")
+    var/res_null = "unset"
+    var/err_null = null
     try
-        ne_div_zero_helper(null, 0)
+        res_null = ne_div_zero_helper(null, 0)
     catch(var/exception/e2)
-        caught = 1
-    CHECK_EQ(caught, 1)
+        err_null = trimtext(e2.name)
+    CHECK_EQ(err_null, "Division by zero")
+    CHECK_EQ(res_null, "unset")
 
 /proc/ne_matrix_constructors()
     var/matrix/s2 = matrix(2, 3, MATRIX_SCALE)

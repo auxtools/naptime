@@ -94,7 +94,11 @@
     test("assignment/safe/src_loc_rhs", /proc/test_safe_src_loc_rhs, 2642613)
     test("compiler/calls/member_invalidated_arg", /proc/test_member_invalidated_arg, 2715614)
     test("compiler/return/dot_in_expr", /proc/test_return_dot_in_expr, 2808398)
+#if DM_BUILD == 1691
+    skip("assignment/safe/chained_lhs_null", "compiler hangs on 516.1691", 2818739)
+#else
     test("assignment/safe/chained_lhs_null", /proc/test_safe_chained_lhs_null, 2818739)
+#endif
     test("assignment/chain/list_index_sub", /proc/test_chain_list_index_sub, 2175813)
     test("assignment/chain/complex_index_step", /proc/test_chain_complex_index_step, 2297655)
     test("compiler/optimize/const_plus_cmp", /proc/test_optimize_const_plus_cmp, 2383704)
@@ -1248,6 +1252,7 @@ var/gsl_brace = {"naptime_brace_text"}
     log += tag
     return val
 
+#if DM_BUILD != 1691
 /proc/test_safe_chained_lhs_null()
     var/list/log = list()
     var/datum/chain_mid/null_mid = null
@@ -1280,6 +1285,7 @@ var/gsl_brace = {"naptime_brace_text"}
     u_empty?:leaf?:v++
     CHECK_EQ(u_empty:leaf:v, 6)
     CHECK_EQ(log.Join(","), "col_live")
+#endif
 
 /proc/test_chain_list_index_sub()
     var/list/pool = list("a", "b", "c")

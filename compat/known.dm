@@ -123,7 +123,7 @@
                     "nz_atom.invisibility expected 0 got 1",\
                     "z_atom.vars\[\"visibility\"] expected 1 got 0",\
                     "z_raw.vars\[\"visibility\"] expected 1 got 0")
-            if(DM_BUILD >= 1642)
+            if(DM_BUILD >= 1642 && !(DM_BUILD == 1660 && world.system_type == "MS Windows"))
                 return list(\
                     "z_atom.vars\[\"visibility\"] expected 1 got 0",\
                     "z_raw.vars\[\"visibility\"] expected 1 got 0")
@@ -1093,6 +1093,9 @@
         if("movement/path/obstacle")
             if(DM_BUILD == 1645)
                 return list("mover.loc == goal expected 1 got 0")
+        if("movement/path/walk_obstacle")
+            if(DM_BUILD == 1645)
+                return list("m.loc expected /turf(6,4,1) got /turf(5,4,1)")
         if("movement/pixloc/assign")
             if(DM_BUILD >= 1648 && DM_BUILD < 1650)
                 return list(\
@@ -1137,7 +1140,9 @@
             if(DM_BUILD >= 1650 && DM_BUILD < 1660)
                 return list("bad_dirs expected 0 got 2")
         if("operators/arithmetic/null_div_zero_runtime")
-            return list("caught expected 1 got 0")
+            return list(\
+                "err_null expected \"Division by zero\" got null",\
+                "res_null expected \"unset\" got 0")
         if("operators/assign/shift")
             if(DM_BUILD < 1690)
                 return list(\
@@ -1237,6 +1242,11 @@
                 return list("message expected \"bad output value\" got null")
             if(DM_BUILD < 1693)
                 return list("refcount(target) - before expected 0 got 1")
+        if("operators/overload/equiv_self_identity")
+            if(DM_BUILD >= 1674 && DM_BUILD <= 1688)
+                return list(\
+                    "t1 ~= t2 expected 0 got 1",\
+                    "a1 ~= a2 expected 0 got 1")
         if("operators/step/statement")
             if(DM_BUILD < 1691)
                 return list(\

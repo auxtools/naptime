@@ -1327,6 +1327,8 @@ var/nt_sleep_evals = 0
     del m
 
 /proc/check_time_clock_around_zero()
+    if(world.timeofday < 10)
+        sleep(11)
     CHECK_EQ(time2text(0, "hh:mm:ss", 0) == "00:00:00", 1)
     CHECK_EQ(time2text(1, "hh:mm:ss", 0) == "00:00:00", 1)
     CHECK_EQ(time2text(-1, "hh:mm:ss", 0) == "00:00:00", 1)

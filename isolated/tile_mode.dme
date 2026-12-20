@@ -32,7 +32,11 @@
     test("modes/tile/initial_wide_locs", /proc/test_tile_initial_wide_locs, 2394299)
     test("modes/tile/multi_z_block", /proc/test_tile_multi_z_block, 71115)
     test("modes/tile/dual_gate_bump", /proc/test_tile_dual_gate_bump, 2079322)
+#if DM_VERSION == 516 && DM_BUILD == 1670
+    skip("modes/tile/bounds_dist_infinite", "unsafe on 516.1670", 2194523)
+#else
     test("modes/tile/bounds_dist_infinite", /proc/test_tile_bounds_dist_infinite, 2194523)
+#endif
 #if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
     test("modes/tile/vector_snap", /proc/test_tile_vector_snap)
 #else

@@ -30,7 +30,11 @@
     test("appearance/image/named_layer", /proc/test_mw4_image_named_layer, 114506)
     test("spatial/bounds/null_loc_safe", /proc/test_mw4_bounds_null_loc_safe, 1613098)
     test("appearance/animate/image_finite", /proc/test_mw4_animate_image_finite, 2665761)
+#if DM_VERSION == 516 && DM_BUILD >= 1665 && DM_BUILD <= 1668
+    skip("appearance/mutable/vars_iterate", "mutable_appearance.vars pixloc error on 516.1665-1668", 2116980)
+#else
     test("appearance/mutable/vars_iterate", /proc/test_mw4_mutable_vars_iterate, 2116980)
+#endif
     test("appearance/initial/mouse_opacity", /proc/test_mw4_initial_mouse_opacity, 90626)
     test("movement/grid/step_from_turf", /proc/test_mw4_step_from_turf, 97054)
     test("perception/view/null_and_room", /proc/test_mw4_view_null_and_room, list(78610, 78202))
@@ -822,15 +826,15 @@
         var/ok_b = 0
         var/ok_ob = 0
         try
-            var/list/b1 = bounds(o)
-            ok_b = (!islist(b1) || b1.len == 0)
+            var/b1 = bounds(o)
+            ok_b = (isnull(b1) || (islist(b1) && length(b1) == 0))
         catch(var/exception/e1)
-            ok_b = findtext(e1.name, "invalid bounds") > 0
+            ok_b = (DM_BUILD >= 1648 && trimtext(e1.name) == "invalid bounds")
         try
-            var/list/b2 = obounds(o)
-            ok_ob = (!islist(b2) || b2.len == 0)
+            var/b2 = obounds(o)
+            ok_ob = (isnull(b2) || (islist(b2) && length(b2) == 0))
         catch(var/exception/e2)
-            ok_ob = findtext(e2.name, "invalid bounds") > 0
+            ok_ob = (DM_BUILD >= 1648 && trimtext(e2.name) == "invalid bounds")
         CHECK_EQ(ok_b, 1)
         CHECK_EQ(ok_ob, 1)
         o.loc = locate(4, 4, 1)
