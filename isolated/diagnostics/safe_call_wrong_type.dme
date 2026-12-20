@@ -1,0 +1,5 @@
+/mob/proc/mob_only_fn()
+	return 1
+/proc/check_safe_wrong_type()
+	var/obj/o = new
+	return o?.mob_only_fn()

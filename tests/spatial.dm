@@ -1,4 +1,7 @@
+#include "maps_wave4.dm"
+
 /proc/register_spatial()
+    register_maps_wave4()
     test("movement/grid/edges", /proc/check_movement_grid_edges)
     test("movement/grid/regions", /proc/check_movement_grid_regions)
     test("movement/grid/visibility", /proc/check_movement_grid_visibility)
@@ -6,7 +9,7 @@
     test("movement/grid/random", /proc/check_movement_grid_random, 92832)
     test("movement/grid/contents", /proc/check_movement_grid_contents)
     test("movement/bounds/query", /proc/check_movement_bounds_query)
-    test("movement/events/cross", /proc/check_movement_events_cross)
+    test("movement/events/cross", /proc/check_movement_events_cross, 791527)
     test("movement/grid/walk", /proc/check_movement_grid_walk)
     test("movement/grid/paths", /proc/check_movement_grid_paths)
     test("movement/grid/walk_random", /proc/check_movement_grid_walk_random, 118074)

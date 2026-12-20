@@ -1,0 +1,5 @@
+/datum/nl_mod_after
+	var/z
+/proc/make_nl_after()
+	return newlist(/datum/nl_mod_after{z = /obj/nl_sub_after}, /obj/nl_sub_after{pixel_x = 4})
+/obj/nl_sub_after

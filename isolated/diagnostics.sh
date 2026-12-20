@@ -8,6 +8,22 @@ if [[ $status != 0 || ! -f control.dmb || -z $version || (-n $build && $version 
 fi
 echo "naptime  DM $version"
 number=${version#*.}
+match_diagnostics() {
+    local fixture=$1 summary=$2
+    shift 2
+    local summary_count exact_summary actual_diags expected_diags
+    summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' log || true)
+    [[ $summary_count == 1 ]] || return 1
+    exact_summary=$(grep -aEc "^${fixture}\.dmb - ${summary} \([^()]*[0-9]:[0-9][^()]*\)$" log || true)
+    [[ $exact_summary == 1 ]] || return 1
+    actual_diags=$(grep -aE '^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:' log | LC_ALL=C sort || true)
+    if (($#)); then
+        expected_diags=$(printf '%s\n' "$@" | LC_ALL=C sort)
+    else
+        expected_diags=
+    fi
+    [[ $actual_diags == "$expected_diags" ]]
+}
 probe() {
     local first=$2 expected=$3 report=${4:-}
     select_case "compiler/diagnostic/$1" "$report" || return 0
@@ -84,12 +100,12 @@ probe() {
                     if ((number < first)); then result=XPASS; else result=PASS; fi
                 elif ((number < first)) && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi
             fi ;;
-        static_unused|static_local_read|static_local_write)
+        static_unused|static_local_read|static_local_write|static_var_used_local)
             if [[ $status == 0 && -s $1.dmb ]]; then
                 if grep -Fq '0 errors, 0 warnings' log; then result=XPASS
                 elif grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL; fi
             fi ;;
-        path_operator|indent|indent_control|for_dot_newline|builtin_type|global_as_value|call_number_paren|dup_param|param_dotted|param_call|param_double_call|param_world_member)
+        path_operator|indent|indent_control|for_dot_newline|builtin_type|global_as_value|call_number_paren|dup_param|param_dotted|param_call|param_double_call|param_world_member|proc_invalid_modifier|proc_invalid_modifier_static|proc_invalid_modifier_const)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Eq '[12] errors?, 0 warnings' log; then result=XPASS; fi ;;
         call_number)
@@ -151,9 +167,49 @@ probe() {
                 result=PASS
             fi ;;
         use_before_decl)
-            if [[ ( $status == 255 || $status == 1 || ( $platform == windows && ${#launcher[@]} == 0 && $status == 127 ) ) && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
-               grep -Fxq 'error: invalid variable' log && grep -Fq '1 error, 2 warnings' log; then
+            if [[ ( $status == 255 || $status == 1 || ( $platform == windows && ( $status == 0 || ( ${#launcher[@]} == 0 && $status == 127 ) ) ) ) && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 2 warnings' \
+                   "$1.dme:$expected" \
+                   'use_before_decl.dme:3:warning (var_before_def): x: definition is here' \
+                   'error: invalid variable'; then
                 result=PASS
+            fi ;;
+        directive_quote|safe_call_wrong_type)
+            if [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                result=PASS
+            fi ;;
+        direct_call_wrong_type)
+            if [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 1 warning' \
+                   "$1.dme:$expected" \
+                   'direct_call_wrong_type.dme:4:warning (unused_var): o: variable defined but not used'; then
+                result=PASS
+            fi ;;
+        banner_green_scope)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               grep -Fxq "$1.dme:5:error: type::paint_color:  compile failed (possible infinite cross-reference loop)" log &&
+               grep -Fxq "$1.dme:8:error: type::paint_color:  compile failed (possible infinite cross-reference loop)" log &&
+               grep -Fxq "$1.dme:$expected" log && grep -Fq '3 errors, 0 warnings' log; then result=XFAIL; fi ;;
+        banner_green_scope_control|newlist_subtype_before)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=PASS; fi ;;
+        newlist_subtype_after)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi ;;
+        colon_cross_branch_var)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 1 warning' \
+                   "$1.dme:$expected" \
+                   'colon_cross_branch_var.dme:5:warning (unused_var): other_typed: variable defined but not used'; then
+                result=XFAIL
+            fi ;;
+        vars_same_name_as_next_type|self_modified_type)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                result=XFAIL
             fi ;;
         scope_chain|loop_label|macro_astype|macro_astype_dot|macro_space|xref|static_initial)
             local expect_error=1
@@ -184,8 +240,8 @@ probe() {
                 if [[ $header == "$expected" ]]; then result=XPASS
                 elif [[ $header == '#!/usr/local/byond/bin/DreamDaemon -CGI-logself' ]]; then result=XFAIL; fi
             fi ;;
-        warning)
-            if [[ $status == 0 && -s warning.dmb ]] && grep -Fxq "warning.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
+        warning|warning_quote)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
         pragma)
             if [[ $status == 0 || $status == 255 ]] && grep -Fq "pragma.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=PASS; fi ;;
         final)
@@ -318,4 +374,19 @@ probe parent_root_new 1637 '3:error: /: invalid parent type' 2284338
 probe max_errors 1637 '' 2614870
 probe executor_args 1637 '#!/usr/local/byond/bin/DreamDaemon -CGI -logself' 2546307
 probe abs_path 1637 '' 2402692
+probe warning_quote 1637 "1:warning: #warn This can't possibly work!" 754835
+probe directive_quote 1637 "1:error: #error This can't possibly work!" 754835
+probe direct_call_wrong_type 1637 '5:error: o.mob_only_fn: undefined proc' 2421598
+probe safe_call_wrong_type 1637 '5:error: o.mob_only_fn: undefined proc' 2421598
+probe proc_invalid_modifier 1637 '1:error' 2067218
+probe proc_invalid_modifier_static 1637 '1:error' 2067218
+probe proc_invalid_modifier_const 1637 '1:error' 2067218
+probe static_var_used_local 1637 '4:warning (unused_var): d: variable defined but not used' 2152283
+probe banner_green_scope 1637 '10:error: /obj/bn_item/banner/green::color:  compile failed (possible infinite cross-reference loop)' 2942885
+probe banner_green_scope_control 1637 '' 2942885
+probe newlist_subtype_before 1637 '' 2220240
+probe newlist_subtype_after 1637 '4:error: /obj/nl_sub_after: bad constant' 2220240
+probe colon_cross_branch_var 1637 '6:error: returnother_typed:mob_only_val: undefined var' 72154
+probe vars_same_name_as_next_type 1637 '8:error: MapType111: undefined var' 111292
+probe self_modified_type 1637 '3:error: /obj/self_mod_win:  compile failed (possible infinite cross-reference loop)' 2388972
 finish_checks

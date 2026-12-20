@@ -48,6 +48,16 @@
     test("flow/recursion/depth_limit", /proc/check_recursion_depth_limit, 1410849)
     test("operators/safe/index_shortcircuit", /proc/check_safe_index_shortcircuit, 2667038)
     test("operators/output/sound_headless", /proc/check_sound_headless, 2297725)
+    test("calls/arglist/single_empty_list", /proc/check_arglist_single_empty_list, 2988770)
+    test("vars/const/write_rejected", /proc/check_vars_const_write_rejected, 2562598)
+    test("flow/try/untaken_catch_loc", /proc/check_try_untaken_catch_loc, 1952412)
+    test("calls/count/over_65534", /proc/check_calls_over_65534, 1303313)
+    test("types/reference/tag_with_ref_suffix", /proc/check_tag_with_ref_suffix, 114697)
+    test("types/atom/duplicate_verb_name", /proc/check_duplicate_verb_name, 96867)
+    test("calls/defaults/src_member_read", /proc/check_defaults_src_member_read, 1860683)
+    test("time/clock/around_zero", /proc/check_time_clock_around_zero, 2976272)
+    test("types/atom/luminosity_live_gender", /proc/check_luminosity_live_gender, 1807753)
+    test("flow/scheduler/spawn_block_order", /proc/check_spawn_block_order, 69462)
 
 var/nt_scope_value = "global"
 
@@ -1118,3 +1128,260 @@ var/nt_sleep_evals = 0
         err_text = trimtext(e2.name)
     CHECK_EQ(err_text, null)
     del m
+
+/datum/nt_arg_echo
+    var/arg_count = -1
+    var/first_is_list = 0
+    var/first_len = -1
+
+    New(...)
+        arg_count = args.len
+        if(args.len >= 1)
+            first_is_list = islist(args[1])
+            if(islist(args[1]))
+                var/list/L = args[1]
+                first_len = L.len
+
+/proc/nt_forward_single_empty(...)
+    return new /datum/nt_arg_echo(arglist(args))
+
+/proc/check_arglist_single_empty_list()
+    var/datum/nt_arg_echo/d_zero = new /datum/nt_arg_echo()
+    CHECK_EQ(d_zero.arg_count, 0)
+    del d_zero
+
+    var/datum/nt_arg_echo/d_direct = new /datum/nt_arg_echo(list())
+    CHECK_EQ(d_direct.arg_count, 1)
+    CHECK_EQ(d_direct.first_is_list, 1)
+    CHECK_EQ(d_direct.first_len, 0)
+    del d_direct
+
+    if(!(world.system_type == "MS Windows" && DM_BUILD >= 1683))
+        var/datum/nt_arg_echo/d_zero_fwd = null
+        var/err_zero = null
+        try
+            d_zero_fwd = nt_forward_single_empty()
+        catch(var/exception/ez)
+            err_zero = trimtext(ez.name)
+        CHECK_EQ(err_zero, null)
+        CHECK_EQ(istype(d_zero_fwd, /datum/nt_arg_echo), 1)
+        if(istype(d_zero_fwd, /datum/nt_arg_echo))
+            CHECK_EQ(d_zero_fwd.arg_count, 0)
+            del d_zero_fwd
+
+    var/datum/nt_arg_echo/d_fwd = null
+    var/err = null
+    try
+        d_fwd = nt_forward_single_empty(list())
+    catch(var/exception/e)
+        err = trimtext(e.name)
+    CHECK_EQ(err, null)
+    CHECK_EQ(istype(d_fwd, /datum/nt_arg_echo), 1)
+    if(istype(d_fwd, /datum/nt_arg_echo))
+        CHECK_EQ(d_fwd.arg_count, 1)
+        CHECK_EQ(d_fwd.first_is_list, 1)
+        CHECK_EQ(d_fwd.first_len, 0)
+        del d_fwd
+
+    var/datum/nt_arg_echo/d_multi = nt_forward_single_empty(1, 2, 3)
+    CHECK_EQ(d_multi.arg_count, 3)
+    del d_multi
+
+/datum/nt_const_box
+    var/const/fixed_val = 42
+    var/mutable_val = 10
+
+/proc/check_vars_const_write_rejected()
+    var/datum/nt_const_box/b = new
+    CHECK_EQ(b.fixed_val, 42)
+    CHECK_EQ(b.vars["fixed_val"], 42)
+    var/err = null
+    try
+        b.vars["fixed_val"] = 99
+    catch(var/exception/e)
+        err = trimtext(e.name)
+    CHECK_EQ(err, "Cannot write to /datum/nt_const_box/var/const/fixed_val")
+    CHECK_EQ(b.fixed_val, 42)
+    CHECK_EQ(b.vars["fixed_val"], 42)
+
+    b.vars["mutable_val"] = 77
+    CHECK_EQ(b.mutable_val, 77)
+    CHECK_EQ(b.vars["mutable_val"], 77)
+    del b
+
+/proc/check_try_untaken_catch_loc()
+    var/turf/t = locate(2, 2, 1)
+    var/obj/o = new(t)
+    o.name = "initial_1952412"
+    CHECK_EQ(o.loc == t, 1)
+
+    // Untaken catch writing o.name must leave o.loc intact
+    var/untaken_ran = 0
+    try
+        var/x = 1 + 1
+        CHECK_EQ(x, 2)
+    catch(var/exception/e1)
+        untaken_ran = !!e1
+        o.name = "untaken"
+    CHECK_EQ(untaken_ran, 0)
+    CHECK_EQ(o.name, "initial_1952412")
+    CHECK_EQ(o.loc == t, 1)
+
+    // Taken catch writing o.name also keeps o.loc intact
+    var/taken_ran = 0
+    try
+        CRASH("taken_1952412")
+    catch(var/exception/e2)
+        taken_ran = !!e2
+        o.name = "taken"
+    CHECK_EQ(taken_ran, 1)
+    CHECK_EQ(o.name, "taken")
+    CHECK_EQ(o.loc == t, 1)
+
+    // No-catch control
+    o.name = "direct"
+    CHECK_EQ(o.name, "direct")
+    CHECK_EQ(o.loc == t, 1)
+    del o
+
+/proc/nt_count_65k_step(sentinel)
+    if(args.len != 1)
+        return -1
+    return sentinel
+
+/proc/check_calls_over_65534()
+    var/bad = 0
+    for(var/i = 1 to 65540)
+        if(nt_count_65k_step(i) != i)
+            bad++
+            break
+    CHECK_EQ(bad, 0)
+    CHECK_EQ(nt_count_65k_step(65535), 65535)
+    CHECK_EQ(nt_count_65k_step(65536), 65536)
+    CHECK_EQ(nt_count_65k_step("sentinel-after"), "sentinel-after")
+
+/proc/check_tag_with_ref_suffix()
+    var/datum/sample/a = new
+    var/datum/sample/b = new
+    var/base_ref = ref(a)
+    var/suffixed = "[base_ref]-suffix-114697"
+    b.tag = suffixed
+    CHECK_EQ(locate(base_ref), a)
+    CHECK_EQ(locate(suffixed), b)
+    CHECK_EQ(locate(suffixed) != a, 1)
+    b.tag = null
+    del b
+    del a
+
+/mob/nt_dupverb_mob
+    verb/verb_alpha()
+        set name = "Shared Verb 96867"
+        return "alpha"
+
+    verb/verb_beta()
+        set name = "Shared Verb 96867"
+        return "beta"
+
+/proc/check_duplicate_verb_name()
+    var/mob/nt_dupverb_mob/m = new
+    CHECK_EQ(/mob/nt_dupverb_mob/verb/verb_alpha in m.verbs, 1)
+    CHECK_EQ(/mob/nt_dupverb_mob/verb/verb_beta in m.verbs, 1)
+    m.verbs -= /mob/nt_dupverb_mob/verb/verb_alpha
+    CHECK_EQ(/mob/nt_dupverb_mob/verb/verb_alpha in m.verbs, 0)
+    CHECK_EQ(/mob/nt_dupverb_mob/verb/verb_beta in m.verbs, 1)
+    m.verbs += /mob/nt_dupverb_mob/verb/verb_alpha
+    m.verbs -= /mob/nt_dupverb_mob/verb/verb_beta
+    CHECK_EQ(/mob/nt_dupverb_mob/verb/verb_alpha in m.verbs, 1)
+    CHECK_EQ(/mob/nt_dupverb_mob/verb/verb_beta in m.verbs, 0)
+    del m
+
+/mob/nt_def_src_mob
+    var/label = "src-val-1860683"
+
+    proc/read_proc(target = src)
+        return "[target == src]|[label]"
+
+    verb/read_verb(mob/target = src)
+        return "[target == src]|[label]"
+
+/proc/check_defaults_src_member_read()
+    var/mob/nt_def_src_mob/m = new
+    var/err_p = null
+    var/res_p = null
+    try
+        res_p = m.read_proc()
+    catch(var/exception/e1)
+        err_p = trimtext(e1.name)
+    CHECK_EQ(err_p, null)
+    CHECK_EQ(res_p, "1|src-val-1860683")
+
+    var/err_v = null
+    var/res_v = null
+    try
+        res_v = m.read_verb()
+    catch(var/exception/e2)
+        err_v = trimtext(e2.name)
+    CHECK_EQ(err_v, null)
+    CHECK_EQ(res_v, "1|src-val-1860683")
+    CHECK_EQ(m.read_proc(m), "1|src-val-1860683")
+    del m
+
+/proc/check_time_clock_around_zero()
+    var/t0 = null
+    var/t1 = null
+    var/tm1 = null
+    var/stable = 0
+    for(var/attempt = 1 to 5)
+        var/t_before = world.timeofday
+        t0 = time2text(0, "hh:mm:ss", 0)
+        t1 = time2text(1, "hh:mm:ss", 0)
+        tm1 = time2text(-1, "hh:mm:ss", 0)
+        var/t_after = world.timeofday
+        if(t_before >= 10 && t_after >= 10 && t_after >= t_before)
+            stable = 1
+            break
+        sleep(11)
+    CHECK_EQ(stable, 1)
+    if(stable)
+        CHECK_EQ(t0 == "00:00:00", 1)
+        CHECK_EQ(t1 == "00:00:00", 1)
+        CHECK_EQ(tm1 == "00:00:00", 1)
+    CHECK_EQ(time2text(10, "hh:mm:ss", 0) == "00:00:01", 1)
+    CHECK_EQ(time2text(-10, "hh:mm:ss", 0) == "23:59:59", 1)
+
+/proc/check_luminosity_live_gender()
+    var/mob/m = new
+    CHECK_EQ(m.gender, "neuter")
+    for(var/g in list("neuter", "female", "male"))
+        m.gender = g
+        CHECK_EQ(m.gender, g)
+        for(var/lum in list(0, 7, 8, 16, 24, 31, 0))
+            m.luminosity = lum
+            CHECK_EQ(m.gender, g)
+    del m
+
+/proc/check_spawn_block_order()
+    var/list/ind = list()
+    for(var/i = 1 to 1)
+        spawn(2)
+            ind += "child"
+        ind += "after"
+    CHECK_EQ(ind.Join(","), "after")
+
+    var/list/inl = list()
+    for(var/j = 1 to 1)
+        spawn(2) inl += "child"
+        inl += "after"
+    CHECK_EQ(inl.Join(","), "after")
+
+    var/list/same = list()
+    for(var/k = 1 to 1)
+        spawn(2)
+        same += "same_indent"
+        same += "sentinel"
+    CHECK_EQ(same.Join(","), "sentinel")
+
+    sleep(4)
+    CHECK_EQ(ind.Join(","), "after,child")
+    CHECK_EQ(inl.Join(","), "after,child")
+    CHECK_EQ(same.Join(","), "sentinel,same_indent")

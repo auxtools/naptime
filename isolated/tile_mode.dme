@@ -9,6 +9,14 @@
     movement_mode = TILE_MOVEMENT_MODE
 
 /proc/known_failures(id)
+#if DM_BUILD == 1645
+    if(id == "modes/tile/step_adjacent_nondense")
+        return list(\
+            "step_to(mover, target) expected 1 got 0",\
+            "mover.loc expected /turf/mode_floor(3,5,1) got /turf/mode_floor(2,5,1)",\
+            "step_to(mover, target) expected 1 got 0",\
+            "mover.loc expected /turf/mode_floor(3,5,1) got /turf/mode_floor(2,5,1)")
+#endif
     return null
 
 /world/New()
@@ -17,6 +25,18 @@
     test("modes/tile/grid_lock", /proc/test_tile_grid_lock)
     test("modes/tile/multi_tile_bounds", /proc/test_tile_multi_tile_bounds)
     test("modes/tile/mob_group", /proc/test_tile_mob_group)
+    test("modes/tile/non_dense_enter_bump", /proc/test_tile_non_dense_enter_bump, 2911353)
+    test("modes/tile/step_adjacent_nondense", /proc/test_tile_step_adjacent_nondense, 2950898)
+    test("modes/tile/area_shared_new", /proc/test_tile_area_shared_new, 2881971)
+    test("modes/tile/two_tile_step_limit", /proc/test_tile_two_tile_step_limit, 2709970)
+    test("modes/tile/initial_wide_locs", /proc/test_tile_initial_wide_locs, 2394299)
+    test("modes/tile/multi_z_block", /proc/test_tile_multi_z_block, 71115)
+    test("modes/tile/dual_gate_bump", /proc/test_tile_dual_gate_bump, 2079322)
+#if DM_VERSION == 516 && DM_BUILD == 1670
+    skip("modes/tile/bounds_dist_infinite", "unsafe on 516.1670", 2194523)
+#else
+    test("modes/tile/bounds_dist_infinite", /proc/test_tile_bounds_dist_infinite, 2194523)
+#endif
 #if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
     test("modes/tile/vector_snap", /proc/test_tile_vector_snap)
 #else
@@ -191,3 +211,237 @@
     if(err)
         throw err
 #endif
+
+/area/tm_shared_probe
+
+/obj/tm_big64
+    bounds = "1,1 to 64,64"
+    var/list/init_locs
+
+    New()
+        ..()
+        init_locs = locs.Copy()
+
+/proc/test_tile_non_dense_enter_bump()
+    CHECK_EQ(world.movement_mode, TILE_MOVEMENT_MODE)
+    var/turf/mode_floor/t1 = locate(2, 2, 1)
+    var/turf/mode_floor/t2 = locate(3, 2, 1)
+    var/obj/mode_mover/m = new(t1)
+    try
+        mode_reset_turf(t1)
+        mode_reset_turf(t2)
+        t2.density = 0
+        t2.allow_enter = 0
+        m.bumps = list()
+        CHECK_EQ(m.Move(t2), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], t2)
+        m.bumps = list()
+        t2.allow_enter = 1
+        CHECK_EQ(!!m.Move(t2), 1)
+        CHECK_EQ(m.loc, t2)
+        CHECK_EQ(m.bumps.len, 0)
+    catch(var/e)
+        mode_reset_turf(t1)
+        mode_reset_turf(t2)
+        del m
+        throw e
+    mode_reset_turf(t1)
+    mode_reset_turf(t2)
+    del m
+
+/proc/test_tile_step_adjacent_nondense()
+    CHECK_EQ(world.movement_mode, TILE_MOVEMENT_MODE)
+    var/mob/mover = new(locate(2, 5, 1))
+    var/mob/target = new(locate(3, 5, 1))
+    try
+        mover.density = 1
+        target.density = 0
+        CHECK_EQ(step_to(mover, target, 1), 0)
+        CHECK_EQ(mover.loc, locate(2, 5, 1))
+        CHECK_EQ(step_to(mover, target), 1)
+        CHECK_EQ(mover.loc, target.loc)
+        mover.loc = locate(2, 5, 1)
+        mover.density = 0
+        target.density = 1
+        CHECK_EQ(step_to(mover, target), 1)
+        CHECK_EQ(mover.loc, target.loc)
+    catch(var/e)
+        del mover
+        del target
+        throw e
+    del mover
+    del target
+
+/proc/test_tile_area_shared_new()
+    var/turf/t1 = locate(8, 2, 1)
+    var/turf/t2 = locate(8, 2, 2)
+    var/area/orig1 = t1.loc
+    var/area/orig2 = t2.loc
+    var/area/a1 = new /area/tm_shared_probe(t1)
+    var/area/a2 = new /area/tm_shared_probe(t2)
+    var/area/a3 = new /area/tm_shared_probe()
+    var/area/a4 = new /area/tm_shared_probe(null)
+    try
+        CHECK_EQ(istype(a1, /area/tm_shared_probe), 1)
+        CHECK_EQ(ispath(a1), 0)
+        CHECK_EQ(a1 == a2, 1)
+        CHECK_EQ(t1.loc, a1)
+        CHECK_EQ(t2.loc, a1)
+        CHECK_EQ(a3 != a1, 1)
+        CHECK_EQ(a4 != a1 && a4 != a3, 1)
+    catch(var/e)
+        orig1.contents += t1
+        orig2.contents += t2
+        del a3
+        del a4
+        throw e
+    orig1.contents += t1
+    orig2.contents += t2
+    del a3
+    del a4
+
+/proc/test_tile_two_tile_step_limit()
+    var/obj/mode_mover/m = new(locate(2, 6, 1))
+    var/obj/wall = new(locate(3, 6, 1))
+    wall.density = 1
+    m.step_size = 64
+    try
+        CHECK_EQ(step(m, EAST), 0)
+        CHECK_EQ(m.x, 2)
+        wall.loc = locate(4, 6, 1)
+        m.loc = locate(2, 6, 1)
+        step(m, EAST)
+        CHECK_EQ(m.x <= 3, 1)
+        CHECK_EQ(m.loc != wall.loc, 1)
+        del wall
+        m.loc = locate(2, 6, 1)
+        CHECK_EQ(step(m, EAST), 1)
+        CHECK_EQ(m.x, 4)
+    catch(var/e)
+        del wall
+        del m
+        throw e
+    del m
+
+/proc/test_tile_initial_wide_locs()
+    var/turf/t22 = locate(2, 2, 1)
+    var/turf/t32 = locate(3, 2, 1)
+    var/turf/t23 = locate(2, 3, 1)
+    var/turf/t33 = locate(3, 3, 1)
+    var/turf/t42 = locate(4, 2, 1)
+    var/turf/t43 = locate(4, 3, 1)
+    var/obj/tm_big64/o = new(t22)
+    try
+        CHECK_EQ(o.init_locs.len, 4)
+        CHECK_EQ(t22 in o.init_locs, 1)
+        CHECK_EQ(t32 in o.init_locs, 1)
+        CHECK_EQ(t23 in o.init_locs, 1)
+        CHECK_EQ(t33 in o.init_locs, 1)
+        CHECK_EQ(step(o, EAST), 1)
+        CHECK_EQ(o.locs.len, 4)
+        CHECK_EQ(t32 in o.locs, 1)
+        CHECK_EQ(t42 in o.locs, 1)
+        CHECK_EQ(t33 in o.locs, 1)
+        CHECK_EQ(t43 in o.locs, 1)
+    catch(var/e)
+        del o
+        throw e
+    del o
+
+/proc/test_tile_multi_z_block()
+    var/list/one_z = block(locate(1, 1, 1), locate(2, 2, 1))
+    CHECK_EQ(one_z.len, 4)
+    var/list/two_z = block(locate(1, 1, 1), locate(2, 2, 2))
+    CHECK_EQ(two_z.len, 8)
+    for(var/z in 1 to 2)
+        for(var/y in 1 to 2)
+            for(var/x in 1 to 2)
+                var/turf/expected = locate(x, y, z)
+                var/cnt = 0
+                for(var/item in two_z)
+                    if(item == expected)
+                        cnt++
+                CHECK_EQ(cnt, 1)
+
+/proc/test_tile_dual_gate_bump()
+    var/turf/t1 = locate(2, 7, 1)
+    var/turf/t2 = locate(3, 7, 1)
+    var/obj/mode_mover/m = new(t1)
+    var/obj/mode_gate/g_ok
+    var/obj/mode_gate/g_no
+    try
+        // Order 1: allow first, deny second
+        g_ok = new(t2)
+        g_ok.density = 1
+        g_ok.allow_cross = 1
+        g_no = new(t2)
+        g_no.density = 1
+        g_no.allow_cross = 0
+        m.bumps = list()
+        CHECK_EQ(step(m, EAST), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], g_no)
+        del g_ok
+        del g_no
+
+        // Order 2: deny first, allow second
+        g_no = new(t2)
+        g_no.density = 1
+        g_no.allow_cross = 0
+        g_ok = new(t2)
+        g_ok.density = 1
+        g_ok.allow_cross = 1
+        m.bumps = list()
+        CHECK_EQ(step(m, EAST), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], g_no)
+
+        // Both allow
+        g_no.allow_cross = 1
+        m.bumps = list()
+        CHECK_EQ(step(m, EAST), 1)
+        CHECK_EQ(m.loc, t2)
+        CHECK_EQ(m.bumps.len, 0)
+    catch(var/e)
+        del g_ok
+        del g_no
+        del m
+        throw e
+    del g_ok
+    del g_no
+    del m
+
+/proc/test_tile_bounds_dist_infinite()
+    var/obj/a = new(locate(2, 2, 1))
+    var/obj/b = new(locate(2, 2, 2))
+    var/obj/box = new(locate(2, 2, 1))
+    try
+        var/dz1 = bounds_dist(a, b)
+        var/dz2 = bounds_dist(b, a)
+        CHECK_EQ(isinf(dz1) && dz1 > 0, 1)
+        CHECK_EQ(isinf(dz2) && dz2 > 0, 1)
+        b.loc = null
+        var/dn1 = bounds_dist(a, b)
+        var/dn2 = bounds_dist(b, a)
+        CHECK_EQ(isinf(dn1) && dn1 > 0, 1)
+        CHECK_EQ(isinf(dn2) && dn2 > 0, 1)
+        b.loc = box
+        CHECK_EQ(b.z, 0)
+        var/dc1 = bounds_dist(a, b)
+        var/dc2 = bounds_dist(b, a)
+        CHECK_EQ(isinf(dc1) && dc1 > 0, 1)
+        CHECK_EQ(isinf(dc2) && dc2 > 0, 1)
+        b.loc = locate(3, 2, 1)
+        CHECK_EQ(bounds_dist(a, b), 0)
+    catch(var/e)
+        del a
+        del b
+        del box
+        throw e
+    del a
+    del b
+    del box

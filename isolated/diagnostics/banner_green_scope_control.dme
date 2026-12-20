@@ -1,0 +1,15 @@
+/obj/bn_paint
+	var/paint_color = null
+/obj/bn_paint/white
+	paint_color = "#ffffff"
+/obj/bn_paint/green
+	paint_color = "#00ff00"
+/obj/bn_item
+/obj/bn_item/banner
+	color = /obj/bn_paint/white::paint_color
+/obj/bn_item/banner/green
+	color = /obj/bn_paint/green::paint_color
+/obj/bn_frame_white
+	color = /obj/bn_item/banner::color
+/obj/bn_frame_green
+	color = /obj/bn_item/banner/green::color

@@ -1,4 +1,5 @@
 alist/copy/methods	/operator/~! /operator/~= /proc/alist /proc/arglist /proc/list2params /proc/values_cut_under /proc/values_dot
+alist/copy/mixed_independence	/list/associations /list/proc/Copy /proc/alist
 alist/delete/key	/proc/alist
 alist/empty	/proc/alist
 alist/keys	/proc/alist
@@ -19,26 +20,37 @@ alist/visual/contents_assign	/atom/var/vis_contents /proc/alist
 appearance/animate/basic	/atom/var/alpha /atom/var/pixel_x /proc/animate
 appearance/animate/command	/proc/animate
 appearance/animate/command_single	/proc/animate
+appearance/animate/image_finite	/image /proc/animate
 appearance/animate/named	/atom/var/alpha /atom/var/icon_state /atom/var/pixel_x /atom/var/pixel_y /mutable_appearance /proc/animate
 appearance/color/alpha	/atom/var/alpha /atom/var/color /{notes}/color-matrix
+appearance/color/alpha_matrix_clip_write	/atom/var/alpha /atom/var/color /{notes}/color-matrix
+appearance/color/alpha_matrix_rounding	/atom/var/alpha /atom/var/color /{notes}/color-matrix
 appearance/color/animate_alpha	/atom/var/alpha /atom/var/color /proc/animate /{notes}/color-matrix
+appearance/color/animate_zero_alpha	/atom/var/alpha /atom/var/color /proc/animate
+appearance/color/null_matrix_rows	/atom/var/color
 appearance/constructor/override	/datum/proc/New /mutable_appearance
 appearance/copy/assign_render_text	/atom/var/appearance /atom/var/render_source /atom/var/render_target /mutable_appearance
 appearance/copy/assignment	/atom/var/appearance /mutable_appearance
 appearance/copy/batch	/atom/var/overlays
 appearance/copy/clear	/atom/var/render_source /atom/var/render_target
 appearance/copy/constructor	/mutable_appearance /proc/new
+appearance/copy/offsets_independence	/atom/var/icon_w /atom/var/icon_z /atom/var/pixel_w /atom/var/pixel_x /atom/var/pixel_y /atom/var/pixel_z /image /mutable_appearance
 appearance/copy/overlays	/atom/var/icon_state /atom/var/overlays
 appearance/copy/overlays_independence	/atom/var/appearance /atom/var/overlays /atom/var/underlays /mutable_appearance
 appearance/copy/release	/atom/var/appearance /mutable_appearance /proc/refcount
 appearance/copy/release_sources	/atom/var/appearance /image /mutable_appearance /proc/refcount
 appearance/copy/render_text	/atom/var/render_source /atom/var/render_target /mutable_appearance
+appearance/drag_pointer/constants	/atom/var/mouse_drag_pointer /proc/json_encode
+appearance/filters/abstract_edit	/atom/var/filters /proc/filter
 appearance/filters/animate_abstract	/proc/animate /proc/filter
 appearance/filters/animate_parallel	/proc/animate /proc/filter
 appearance/filters/animate_release	/DM/garbage /atom/var/filters /proc/animate /proc/filter /proc/refcount
 appearance/filters/copy	/atom/var/filters /proc/filter /{notes}/filters/blur
+appearance/filters/default_null_icon	/atom/var/filters /proc/filter
 appearance/filters/early	/atom/var/filters /proc/filter /{notes}/filters /{notes}/filters/angular_blur /{notes}/filters/color /{notes}/filters/displace /{notes}/filters/layer /{notes}/filters/outline /{notes}/filters/radial_blur
 appearance/filters/flags	/proc/filter /{notes}/filters/displace
+appearance/filters/iterate_untyped	/atom/var/filters /proc/filter
+appearance/filters/layer_offsets	/atom/var/filters /proc/filter
 appearance/filters/missing_type_arg	/proc/filter
 appearance/filters/named_remove	/atom/var/filters /proc/filter
 appearance/filters/names	/atom/var/filters /proc/filter
@@ -46,23 +58,36 @@ appearance/filters/offset	/proc/filter /{notes}/filters/angular_blur /{notes}/fi
 appearance/filters/outline	/proc/filter /{notes}/filters/outline
 appearance/filters/owner	/atom/var/filters /proc/filter
 appearance/filters/owner_delete	/atom/var/filters /proc/del /proc/filter
+appearance/filters/parallel_offsets	/atom/var/filters /proc/animate /proc/filter
 appearance/filters/parameters	/proc/filter /{notes}/filters /{notes}/filters/alpha /{notes}/filters/bloom /{notes}/filters/color /{notes}/filters/drop_shadow /{notes}/filters/motion_blur /{notes}/filters/rays /{notes}/filters/ripple /{notes}/filters/wave
 appearance/filters/replace	/atom/var/filters /proc/filter
 appearance/filters/replace_type	/atom/var/filters /proc/filter
 appearance/filters/transform	/proc/filter /{notes}/filters/layer
 appearance/icon/offsets	/atom/var/icon_w /atom/var/icon_z
 appearance/icon/offsets_copy	/atom/var/appearance /atom/var/icon_w /atom/var/icon_z /atom/var/pixel_w /atom/var/pixel_z
+appearance/image/named_layer	/image /proc/image
 appearance/image/offsets	/atom/var/pixel_w /atom/var/pixel_x /atom/var/pixel_y /atom/var/pixel_z /proc/image
 appearance/image/offsets_named	/atom/var/pixel_w /atom/var/pixel_z /image /proc/image
 appearance/image/vars_pixloc	/datum/var/vars /image
+appearance/initial/flags_ncc	/atom/var/appearance_flags /proc/initial
+appearance/initial/mouse_opacity	/atom/var/mouse_opacity /proc/initial
+appearance/initial/render_fields	/atom/var/render_source /atom/var/render_target /atom/var/vis_flags /proc/initial
 appearance/invisibility	/atom/var/invisibility /mutable_appearance
+appearance/mutable/dir_apply	/atom/var/appearance /atom/var/dir /mutable_appearance
+appearance/mutable/invisibility_copy	/atom/var/appearance /atom/var/invisibility /mutable_appearance
+appearance/mutable/null_icon	/atom/var/appearance /atom/var/icon /mutable_appearance
 appearance/mutable/overlay_remove	/atom/var/overlays /mutable_appearance
 appearance/mutable/overlays_cut	/atom/var/overlays /list/proc/Cut /mutable_appearance
 appearance/mutable/self_overlay	/atom/var/appearance /atom/var/overlays /mutable_appearance
+appearance/mutable/vars_iterate	/atom/var/appearance /datum/var/vars /mutable_appearance
+appearance/overlay/replace_index	/atom/var/overlays
 appearance/overlays/basic	/atom/var/icon_state /atom/var/layer /atom/var/overlays /atom/var/underlays /image /proc/image /proc/isicon
+appearance/overlays/cut_duplicate	/atom/var/overlays /atom/var/underlays /list/proc/Cut
 appearance/overlays/list_add_sub	/atom/var/overlays /operator/+= /operator/-=
 appearance/properties/copy	/atom/var/alpha /atom/var/appearance /atom/var/appearance_flags /atom/var/blend_mode /atom/var/color /atom/var/density /atom/var/dir /atom/var/icon_state /atom/var/invisibility /atom/var/layer /atom/var/opacity /atom/var/pixel_w /atom/var/pixel_x /atom/var/pixel_y /atom/var/pixel_z /atom/var/plane /atom/var/transform /image /image/var/loc /proc/image /{notes}/color-matrix
 appearance/render/targets	/atom/var/render_source /atom/var/render_target /atom/var/vis_contents /atom/var/vis_flags /atom/var/vis_locs
+appearance/snapshot/lists	/atom/var/appearance /atom/var/overlays /atom/var/underlays /atom/var/verbs
+appearance/vars/vis_unique	/atom/var/vis_contents /atom/var/vis_locs /datum/var/vars
 appearance/visibility	/atom/var/vis_flags
 assignment/adjacent_reads_writes_cond	/operator/&&= /operator/||=
 assignment/builtin/desc_tag_custom	/atom/var/desc
@@ -74,6 +99,8 @@ assignment/builtin/name_or_bare	/atom/var/name /operator/||=
 assignment/builtin/rhs_and_receivers	/atom/var/name /datum/var/tag /operator/||=
 assignment/builtin/world	/world/var/name /world/var/status
 assignment/call_arg_survival	/operator/%3f%2e /operator/&&= /operator/||=
+assignment/chain/complex_index_step	/operator/++ /operator/= /operator/[]
+assignment/chain/list_index_sub	/operator/-= /operator/= /operator/[]
 assignment/compound_arith_fields	/operator/%= /operator/*= /operator/+= /operator/-= /operator//=
 assignment/compound_bitwise_fields	/operator/%3c%3c= /operator/%3e%3e= /operator/&= /operator/^= /operator/|=
 assignment/depth2_depth3_logical	/operator/%2e /operator/&&= /operator/||=
@@ -84,12 +111,15 @@ assignment/plain_and_assign_into	/operator/:= /operator/=
 assignment/rhs/folded_source	/operator/&&= /operator/||=
 assignment/rhs/issaved_initial	/operator/||= /proc/initial /proc/issaved
 assignment/rhs/static_const_scoped	/operator/:: /operator/||= /var/const
+assignment/safe/chained_lhs_null	/operator/%3f%2e /operator/++ /operator/=
+assignment/safe/disjoint_field_rhs	/operator/%3f%2e /operator/=
 assignment/safe/list_copy	/list/proc/Copy /operator/%3f%2e /operator/+=
 assignment/safe/nested_step_statement	/operator/%3f%2e /operator/++
 assignment/safe/receiver	/operator/%3f%2e /operator/+= /operator/=
 assignment/safe/right_call	/operator/%3f%2e /operator/=
 assignment/safe/right_list	/operator/%3f%2e /operator/= /operator/[]
 assignment/safe/signed_literal	/operator/%3f%2e /operator/+= /operator/-=
+assignment/safe/src_loc_rhs	/operator/%3f%2e /operator/%3f: /operator/=
 assignment/safe_builtin_logical/chain_null	/operator/%3f%2e
 assignment/safe_builtin_logical/chain_target	/operator/%3f%2e
 assignment/safe_builtin_logical/null	/operator/%3f%2e /operator/&&= /operator/||=
@@ -110,11 +140,14 @@ atoms/locs/repeated_read	/atom/movable/var/locs
 calls/arglist/new	/proc/arglist
 calls/arglist/new_default	/datum/proc/New /proc/arglist /proc/new
 calls/arglist/release	/proc/arglist
+calls/arglist/single_empty_list	/proc/arglist /proc/new
 calls/arguments	/proc/arglist /proc/arguments /proc/arguments/named /proc/for/list /proc/var/args /proc/var/global /var/global
 calls/arguments/named_call_expr	/proc/arglist /proc/arguments/named /proc/call
 calls/arguments/named_errors	/operator/:: /proc/arglist /proc/arguments/named /proc/call /proc/hascall
 calls/arguments/named_zero_arg	/proc/arguments/named
 calls/arguments/optional	/proc/%2e%2e /proc/arguments /proc/var/args
+calls/count/over_65534	/proc/call
+calls/defaults/src_member_read	/proc/try
 calls/dispatch	/proc /proc/%2e%2e /proc/call /proc/hascall /proc/return /proc/var/src /proc/var/usr
 calls/dispatch/cross_type_verb	/operator/%2e /operator/: /proc/call
 calls/dispatch/indexed_receiver	/operator/[] /proc/call
@@ -135,12 +168,17 @@ calls/stack/sleep_child	/callee /proc/sleep /proc/var/callee /proc/var/caller
 calls/topic	/datum/proc/Topic
 compiler/assignment/declaration	/operator/= /var
 compiler/assignment/declaration_typed	/operator/= /var
+compiler/calls/chain_list_arg_receiver	/operator/%2e /operator/[]
+compiler/calls/member_invalidated_arg	/operator/%2e /proc
 compiler/calls/static_proc	/operator/: /proc
 compiler/colon/builtin_proc_as_var	/operator/:
+compiler/colon/untyped_vs_global_shadow	/operator/: /var/global
 compiler/comments	/DM/comment
 compiler/debug	/DM/preprocessor/define/DEBUG
 compiler/debug/caught	/DM/preprocessor/define/DEBUG /exception /proc/CRASH
+compiler/debug/deep_throw_stack	/exception /proc/throw /world/proc/Error
 compiler/debug/eof_no_newline	/exception /preprocessor/include /proc/try
+compiler/debug/error_caller_for_walk	/callee /proc/var/caller /world/proc/Error
 compiler/debug/error_caller_walk	/callee /proc/var/caller /world/proc/Error
 compiler/debug/error_thrown_identity	/exception /proc/refcount /proc/throw /world/proc/Error
 compiler/debug/frames	/callee /proc/var/callee /proc/var/caller
@@ -148,16 +186,23 @@ compiler/debug/runtime_stack	/DM/preprocessor/define/DEBUG /exception /world/pro
 compiler/debug/src_del_no_error	/datum/proc/Del /proc/del /proc/try /world/proc/Error
 compiler/debug/stack	/DM/preprocessor/define/DEBUG /exception /proc/CRASH /world/proc/Error
 compiler/debug/throw_long_message	/exception /proc/throw /world/proc/Error
+compiler/defaults/gap_trailing_numeric	/proc
+compiler/defaults/member_and_world_read	/proc /var/src /world
 compiler/diagnostic/atom_click_control	/obj /proc
 compiler/diagnostic/atom_vis_flags	/atom /atom/var/vis_flags
+compiler/diagnostic/banner_green_scope	/operator/::
+compiler/diagnostic/banner_green_scope_control	/operator/::
 compiler/diagnostic/builtin_type	/proc
 compiler/diagnostic/call_number	/proc/call
 compiler/diagnostic/call_number_paren	/proc/call
 compiler/diagnostic/call_string	/proc/call
+compiler/diagnostic/colon_cross_branch_var	/operator/:
 compiler/diagnostic/cross	/mutable_appearance
 compiler/diagnostic/css	/DM/text/style /client/var/script /client/var/script/style /{{appendix}}/css
 compiler/diagnostic/css_unit	/DM/text/style /client/var/script/style
+compiler/diagnostic/direct_call_wrong_type	/operator/%2e
 compiler/diagnostic/directive	/DM/preprocessor/error
+compiler/diagnostic/directive_quote	/DM/preprocessor/error
 compiler/diagnostic/div_space	/operator//
 compiler/diagnostic/div_var	/operator//
 compiler/diagnostic/divide	/DM/null /operator//
@@ -195,6 +240,8 @@ compiler/diagnostic/macro_astype_dot	/DM/preprocessor/define /operator/%2e /proc
 compiler/diagnostic/macro_chain	/DM/preprocessor/define
 compiler/diagnostic/macro_escaped_ident	/DM/preprocessor/define
 compiler/diagnostic/macro_space	/DM/preprocessor/define /operator/::
+compiler/diagnostic/newlist_subtype_after	/proc/newlist
+compiler/diagnostic/newlist_subtype_before	/proc/newlist
 compiler/diagnostic/optimize	/DM/preprocessor/pragma/optimize
 compiler/diagnostic/orphan_possessive	/DM/text/macros
 compiler/diagnostic/page	/DM/text/style /client/var/script/style /{{appendix}}/css
@@ -217,9 +264,14 @@ compiler/diagnostic/pragma_lint	/DM/preprocessor/pragma/warn
 compiler/diagnostic/pragma_multi	/DM/preprocessor/pragma /DM/preprocessor/pragma/warn
 compiler/diagnostic/proc_in_var_space	/proc /var
 compiler/diagnostic/proc_in_var_tab	/proc /var
+compiler/diagnostic/proc_invalid_modifier	/proc
+compiler/diagnostic/proc_invalid_modifier_const	/proc
+compiler/diagnostic/proc_invalid_modifier_static	/proc
+compiler/diagnostic/safe_call_wrong_type	/operator/%3f%2e
 compiler/diagnostic/safe_post_dec_warn	/operator/%3f%2e /operator/--
 compiler/diagnostic/safe_pre_inc_warn	/operator/%3f%2e /operator/++
 compiler/diagnostic/scope_chain	/operator/::
+compiler/diagnostic/self_modified_type	/proc/new
 compiler/diagnostic/self_scope	/operator/::
 compiler/diagnostic/static_explicit_src	/proc/var/src /var/static
 compiler/diagnostic/static_explicit_usr	/proc/var/usr /var/static
@@ -229,6 +281,7 @@ compiler/diagnostic/static_initial	/operator/::
 compiler/diagnostic/static_local_read	/DM/preprocessor/pragma/warn /var/static
 compiler/diagnostic/static_local_write	/DM/preprocessor/pragma/warn /var/static
 compiler/diagnostic/static_unused	/DM/preprocessor/pragma/warn /var/global
+compiler/diagnostic/static_var_used_local	/var/static
 compiler/diagnostic/style	/DM/text/style /client/var/script /client/var/script/style /{{appendix}}/css
 compiler/diagnostic/switch_after_else	/proc/switch
 compiler/diagnostic/switch_text_hi	/proc/switch
@@ -237,8 +290,10 @@ compiler/diagnostic/switch_var_hi	/proc/switch
 compiler/diagnostic/switch_var_lo	/proc/switch
 compiler/diagnostic/use_before_decl	/var
 compiler/diagnostic/var_block_new	/proc /var
+compiler/diagnostic/vars_same_name_as_next_type	/var
 compiler/diagnostic/void	/DM/preprocessor/define /operator/::
 compiler/diagnostic/warning	/DM/preprocessor/warn
+compiler/diagnostic/warning_quote	/DM/preprocessor/warn
 compiler/diagnostic/xref	/operator/path/%2e /proc/new
 compiler/division/default	/operator//
 compiler/division/global	/operator// /var
@@ -249,11 +304,13 @@ compiler/for/global_list_control	/proc/for/list
 compiler/implied_type/assign	/DM/preprocessor/__IMPLIED_TYPE__ /proc/istype
 compiler/implied_type/astype	/DM/preprocessor/__IMPLIED_TYPE__ /proc/astype
 compiler/implied_type/astype_rhs_macro	/DM/preprocessor/__IMPLIED_TYPE__ /proc/astype
+compiler/init/field_new_instance	/proc/new /var
 compiler/initial/restore_and_short_circuit	/area /proc/initial
 compiler/issaved/type	/proc/issaved
 compiler/limits/globals	/var/global
 compiler/limits/overrides_initial	/proc/initial /var
 compiler/limits/return_slot	/proc/return /proc/var/%2e
+compiler/limits/return_slot_uninit	/var
 compiler/lists/area_path_initializers	/area /proc/list
 compiler/lists/macro_key_assoc	/list/associations /proc/list
 compiler/lists/paren_len	/list/var/len /operator/%2e
@@ -274,6 +331,8 @@ compiler/nameof/variants	/operator/:: /proc/nameof
 compiler/new/alist_index	/operator/[] /proc/alist /proc/new
 compiler/new/list_index	/operator/[] /proc/new
 compiler/new/modified_type_parens	/proc/new
+compiler/newlist/modified_subtype_path	/proc/newlist
+compiler/optimize/const_plus_cmp	/operator/+ /operator/==
 compiler/optimize/power	/DM/preprocessor/pragma/optimize
 compiler/path/same_root_proc	/operator/path/%2e
 compiler/path/world_node	/operator/path
@@ -285,7 +344,9 @@ compiler/pragma/syntax_selective	/DM/preprocessor/pragma /DM/preprocessor/pragma
 compiler/pragma/warnings	/DM/preprocessor/pragma /DM/preprocessor/pragma/push /DM/preprocessor/pragma/warn /proc/lentext
 compiler/preprocessor/skipped_raw_quoted	/DM/preprocessor/if
 compiler/preprocessor/skipped_raw_string	/DM/preprocessor/if
+compiler/return/dot_in_expr	/proc/return
 compiler/return/subtract	/proc/%2e /proc/return /proc/var/%2e
+compiler/savefile/dir_find	/list/proc/Find /savefile/var/dir
 compiler/scope/const_parent_flags	/datum/var/parent_type /operator/::
 compiler/scope/cross_type_override	/operator/::
 compiler/scope/global_through_null	/var/global
@@ -332,6 +393,7 @@ files/text/bom_filename	/proc/fcopy /proc/file2text /proc/text2ascii
 files/text/copy	/DM/cache /proc/fcopy /proc/fcopy_rsc /proc/fdel /proc/fexists /proc/file /proc/file2text /proc/flist /proc/ftime /proc/isfile /proc/text2file
 files/text/space_before_newline	/proc/file2text /proc/findtext /proc/text2file
 flow/calls_and_aliases	/operator/%2e /operator/%3f%2e /proc/call
+flow/control/branch_and_switch_counts	/DM/preprocessor/pragma/syntax /proc/do /proc/for /proc/if /proc/pick /proc/switch /proc/while
 flow/del	/datum/proc/Del /operator/%3f%2e /proc/del
 flow/do_while/continue_cond	/proc/continue /proc/do
 flow/do_while/continue_implicit_cond	/proc/continue /proc/do
@@ -371,6 +433,7 @@ flow/scheduler/background	/proc/set/background
 flow/scheduler/edges	/proc/del /proc/set/waitfor /proc/sleep /proc/spawn
 flow/scheduler/sleep_expr_once	/proc/del /proc/sleep
 flow/scheduler/spawn	/proc/sleep /proc/spawn /world/var/time
+flow/scheduler/spawn_block_order	/proc/spawn
 flow/scheduler/spawn_step_ticks	/proc/sleep /proc/spawn /proc/step
 flow/scheduler/waitfor	/proc/set/waitfor
 flow/scoped_statics	/operator/::
@@ -380,6 +443,7 @@ flow/src_and_builtins	/atom/var/name /operator/||= /proc/var/src
 flow/switch	/proc/switch
 flow/switch/semantics	/proc/switch
 flow/ternary	/operator/%3f
+flow/try/untaken_catch_loc	/proc/try
 http/chunked	/proc/file2text /world/proc/Export
 http/concurrent_two_servers	/proc/file2text /world/proc/Export
 http/concurrent_waitfor	/proc/file2text /world/proc/Export
@@ -389,15 +453,19 @@ http/status	/world/proc/Export
 http/status_204	/world/proc/Export
 http/status_403	/world/proc/Export
 icons/empty/insert	/icon /icon/proc/Height /icon/proc/IconStates /icon/proc/Insert /icon/proc/New /icon/proc/Width /proc/icon
+icons/empty/insert_scale	/icon/proc/Height /icon/proc/Insert /icon/proc/Scale /icon/proc/Width /proc/fcopy_rsc
 icons/generated/colors	/DM/icon/arithmetic /icon /icon/proc/Blend /icon/proc/MapColors /icon/proc/SetIntensity /icon/proc/SwapColor /proc/icon
 icons/generated/geometry	/DM/icon /icon /icon/proc/Crop /icon/proc/DrawBox /icon/proc/Flip /icon/proc/GetPixel /icon/proc/Height /icon/proc/Scale /icon/proc/Shift /icon/proc/Turn /icon/proc/Width /proc/icon /proc/isicon /proc/turn
 icons/generated/states	/DM/icon /atom/var/icon /icon /icon/proc/GetPixel /icon/proc/Height /icon/proc/IconStates /icon/proc/Insert /icon/proc/New /icon/proc/Width /proc/icon /proc/icon_states /proc/isicon
 icons/gif/dimensions	/DM/icon /DM/preprocessor/define/FILE_DIR /atom/var/icon
+icons/insert/skip_frame	/icon/proc/GetPixel /icon/proc/Insert
+icons/insert/unfilled_dirs	/icon/proc/GetPixel /icon/proc/Insert
 icons/mapcolors/rgba16	/icon/proc/MapColors
 icons/persist/modified_file_savefile	/icon /icon/proc/DrawBox /icon/proc/GetPixel /icon/proc/SwapColor /proc/fcopy /proc/fcopy_rsc /savefile
 icons/pixel/colors	/DM/icon/arithmetic /icon/proc/Blend /icon/proc/MapColors /icon/proc/SetIntensity /icon/proc/SwapColor
 icons/pixel/direction	/icon/proc/GetPixel
 icons/pixel/edit	/DM/icon /icon/proc/Crop /icon/proc/DrawBox /icon/proc/Flip /icon/proc/GetPixel /icon/proc/Height /icon/proc/Shift /icon/proc/Turn /icon/proc/Width /proc/icon /proc/isicon /proc/turn/icon
+icons/scale/after_swapcolor	/icon/proc/Height /icon/proc/Scale /icon/proc/SwapColor /icon/proc/Width
 icons/size/empty	/icon/proc/Size
 icons/size/resize	/icon/proc/Scale /icon/proc/Size
 icons/size/saved	/icon/proc/Size
@@ -416,10 +484,14 @@ json/encode/unicode_valid	/proc/ascii2text /proc/json_decode /proc/json_encode /
 json/encode/vars_object	/datum/var/vars /list/proc/Copy /proc/json_decode /proc/json_encode
 json/flags	/proc/json_decode /proc/json_encode
 json/invalid	/proc/json_decode
+json/keys/missing_vs_null	/DM/null /proc/json_decode /proc/json_encode
 json/strict_special_numbers	/proc/json_decode
 json/unicode/codepoints_roundtrip	/proc/ascii2text /proc/json_decode /proc/json_encode /proc/text2ascii /{notes}/Unicode
 json/unicode/cyrillic	/proc/json_decode /proc/json_encode /{notes}/Unicode
 json/values	/proc/json_decode /proc/json_encode
+lifetime/exceptions/refcount_unwind	/proc/CRASH /proc/arglist /proc/call /proc/del /proc/refcount /proc/throw /proc/try
+lists/aliasing/ops_and_copy	/list/operators /list/proc/Add /list/proc/Copy /proc/list
+lists/assoc/mutations_and_order	/list/proc/Cut /list/proc/Find /list/proc/Insert /list/proc/Join /list/proc/Remove /list/proc/RemoveAll /list/proc/Splice /list/proc/Swap
 lists/associations/copy	/list/associations /proc/list
 lists/associations/edges	/list/associations /operator/[] /operator/in /proc/list
 lists/branching_rhs_and_contexts	/operator/&&= /operator/[] /operator/||=
@@ -442,6 +514,7 @@ lists/image/new_self_collect	/image /list/operators /list/proc/Add
 lists/index/datum_rejected	/datum/var/vars /operator/. /operator/[]
 lists/index/null_write	/operator/[] /proc/try
 lists/insert/memory	/list/proc/Insert
+lists/iteration/mutation_modes	/proc/alist /proc/for/list
 lists/list_adjacent_reads	/operator/[] /operator/||=
 lists/list_assoc_string_keys	/list/associations /operator/[] /operator/||=
 lists/list_logical_cache_key	/operator/&&= /operator/[] /operator/||=
@@ -500,6 +573,7 @@ lists/special/vars_enumeration	/datum/var/vars /list/proc/Find /operator/in
 lists/special/vars_intersect	/datum/var/vars /operator/&
 lists/special/verbs_args	/atom/var/verbs /proc/var/args
 lists/special/vis_contents	/atom/var/vis_contents /atom/var/vis_locs
+lists/values/aliasing_and_params_edges	/proc/list2params /proc/params2list /proc/values_cut_over /proc/values_cut_under /proc/values_dot
 lists/values/arithmetic	/proc/values_dot /proc/values_product /proc/values_sum
 lists/values/cut	/proc/values_cut_over /proc/values_cut_under
 lists/values/cut_edges	/proc/values_cut_over /proc/values_cut_under
@@ -522,6 +596,7 @@ math/color/channels	/proc/rgb /proc/rgb2num /{{appendix}}/color-space
 math/color/clamp	/proc/rgb /{{appendix}}/color-space
 math/color/gradient	/proc/gradient /{notes}/color-gradient
 math/color/gradient_gaps	/proc/gradient /{notes}/color-gradient /{{appendix}}/color-space
+math/color/gradient_hue_interior	/proc/gradient /proc/rgb2num /{notes}/color-gradient /{{appendix}}/color-space
 math/color/gradient_loop_negative	/proc/gradient /{notes}/color-gradient
 math/color/gradient_modes	/proc/gradient /{notes}/color-gradient
 math/color/gradient_omitted_color	/proc/gradient /{notes}/color-gradient
@@ -532,7 +607,9 @@ math/color/matrix_excess_elements	/atom/var/color
 math/color/named_and_bounds	/proc/rgb /proc/rgb2num /{{appendix}}/color-space /{{appendix}}/html-colors
 math/color/rgb2num_nonstring	/proc/rgb2num
 math/color/rgb2num_runtime_list	/proc/rgb /proc/rgb2num /{{appendix}}/color-space
+math/color/rgb2num_typepath_null	/proc/rgb2num
 math/color/rgb_null_alpha	/proc/rgb
+math/color/rgb_null_alpha_runtime	/DM/null /proc/rgb
 math/color/spaces	/proc/rgb /proc/rgb2num /{{appendix}}/color-space /{{appendix}}/html-colors
 math/domain/boundaries	/proc/abs /proc/ceil /proc/clamp /proc/cos /proc/floor /proc/fract /proc/log /proc/matrix /proc/max /proc/min /proc/round /proc/sin /proc/sqrt /proc/tan /proc/trunc
 math/format/num2text_high_precision	/proc/num2text /{notes}/numbers
@@ -541,8 +618,11 @@ math/format/radix_and_literals	/proc/num2text /proc/text2num /{notes}/numbers
 math/format/radix_leading_space_neg	/proc/text2num
 math/format/radix_unsigned	/proc/num2text
 math/ieee/comparisons	/proc/isnum /proc/sign
+math/ieee/decimal_accumulation	/operator/+= /proc/num2text /proc/round
+math/ieee/negative_zero	/operator/!= /operator/- /operator/== /proc/text2num
 math/infinity/constant	/proc/isinf /proc/isnan
 math/infinity/edges	/proc/isinf /proc/isnan
+math/infinity/nan_literals	/operator/== /proc/isnan
 math/infinity/variable	/proc/isinf /proc/isnan
 math/lerp/edges	/proc/lerp
 math/lerp/matrix	/proc/lerp
@@ -559,8 +639,10 @@ math/matrix/degenerate	/matrix/proc/Invert /proc/matrix
 math/matrix/divide_constant	/matrix /matrix/operators
 math/matrix/equality	/matrix/operators
 math/matrix/equality_fields	/matrix/operators
+math/matrix/inline_arithmetic	/matrix /matrix/operators /proc/matrix
 math/matrix/interpolate	/matrix/proc/Interpolate
 math/matrix/interpolate_linear	/matrix /matrix/proc/Interpolate /proc/matrix
+math/matrix/interpolate_scale_flip	/matrix /matrix/proc/Interpolate /matrix/proc/Scale /proc/matrix
 math/matrix/inverse	/matrix/proc/Invert /matrix/proc/Scale /matrix/proc/Translate /proc/matrix
 math/matrix/inverse_zero_pivot	/matrix /matrix/operators /matrix/proc/Invert /proc/matrix /proc/turn/matrix
 math/matrix/operators	/matrix /matrix/operators
@@ -600,43 +682,76 @@ math/sign/vector	/proc/sign
 math/trig_color/roundtrip_invariants	/proc/arctan /proc/cos /proc/rgb /proc/rgb2num /proc/sin
 math/turn/dir_edges	/proc/turn
 math/turn/generator	/{notes}/generators
+math/turn/generator_angle	/proc/generator /proc/turn /{notes}/generators /{notes}/particles
 math/turn/generator_proc	/{notes}/generators
 math/turn/vector_3d	/proc/turn/vector /vector/proc/Turn
 modes/pixel/bounds_vector_abs	/proc/bounds /world/var/maxz
 modes/pixel/cross_z_lerp	/pixloc /pixloc/var/z /proc/lerp /proc/pixloc /world/var/maxz
+modes/pixel/half_pixel_contact	/atom/movable/var/step_x /proc/step /world/var/movement_mode
 modes/pixel/map_edge	/atom/movable/proc/Move /atom/movable/var/step_x /atom/movable/var/step_y /world/var/movement_mode
 modes/pixel/mob_group	/atom/movable/proc/Bump /atom/proc/Cross /atom/var/density /mob/var/group /proc/step /world/var/movement_mode
+modes/pixel/neg_bound_edge	/atom/movable/var/bound_x /atom/movable/var/bound_y /proc/step
+modes/pixel/non_dense_enter_bump	/atom/movable/proc/Bump /atom/proc/Enter /world/var/movement_mode
+modes/pixel/shallow_diagonal_hit	/atom/movable/proc/Bump /atom/movable/proc/Move /world/var/movement_mode
 modes/pixel/slide_and_bounds	/atom/movable/proc/Bump /atom/movable/proc/Move /atom/movable/var/bound_height /atom/movable/var/bound_width /atom/movable/var/bound_x /atom/movable/var/locs /atom/movable/var/step_size /atom/movable/var/step_x /atom/movable/var/step_y /atom/proc/Enter /atom/proc/Entered /atom/proc/Exit /atom/proc/Exited /atom/var/density /atom/var/z /proc/bounds /proc/bounds_dist /proc/step /world/var/maxz /world/var/movement_mode /{notes}/pixel-movement
+modes/pixel/step_adjacent_nondense	/proc/step_to /world/var/movement_mode
+modes/pixel/step_one_default	/atom/movable/var/step_size /proc/step /world/var/movement_mode
+modes/pixel/step_towards_same_tile	/proc/step_towards /world/var/movement_mode
+modes/pixel/straddle_oview_self	/proc/oview /proc/view
+modes/pixel/straddle_view_mob_once	/proc/view /world/var/movement_mode
+modes/pixel/straddle_view_unique	/atom/movable/var/locs /proc/oview /proc/view
 modes/pixel/tile_mover	/atom/movable/var/step_x /atom/movable/var/step_y /atom/var/appearance_flags /proc/step /world/var/movement_mode /{notes}/pixel-movement
+modes/pixel/tile_mover_half_block	/atom/var/appearance_flags /proc/step /world/var/movement_mode
 modes/pixel/turf_contents	/atom/movable/proc/Bump /atom/movable/proc/Move /atom/proc/Cross /atom/proc/Crossed /atom/proc/Enter /atom/proc/Entered /atom/proc/Exit /atom/proc/Exited /atom/proc/Uncross /atom/proc/Uncrossed /atom/var/density /world/var/movement_mode /{notes}/pixel-movement
+modes/pixel/two_tile_step_limit	/atom/movable/var/step_size /atom/var/appearance_flags /proc/step /world/var/movement_mode
+modes/pixel/uncrossed_container_move	/atom/movable/proc/Move /atom/proc/Uncrossed
 modes/pixel/vector_move	/atom/movable/proc/Move /atom/movable/var/step_x /atom/movable/var/step_y /atom/var/z /pixloc /proc/pixloc /proc/step /world/var/maxz /{notes}/pixel-movement
+modes/pixel/wide_bump_once	/atom/movable/proc/Bump /atom/movable/var/bound_width
+modes/tile/area_shared_new	/area /operator/new
+modes/tile/bounds_dist_infinite	/proc/bounds_dist /proc/isinf
+modes/tile/dual_gate_bump	/atom/movable/proc/Bump /atom/proc/Cross /world/var/movement_mode
 modes/tile/grid_lock	/atom/movable/proc/Move /atom/movable/var/step_size /atom/movable/var/step_x /atom/movable/var/step_y /atom/var/z /proc/step /proc/step_away /proc/step_towards /world/var/maxz /world/var/movement_mode
+modes/tile/initial_wide_locs	/atom/movable/var/bounds /atom/movable/var/locs /world/var/movement_mode
 modes/tile/mob_group	/atom/movable/proc/Bump /atom/proc/Cross /atom/var/density /mob/var/group /proc/step /world/var/movement_mode
 modes/tile/multi_tile_bounds	/atom/movable/proc/Bump /atom/movable/var/bound_height /atom/movable/var/bound_width /atom/movable/var/locs /atom/movable/var/step_x /atom/movable/var/step_y /atom/var/density /proc/step /world/var/movement_mode
+modes/tile/multi_z_block	/proc/block
+modes/tile/non_dense_enter_bump	/atom/movable/proc/Bump /atom/proc/Enter /world/var/movement_mode
+modes/tile/step_adjacent_nondense	/proc/step_to /world/var/movement_mode
 modes/tile/turf_contents	/atom/movable/proc/Bump /atom/movable/proc/Move /atom/proc/Cross /atom/proc/Crossed /atom/proc/Enter /atom/proc/Entered /atom/proc/Exit /atom/proc/Exited /atom/proc/Uncross /atom/proc/Uncrossed /atom/var/density /world/var/movement_mode
+modes/tile/two_tile_step_limit	/atom/movable/var/step_size /proc/step /world/var/movement_mode
 modes/tile/vector_snap	/atom/movable/proc/Move /atom/movable/var/step_x /atom/movable/var/step_y /pixloc /proc/pixloc /proc/step
 movement/area/delete	/area /proc/del /world/var/area
 movement/area/exit	/area /area/room /atom/proc/Uncross
 movement/area/exit_turf	/area /area/room /atom/proc/Exit /atom/proc/Uncross /turf
 movement/bounds/contains	/atom/movable/var/bound_width /atom/movable/var/locs
+movement/bounds/overhang_contents	/atom/movable/var/bound_width /atom/movable/var/locs /atom/var/contents
 movement/bounds/query	/atom/movable/var/bound_height /proc/bounds /proc/bounds_dist /proc/obounds
+movement/decls/compile_time_fields	/atom/movable/var/glide_size /atom/movable/var/step_size /atom/var/appearance_flags
+movement/events/bump_target	/atom/movable/proc/Bump /proc/step
 movement/events/cross	/atom/movable/proc/Bump /atom/movable/proc/Move /atom/proc/Cross /atom/proc/Crossed /atom/proc/Uncross /atom/proc/Uncrossed /atom/var/density
+movement/events/cross_mob	/atom/proc/Crossed /atom/proc/Uncrossed /mob
 movement/events/enter	/atom/proc/Enter /atom/proc/Entered /atom/proc/Exit /atom/proc/Exited
+movement/events/uncross_veto	/atom/movable/proc/Move /atom/proc/Uncross
+movement/flags/preserve_tile_mover	/atom/var/appearance_flags /atom/var/density /atom/var/gender
 movement/grid/contents	/atom/var/contents /atom/var/loc /atom/var/x /atom/var/y /atom/var/z /world/var/contents
 movement/grid/edges	/proc/get_dir /proc/get_dist /proc/get_step /proc/locate /proc/turn
 movement/grid/opacity	/atom/movable/var/step_size /atom/var/opacity
 movement/grid/paths	/proc/walk_away /proc/walk_to /proc/walk_towards
 movement/grid/random	/proc/get_step_rand /proc/step_rand
 movement/grid/regions	/proc/block /proc/orange /proc/oview /proc/range /proc/view
+movement/grid/step_from_turf	/proc/get_step_to
 movement/grid/steps	/proc/get_step_away /proc/get_step_to /proc/get_step_towards /proc/step_away /proc/step_towards
 movement/grid/visibility	/proc/oviewers /proc/viewers
 movement/grid/walk	/proc/walk
 movement/grid/walk_random	/proc/walk_rand
 movement/grid/walk_random_default	/proc/walk_rand
+movement/locate/area_and_movable	/area /proc/locate
+movement/locate/wide_area_span	/area /atom/movable/var/bound_width /proc/locate
 movement/path/diagonal	/proc/get_steps_to /proc/step
 movement/path/far_target	/proc/get_dist /proc/step_to
 movement/path/obstacle	/proc/step_to
 movement/path/reboot	/world/proc/Reboot
+movement/path/walk_obstacle	/proc/walk /proc/walk_to
 movement/pixel/alignment	/atom/movable/proc/Move /atom/movable/var/step_x /atom/movable/var/step_y
 movement/pixel/alignment_accum	/atom/movable/proc/Move /atom/movable/var/step_x /atom/movable/var/step_y
 movement/pixloc/assign	/atom/movable/var/step_x /atom/movable/var/step_y
@@ -663,12 +778,16 @@ objects/startup/holder_list_init	/datum/proc/Del /datum/proc/New /image /proc/de
 operators/arithmetic	/operator /operator/% /operator/%25%25 /operator/%25%25= /operator/() /operator/* /operator/** /operator/+ /operator/-
 operators/arithmetic/divide_null_runtime	/DM/null /operator//
 operators/arithmetic/grouping_order	/operator/* /operator/+ /proc/isinf /proc/num2text
+operators/arithmetic/null_div_zero_runtime	/DM/null /operator//
 operators/arithmetic/variable_binary	/operator/% /operator/%3c%3c/shift /operator/%3e%3e/shift /operator/**
 operators/arithmetic/zero_div_null	/DM/null /operator/%3c /operator/%3c= /operator/%3e /operator/%3e= /operator//
+operators/assign/null_lhs	/DM/null /operator/&= /operator/* /operator/*= /operator// /operator//= /operator/^= /operator/|=
 operators/assign/shift	/operator/%3c%3c= /operator/%3e%3e= /operator/overload
 operators/assign/shift_left_fallback	/operator/%3c%3c /operator/%3c%3c=
 operators/assign/shift_right_fallback	/operator/%3e%3e /operator/%3e%3e=
 operators/bits	/operator/%3c%3c /operator/%3c%3c/shift /operator/%3e%3e /operator/%3e%3e/shift /operator/& /operator/^ /operator/| /operator/~
+operators/bits/assign_null_rhs	/DM/null /operator/^ /operator/^= /operator/| /operator/|=
+operators/bits/mask_constant_fold	/operator/& /operator/^ /operator/|
 operators/bits/non_numeric_lhs	/operator/%3c%3c/shift /operator/%3e%3e/shift
 operators/bits/width_24bit	/operator/%3c%3c/shift /operator/%3e%3e/shift /operator/~
 operators/bitwise/xor_and_precedence	/operator/& /operator/^
@@ -676,12 +795,16 @@ operators/compare/equivalence	/operator/overload /operator/~! /operator/~=
 operators/compare/equivalence_dispatch	/operator/overload /operator/~! /operator/~=
 operators/compare/instance_rhs	/operator/%3c /operator/%3c= /operator/%3c=%3e /operator/%3e /operator/%3e=
 operators/compare/order	/operator/%3c=%3e
+operators/const_vs_runtime/ops	/DM/preprocessor/pragma/optimize /operator/%3c%3c/shift /operator/%3c=%3e /operator/%3e%3e/shift /operator/** /operator/in
+operators/eval/not_and_assign_counts	/operator/! /operator/%3f%2e /operator/%3f: /operator/%3f[] /operator/++ /operator/+= /operator/-- /operator/:=
 operators/eval/shortcircuit_counts	/operator/%3f /operator/%3f%2e /operator/%3f[] /operator/&& /operator/&&= /operator/|| /operator/||=
 operators/input/fallback_release	/operator/%3e%3e/input /operator/overload /proc/refcount /savefile
 operators/input/overload	/operator/%3e%3e/input /operator/overload
 operators/io/error_arg_release	/operator/overload /proc/refcount
 operators/io/infix_error_release	/operator/%3c%3c/output /operator/%3e%3e/input /operator/overload /proc/refcount
 operators/order	/operator/!= /operator/%3c /operator/%3c= /operator/%3e /operator/%3e=
+operators/output/browse_html	/proc/browse
+operators/output/browse_icon	/icon /proc/browse /proc/browse_rsc /proc/fcopy_rsc
 operators/output/fallback	/operator/%3c%3c/output
 operators/output/overload_control_args	/operator/%3c%3c/output /operator/overload /proc/output
 operators/output/overload_forms	/operator/%3c%3c/output /operator/overload /proc/text
@@ -692,8 +815,14 @@ operators/output/return	/operator/%3c%3c/output
 operators/output/return_explicit	/operator/%3c%3c/output /proc/output
 operators/output/sound_headless	/operator/%3c%3c/output /sound
 operators/output/value_error	/operator/%3c%3c/output /proc/output /proc/refcount
+operators/overload/datum_shift_and_add_assign	/operator/%3c%3c /operator/+=
 operators/overload/equiv_and_order	/operator/%3c=%3e /operator/overload /operator/~! /operator/~=
+operators/overload/equiv_self_identity	/operator/~! /operator/~=
+operators/overload/mob_add	/mob /operator/+
+operators/overload/mod_datum	/operator/%25
+operators/overload/pow_datum	/operator/**
 operators/overload/semantics	/operator/% /operator/%25%25 /operator/%3c%3c/shift /operator/%3e%3e/shift /operator/%3f[] /operator/++ /operator/- /operator/-- /operator/:= /operator/[] /operator/overload /operator/~
+operators/precedence/in_logical	/operator/&& /operator/in /operator/||
 operators/precedence/shortcircuit	/DM/null /operator/% /operator/%25%25 /operator/%3c%3c/shift /operator/%3f /operator/%3f%2e /operator/%3f: /operator/%3f[] /operator/&& /operator/&&= /operator/= /operator/in /operator/|| /operator/||= /operator/~
 operators/safe/assign_rhs_null	/operator/%3f%2e /operator/=
 operators/safe/computed_key_list_rhs	/operator/%3f%2e /operator/[]
@@ -703,6 +832,7 @@ operators/safe/member_list_self_var	/operator/%3f%2e /operator/[]
 operators/safe/mixed_index	/operator/%3f%2e /operator/[]
 operators/safe/null_stack_loop	/operator/%3f%2e
 operators/safe/same_name_proc	/operator/%3f%2e /operator/%3f:
+operators/safe/typed_proc_dispatch	/operator/%3f%2e
 operators/step/reference	/operator/++ /operator/-- /operator/overload
 operators/step/statement	/operator/++ /operator/-- /operator/overload
 operators/step/statement_datum	/operator/++
@@ -714,14 +844,19 @@ operators/turn/mob_area	/area /mob /proc/turn
 peer/export/persist_concurrent	/proc/shutdown /proc/startup /world/proc/Export /world/proc/Topic
 peer/shutdown/default	/proc/shutdown /proc/startup /world/proc/Export /world/proc/Topic
 peer/startup/concurrent_port	/proc/shutdown /proc/startup /world/proc/Export /world/proc/Topic /world/var/params
+peer/startup/multi_session	/proc/shutdown /proc/startup /world/proc/Export /world/proc/Topic
+peer/startup/openport_reboot	/proc/shutdown /proc/startup /world/proc/Export /world/proc/OpenPort /world/proc/Reboot /world/proc/Topic
 peer/topic/params	/proc/shutdown /proc/startup /world/proc/Export /world/proc/Topic /world/var/params /world/var/visibility
 peer/topic/ping	/proc/shutdown /proc/startup /world/proc/Export /world/proc/Topic
 peer/transfer/path	/proc/shutdown /world/proc/Export /world/proc/Import
 peer/transfer/savefile	/proc/shutdown /world/proc/Export /world/proc/Import
+perception/oview/null_loc_one	/proc/oview
+perception/oview/null_loc_zero	/proc/oview /proc/view
 perception/text/icon_macro	/DM/text/macros /DM/text/macros/icon
 perception/verbs/arguments	/verb /verb/arguments /verb/var/args
 perception/verbs/context	/atom/var/verbs /verb /verb/var/src /verb/var/usr
 perception/verbs/return_slot	/verb /verb/var/%2e
+perception/view/null_and_room	/area /proc/orange /proc/oview /proc/range /proc/view
 perception/visibility/infrared	/atom/var/infra_luminosity /atom/var/opacity /mob/var/see_infrared /mob/var/sight /proc/oviewers /proc/view /proc/viewers
 perception/visibility/invisibility	/atom/var/invisibility /mob/var/see_invisible /proc/oview /proc/oviewers /proc/view /proc/viewers
 perception/visibility/luminosity	/atom/var/luminosity /atom/var/opacity /proc/view /proc/viewers
@@ -803,6 +938,7 @@ savefile/export/subtrees	/savefile /savefile/proc/ExportText /savefile/proc/Impo
 savefile/filters/aliased	/atom/var/filters /proc/filter /savefile /{notes}/filters/bloom /{notes}/filters/color /{notes}/filters/rays /{notes}/filters/ripple
 savefile/filters/empty_omit	/atom/var/filters /proc/filter /savefile /savefile/var/dir
 savefile/hooks	/datum/proc/Read /datum/proc/Write /savefile
+savefile/hooks/null_and_missing_keys	/DM/null /datum/proc/Read /datum/proc/Write /proc/issaved /savefile/operator/%3c%3c /savefile/operator/%3e%3e /savefile/var/dir
 savefile/hooks/serialization	/atom/var/verbs /datum/proc/Read /datum/proc/Write /proc/issaved /savefile /savefile/operator/%3c%3c /savefile/operator/%3e%3e
 savefile/icons/overlays	/savefile /savefile/operator/%3c%3c /savefile/operator/%3e%3e
 savefile/image/vars_roundtrip	/datum/var/vars /image /savefile
@@ -818,6 +954,7 @@ savefile/overlays/pixel_offset_range	/atom/var/overlays /atom/var/pixel_x /atom/
 savefile/overlays/resource_remove	/atom/var/overlays /atom/var/plane /savefile
 savefile/paths/modified_type	/operator/path /savefile /savefile/operator/%3c%3c /savefile/operator/%3e%3e
 savefile/paths/repeated_decks	/proc/ispath /savefile /savefile/proc/ExportText /savefile/proc/ImportText
+savefile/refs/export_import_graph	/savefile /savefile/proc/ExportText /savefile/proc/ImportText
 savefile/refs/graphs	/savefile /savefile/operator/%3c%3c /savefile/operator/%3e%3e
 savefile/refs/mutation_independence	/savefile /savefile/operator/%3c%3c /savefile/operator/%3e%3e
 savefile/reopen/overwrite	/savefile /savefile/proc/Flush /savefile/proc/New
@@ -839,11 +976,14 @@ server/shell/safe	/proc/shell
 server/shutdown	/proc/shutdown /world/proc/Del
 server/topic/default	/world/proc/Topic
 server/topic/ping	/world/proc/Topic
+spatial/bounds/null_loc_safe	/proc/bounds /proc/obounds
 spatial/bounds/offsets	/atom/movable/var/bound_height /atom/movable/var/bound_width /atom/movable/var/bound_x /atom/movable/var/bound_y /atom/movable/var/locs /atom/movable/var/step_x /atom/movable/var/step_y /atom/var/dir /atom/var/loc /atom/var/pixel_w /atom/var/pixel_x /atom/var/pixel_y /atom/var/pixel_z /proc/bounds_dist /{notes}/pixel-movement
 spatial/bounds/overloads	/atom/movable/var/bound_height /atom/movable/var/bound_width /atom/movable/var/bound_x /atom/movable/var/bound_y /proc/bounds /proc/obounds /{notes}/pixel-movement
+spatial/containment/direct_loc_and_del	/atom/movable/var/locs /atom/var/contents /atom/var/loc /proc/del
 spatial/containment/map_edge	/atom/movable/proc/Move /atom/proc/Enter /atom/proc/Entered /atom/proc/Exit /atom/proc/Exited /atom/var/contents /atom/var/loc /proc/get_step /proc/step
 spatial/events/side_effects	/atom/movable/proc/Bump /atom/movable/proc/Move /atom/movable/var/bound_height /atom/movable/var/bound_width /atom/movable/var/step_x /atom/movable/var/step_y /atom/proc/Cross /atom/proc/Crossed /atom/proc/Enter /atom/proc/Entered /atom/proc/Exit /atom/proc/Exited /atom/proc/Uncross /atom/proc/Uncrossed /atom/var/density /atom/var/loc /world/var/movement_mode /{notes}/pixel-movement
 spatial/grid/queries	/proc/block /proc/get_dir /proc/get_dist /proc/get_step /proc/get_steps_to /proc/locate /proc/orange /proc/range /proc/step_away /proc/step_to /proc/turn
+spatial/movement/border_steps_and_queries	/proc/block /proc/bounds /proc/bounds_dist /proc/get_step /proc/range /proc/step /proc/step_away /proc/view
 spatial/pixel/slide	/atom/movable/proc/Bump /atom/movable/proc/Move /atom/movable/var/bound_width /atom/movable/var/step_size /atom/movable/var/step_x /atom/movable/var/step_y /atom/var/appearance_flags /atom/var/density /atom/var/dir /proc/bounds_dist /proc/step /proc/step_away /proc/step_towards /world/var/movement_mode /{notes}/pixel-movement
 spatial/pixloc/constructors	/atom/movable/var/bound_height /atom/movable/var/bound_width /atom/movable/var/step_x /atom/movable/var/step_y /atom/var/pixloc /pixloc /pixloc/var/loc /pixloc/var/step_x /pixloc/var/step_y /pixloc/var/x /pixloc/var/y /pixloc/var/z /proc/bound_pixloc /proc/pixloc
 spatial/pixloc/fract	/pixloc /proc/fract
@@ -951,6 +1091,9 @@ tiled_icons/crop/padding	/icon /icon/proc/Crop /icon/proc/Height /icon/proc/Widt
 tiled_icons/insert/chunk	/icon /icon/proc/Height /icon/proc/Insert /icon/proc/Width /proc/icon /world/var/map_format /{notes}/tiled-icons
 tiled_icons/scale/padding	/icon /icon/proc/Height /icon/proc/Scale /icon/proc/Width /proc/icon /world/var/map_format /{notes}/tiled-icons
 tiled_icons/states/modes	/icon /icon/proc/Height /icon/proc/IconStates /icon/proc/Insert /icon/proc/New /icon/proc/Width /proc/icon /proc/icon_states /world/var/map_format /{notes}/tiled-icons
+tiled_icons/states/rectangular	/proc/icon_states /world/var/map_format
+tiled_icons/states/train_grid	/icon/proc/GetPixel /proc/icon_states /world/var/map_format
+time/clock/around_zero	/proc/time2text
 time/clock/calendar	/proc/time2text
 time/clock/date	/proc/time2text
 time/clock/day	/proc/time2text /world/var/timeofday
@@ -961,8 +1104,11 @@ time/clock/timezone	/proc/time2text /world/var/timezone
 time/clock/week_cutoff	/proc/time2text
 time/clock/zero	/proc/time2text
 types/astype	/proc/astype
+types/astype/eval_once	/proc/astype
 types/atom/appearance	/atom/var/appearance /atom/var/appearance_flags /atom/var/blend_mode /atom/var/icon_state /atom/var/layer /atom/var/plane /atom/var/transform /atom/var/underlays
+types/atom/duplicate_verb_name	/atom/var/verbs
 types/atom/luminosity_gender	/atom/var/gender /atom/var/luminosity
+types/atom/luminosity_live_gender	/atom/var/gender /atom/var/luminosity
 types/atom/verbs	/atom/proc/New /atom/var/verbs /verb /verb/arguments /verb/set/hidden
 types/atom/visual_lists	/atom/var/vis_contents /atom/var/vis_locs
 types/disambiguate/proc_subtype	/proc/text2path /proc/typesof
@@ -970,6 +1116,9 @@ types/final/typesof	/proc/typesof /var/final
 types/image/empty_new	/image /proc/new
 types/image/membership	/atom/var/contents /image /image/var/loc /operator/in /proc/image
 types/index	/datum /operator/[]
+types/inheritance/multilevel_cascade	/datum
+types/inheritance/override_list_with_null	/datum /var
+types/istype/typed_formal_list	/proc/istype
 types/lifecycle	/datum /datum/proc/Del /datum/proc/New /proc/new /proc/refcount
 types/mob/group	/mob/var/ckey /mob/var/client /mob/var/group /mob/var/key
 types/new/invalid_argument	/proc/new /proc/try
@@ -982,9 +1131,13 @@ types/paths/relative	/operator/%3c%3e /operator/path /operator/path/%2e /operato
 types/predicates	/proc/isarea /proc/islist /proc/isloc /proc/ismob /proc/ismovable /proc/isnull /proc/isnum /proc/isobj /proc/istext /proc/isturf
 types/reference	/DM/text/macros/ref /datum/var/tag /proc/del /proc/locate /proc/ref
 types/reference/image_path_locate	/image /mutable_appearance /proc/locate /proc/ref
+types/reference/tag_with_ref_suffix	/datum/var/tag /proc/locate /proc/ref
 types/scope/operators	/DM/vars /datum/var/parent_type /operator/:: /proc/initial /var/const /var/global
+types/typesof/multi_child_distinct	/proc/typesof
+vars/const/write_rejected	/datum/var/vars /proc/try
 vars/global_world_list	/proc/var/global /world/var/vars
 vars/membership	/datum/var/vars /operator/in
+vars/static/read_via_vars_list	/datum/var/vars /var/static
 vector/arithmetic	/vector /vector/proc/Cross /vector/proc/Dot
 vector/constructors	/proc/vector
 vector/copy	/vector /vector/proc/Normalize

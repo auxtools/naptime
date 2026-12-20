@@ -1,0 +1,6 @@
+/mob/cross_var_mob
+	var/mob_only_val = 77
+/proc/check_colon_cross_branch()
+	var/mob/cross_var_mob/m = new
+	var/obj/other_typed = m
+	return other_typed:mob_only_val

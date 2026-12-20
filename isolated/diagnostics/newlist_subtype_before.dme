@@ -1,0 +1,5 @@
+/datum/nl_mod_before
+	var/z
+/obj/nl_sub_before
+/proc/make_nl_before()
+	return newlist(/datum/nl_mod_before{z = /obj/nl_sub_before}, /obj/nl_sub_before{pixel_x = 4})

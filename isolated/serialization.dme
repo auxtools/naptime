@@ -9,6 +9,11 @@
         test("savefile/import/file", /proc/ser_isolated_import_file)
     else
         skip("savefile/import/file", "file import can crash on 516")
+#if DM_BUILD >= 1648
+    test("savefile/refs/export_import_graph", /proc/ser_isolated_export_import_graph)
+#else
+    skip("savefile/refs/export_import_graph", "ExportText/ImportText of cyclic shared list unsafe before 516.1648")
+#endif
     finish()
     del(world)
 
@@ -69,3 +74,66 @@
     CHECK_EQ(fexists(sub_path), 0)
     if(err)
         throw err
+
+#if DM_BUILD >= 1648
+/datum/ser_iso_cycle_root
+    var/label = "root_default"
+    var/datum/ser_iso_cycle_child/left
+    var/datum/ser_iso_cycle_child/right
+    var/list/list_a
+    var/list/list_b
+
+/datum/ser_iso_cycle_child
+    var/label = "child_default"
+    var/datum/ser_iso_cycle_root/parent
+
+/proc/ser_isolated_export_import_graph()
+    var/datum/ser_iso_cycle_root/orig = new
+    var/datum/ser_iso_cycle_child/child = new
+    var/list/orig_sub = list("elem_saved", 2)
+    orig.label = "root_saved"
+    child.label = "child_saved"
+    orig.left = child
+    orig.right = child
+    child.parent = orig
+    orig.list_a = orig_sub
+    orig.list_b = orig_sub
+
+    var/savefile/f = new
+    f["graph"] << orig
+    orig.label = "root_after_save"
+    child.label = "child_after_save"
+    orig_sub[1] = "elem_after_save"
+
+    var/exported = f.ExportText("/")
+    var/savefile/f_text = new
+    f_text.ImportText("/", exported)
+    var/datum/ser_iso_cycle_root/r
+    f_text["graph"] >> r
+
+    CHECK_EQ(istype(r, /datum/ser_iso_cycle_root), 1)
+    CHECK_EQ(r == orig, 0)
+    CHECK_EQ(r.left == orig.left, 0)
+    CHECK_EQ(r.left == r.right, 1)
+    CHECK_EQ(r.left.parent == r, 1)
+    CHECK_EQ(r.list_a == r.list_b, 1)
+    CHECK_EQ(r.list_a == orig_sub, 0)
+    CHECK_EQ(r.label, "root_saved")
+    CHECK_EQ(r.left.label, "child_saved")
+    CHECK_EQ(r.list_a[1], "elem_saved")
+
+    r.left.label = "child_mut"
+    CHECK_EQ(r.right.label, "child_mut")
+    r.label = "root_mut"
+    CHECK_EQ(r.left.parent.label, "root_mut")
+    r.list_a[1] = "elem_mut"
+    CHECK_EQ(r.list_b[1], "elem_mut")
+    CHECK_EQ(orig.label, "root_after_save")
+    CHECK_EQ(orig.left.label, "child_after_save")
+    CHECK_EQ(orig_sub[1], "elem_after_save")
+
+    del r.left
+    del r
+    del child
+    del orig
+#endif

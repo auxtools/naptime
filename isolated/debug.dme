@@ -18,6 +18,12 @@ var/debug_walk_done = 0
 var/debug_walk_terminated = 0
 var/debug_walk_bad_meta = 0
 var/list/debug_walk_frames
+var/debug_for_capture = 0
+var/debug_for_active = 0
+var/debug_for_nested = 0
+var/debug_for_done = 0
+var/debug_for_terminated = 0
+var/list/debug_for_frames
 
 /proc/known_failures(id)
     if(id == "operators/throw/text" && DM_VERSION == 515)
@@ -25,9 +31,31 @@ var/list/debug_walk_frames
             "escaped expected null got \"text failure\"",\
             "debug_error_count expected 1 got 0",\
             "debug_captured?.name expected \"text failure\" got null")
+    if(id == "compiler/debug/deep_throw_stack")
+        return list("unmarked_gaps.Join(\",\") expected \"\" got \"6->4,4->2,2->end\"")
     return null
 
 /world/Error(exception/e)
+    if(debug_for_capture)
+        debug_error_count++
+        if(debug_for_active)
+            debug_for_nested++
+            return
+        debug_for_active = 1
+        debug_captured = e
+#if DM_BUILD >= 1661
+        var/steps = 0
+        var/callee/last = null
+        for(var/callee/p = caller; p && steps < 16; p = p.caller)
+            if(p.proc && p.proc.type)
+                debug_for_frames += "[p.proc.type]"
+            steps++
+            last = p.caller
+        debug_for_terminated = isnull(last)
+        debug_for_done = 1
+#endif
+        debug_for_active = 0
+        return
     if(debug_walk_capture)
         debug_error_count++
         if(debug_walk_active)
@@ -65,16 +93,20 @@ var/list/debug_walk_frames
     test("compiler/debug/src_del_no_error", /proc/check_debug_src_del_no_error, 2498280)
     test("compiler/debug/error_thrown_identity", /proc/check_debug_error_thrown_identity, 1958074)
     test("compiler/debug/throw_long_message", /proc/check_debug_throw_long_message, 1957927)
+    test("compiler/debug/deep_throw_stack", /proc/check_debug_deep_throw_stack, 2138288)
     test("operators/throw/text", /proc/check_text_throw, 2992875)
 #if DM_BUILD >= 1661
     test("compiler/debug/frames", /proc/check_debug_frames)
     test("compiler/debug/error_caller_walk", /proc/check_debug_error_caller_walk, 2969837)
+    test("compiler/debug/error_caller_for_walk", /proc/check_debug_error_caller_for_walk, 2969833)
 #elif DM_VERSION < 516
     unsupported("compiler/debug/frames", "requires 516")
     unsupported("compiler/debug/error_caller_walk", "requires 516", 2969837)
+    unsupported("compiler/debug/error_caller_for_walk", "requires 516", 2969833)
 #else
     skip("compiler/debug/frames", "unsafe caller access before 516.1661")
     skip("compiler/debug/error_caller_walk", "unsafe caller access before 516.1661", 2969837)
+    skip("compiler/debug/error_caller_for_walk", "unsafe caller access before 516.1661", 2969833)
 #endif
     finish()
     del(world)
@@ -391,4 +423,188 @@ var/debug_self_del_after = 0
     CHECK_EQ(istype(debug_captured, /exception), 1)
     if(istype(debug_captured, /exception))
         CHECK_EQ(trimtext(debug_captured.name), long_msg)
+    debug_captured = null
+
+#if DM_BUILD >= 1661
+/proc/check_debug_error_caller_for_walk()
+    debug_error_count = 0
+    debug_captured = null
+    debug_for_active = 0
+    debug_for_nested = 0
+    debug_for_done = 0
+    debug_for_terminated = 0
+    debug_for_frames = list()
+    debug_for_capture = 1
+    spawn(0)
+        outerfault(1)
+    sleep(2)
+    debug_for_capture = 0
+    debug_for_active = 0
+    CHECK_EQ(debug_error_count, 1)
+    CHECK_EQ(debug_for_nested, 0)
+    CHECK_EQ(debug_for_done, 1)
+    CHECK_EQ(debug_for_terminated, 1)
+    CHECK_EQ("/proc/innerfault" in debug_for_frames, 1)
+    CHECK_EQ("/proc/outerfault" in debug_for_frames, 1)
+    debug_captured = null
+    debug_for_frames = null
+#endif
+
+/proc/nt_df25()
+    CRASH("deep-stack-2138288")
+/proc/nt_df24()
+    return nt_df25()
+/proc/nt_df23()
+    return nt_df24()
+/proc/nt_df22()
+    return nt_df23()
+/proc/nt_df21()
+    return nt_df22()
+/proc/nt_df20()
+    return nt_df21()
+/proc/nt_df19()
+    return nt_df20()
+/proc/nt_df18()
+    return nt_df19()
+/proc/nt_df17()
+    return nt_df18()
+/proc/nt_df16()
+    return nt_df17()
+/proc/nt_df15()
+    return nt_df16()
+/proc/nt_df14()
+    return nt_df15()
+/proc/nt_df13()
+    return nt_df14()
+/proc/nt_df12()
+    return nt_df13()
+/proc/nt_df11()
+    return nt_df12()
+/proc/nt_df10()
+    return nt_df11()
+/proc/nt_df09()
+    return nt_df10()
+/proc/nt_df08()
+    return nt_df09()
+/proc/nt_df07()
+    return nt_df08()
+/proc/nt_df06()
+    return nt_df07()
+/proc/nt_df05()
+    return nt_df06()
+/proc/nt_df04()
+    return nt_df05()
+/proc/nt_df03()
+    return nt_df04()
+/proc/nt_df02()
+    return nt_df03()
+/proc/nt_df01()
+    return nt_df02()
+
+/proc/check_debug_deep_throw_stack()
+    // Short 3-frame control
+    debug_capture = 1
+    debug_error_count = 0
+    debug_captured = null
+    spawn(0)
+        nt_df23()
+    sleep(2)
+    debug_capture = 0
+    CHECK_EQ(debug_error_count, 1)
+    CHECK_EQ(istype(debug_captured, /exception), 1)
+    if(istype(debug_captured, /exception))
+        CHECK_EQ(istext(debug_captured.desc), 1)
+        if(istext(debug_captured.desc))
+            var/sdesc = debug_captured.desc
+            var/p25 = findtextEx(sdesc, "nt df25(")
+            var/p24 = findtextEx(sdesc, "nt df24(")
+            var/p23 = findtextEx(sdesc, "nt df23(")
+            CHECK_EQ(p25 > 0 && p24 > p25 && p23 > p24, 1)
+    debug_captured = null
+
+    // Full 25-frame throw
+    debug_capture = 1
+    debug_error_count = 0
+    debug_captured = null
+    spawn(0)
+        nt_df01()
+    sleep(2)
+    debug_capture = 0
+    CHECK_EQ(debug_error_count, 1)
+    CHECK_EQ(istype(debug_captured, /exception), 1)
+    if(istype(debug_captured, /exception))
+        CHECK_EQ(istext(debug_captured.desc), 1)
+        if(istext(debug_captured.desc))
+            var/ddesc = debug_captured.desc
+            var/cs_pos = findtextEx(ddesc, "call stack:")
+            CHECK_EQ(cs_pos > 0, 1)
+            var/list/tokens = list()
+            var/trace_ok = 1
+            var/in_footer = 0
+            if(cs_pos > 0)
+                var/list/lines = splittext(copytext(ddesc, cs_pos + 11), "\n")
+                for(var/raw in lines)
+                    var/line = trimtext(raw)
+                    if(!line)
+                        if(tokens.len > 0)
+                            in_footer = 1
+                        continue
+                    if(line == "check debug deep throw stack()" || findtextEx(line, "usr:") == 1 || findtextEx(line, "src:") == 1)
+                        if(tokens.len == 0)
+                            trace_ok = 0
+                        else
+                            in_footer = 1
+                        continue
+                    if(in_footer)
+                        trace_ok = 0
+                        continue
+                    if(line == "..." || line == "\[...]")
+                        tokens += "..."
+                    else if(findtextEx(line, "nt df") == 1)
+                        if(length(line) == 9 && copytext(line, 8, 10) == "()")
+                            var/c1 = text2ascii(line, 6)
+                            var/c2 = text2ascii(line, 7)
+                            if(c1 >= 48 && c1 <= 57 && c2 >= 48 && c2 <= 57)
+                                var/n = (c1 - 48) * 10 + (c2 - 48)
+                                if(n >= 1 && n <= 25)
+                                    tokens += n
+                                else
+                                    trace_ok = 0
+                            else
+                                trace_ok = 0
+                        else
+                            trace_ok = 0
+                    else
+                        trace_ok = 0
+            var/top_frame = (tokens.len >= 1 && isnum(tokens[1])) ? tokens[1] : 0
+            var/order_ok = (trace_ok && top_frame == 25)
+            var/shown_frames = 0
+            var/prev_num = 0
+            var/saw_gap = 0
+            var/list/unmarked_gaps = list()
+            for(var/tok in tokens)
+                if(tok == "...")
+                    if(prev_num == 0 || saw_gap)
+                        order_ok = 0
+                    saw_gap = 1
+                else
+                    shown_frames++
+                    if(prev_num > 0)
+                        if(tok >= prev_num)
+                            order_ok = 0
+                        else if(tok == prev_num - 1)
+                            if(saw_gap)
+                                order_ok = 0
+                        else if(!saw_gap)
+                            unmarked_gaps += "[prev_num]->[tok]"
+                    prev_num = tok
+                    saw_gap = 0
+            if(saw_gap)
+                order_ok = 0
+            else if(prev_num > 1)
+                unmarked_gaps += "[prev_num]->end"
+            CHECK_EQ(top_frame, 25)
+            CHECK_EQ(order_ok, 1)
+            CHECK_EQ(shown_frames >= 2, 1)
+            CHECK_EQ(unmarked_gaps.Join(","), "")
     debug_captured = null
