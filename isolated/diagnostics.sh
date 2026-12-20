@@ -103,7 +103,7 @@ probe() {
                 result=PASS
             fi ;;
         use_before_decl)
-            if [[ ( $status == 255 || $status == 1 || ( $platform == windows && $status == 127 ) ) && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+            if [[ ( $status == 255 || $status == 1 || ( $platform == windows && ${#launcher[@]} == 0 && $status == 127 ) ) && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
                grep -Fxq 'error: invalid variable' log && grep -Fq '1 error, 2 warnings' log; then
                 result=PASS
             fi ;;
