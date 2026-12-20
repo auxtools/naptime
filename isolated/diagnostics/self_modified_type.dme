@@ -1,0 +1,3 @@
+/obj/self_mod_win
+	proc/spawn_copy()
+		return new /obj/self_mod_win { pixel_x = 4 } ()

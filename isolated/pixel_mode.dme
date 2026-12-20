@@ -13,6 +13,22 @@
         return list(\
             "empty.Width() expected 2 got 0",\
             "empty.Height() expected 3 got 0")
+    if(id == "icons/empty/insert_scale")
+        return list(\
+            "direct.Width() expected 32 got 0",\
+            "direct.Height() expected 32 got 0")
+    if(id == "modes/pixel/step_one_default")
+        return list(\
+            "o1.loc expected /turf/mode_floor(2,6,1) got /turf/mode_floor(3,6,1)",\
+            "o1.step_x expected 1 got 0")
+#if DM_BUILD == 1645
+    if(id == "modes/pixel/step_adjacent_nondense")
+        return list(\
+            "step_to(mover, target) expected 1 got 0",\
+            "mover.loc expected /turf/mode_floor(3,5,1) got /turf/mode_floor(2,5,1)",\
+            "step_to(mover, target) expected 1 got 0",\
+            "mover.loc expected /turf/mode_floor(3,5,1) got /turf/mode_floor(2,5,1)")
+#endif
     if(id == "modes/pixel/bounds_vector_abs")
         return list(\
             "invalid bounds",\
@@ -23,11 +39,26 @@
 /world/New()
     nt_start()
     test("modes/pixel/turf_contents", /proc/test_pixel_turf_contents, 1372784)
-    test("modes/pixel/slide_and_bounds", /proc/test_pixel_slide_and_bounds)
+    test("modes/pixel/slide_and_bounds", /proc/test_pixel_slide_and_bounds, 2386571)
     test("modes/pixel/map_edge", /proc/test_pixel_map_edge, 2983992)
     test("modes/pixel/tile_mover", /proc/test_pixel_tile_mover)
     test("modes/pixel/mob_group", /proc/test_pixel_mob_group)
-    test("icons/empty/insert", /proc/test_empty_icon_insert)
+    test("icons/empty/insert", /proc/test_empty_icon_insert, 2675025)
+    test("modes/pixel/non_dense_enter_bump", /proc/test_pixel_non_dense_enter_bump, 2911353)
+    test("modes/pixel/step_adjacent_nondense", /proc/test_pixel_step_adjacent_nondense, 2950898)
+    test("modes/pixel/tile_mover_half_block", /proc/test_pixel_tile_mover_half_block, 2728987)
+    test("modes/pixel/half_pixel_contact", /proc/test_pixel_half_pixel_contact, 2657149)
+    test("modes/pixel/straddle_view_unique", /proc/test_pixel_straddle_view_unique, 2600534)
+    test("modes/pixel/neg_bound_edge", /proc/test_pixel_neg_bound_edge, 2318950)
+    test("modes/pixel/straddle_oview_self", /proc/test_pixel_straddle_oview_self, 227527)
+    test("modes/pixel/shallow_diagonal_hit", /proc/test_pixel_shallow_diagonal_hit, 1038028)
+    test("modes/pixel/step_towards_same_tile", /proc/test_pixel_step_towards_same_tile, 122696)
+    test("modes/pixel/wide_bump_once", /proc/test_pixel_wide_bump_once, 122362)
+    test("modes/pixel/straddle_view_mob_once", /proc/test_pixel_straddle_view_mob_once, 118465)
+    test("modes/pixel/step_one_default", /proc/test_pixel_step_one_default, 1993402)
+    test("modes/pixel/uncrossed_container_move", /proc/test_pixel_uncrossed_container_move, 2722055)
+    test("modes/pixel/two_tile_step_limit", /proc/test_pixel_two_tile_step_limit, 2709970)
+    test("icons/empty/insert_scale", /proc/test_empty_icon_insert_scale, 2675025)
 #if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
     test("modes/pixel/cross_z_lerp", /proc/test_pixel_cross_z_lerp)
     test("modes/pixel/vector_move", /proc/test_pixel_vector_move)
@@ -323,3 +354,582 @@
             del m
             throw e
         del m
+
+/obj/pm_tm_mover
+    density = 1
+    appearance_flags = TILE_MOVER
+    var/list/bumps
+
+    Bump(atom/obstacle)
+        if(bumps)
+            bumps += obstacle
+        ..()
+
+/obj/pm_uncrossed_mark
+    density = 0
+    var/list/left_by
+
+    Uncrossed(atom/movable/o)
+        if(left_by)
+            left_by += o
+        ..()
+
+/proc/test_pixel_non_dense_enter_bump()
+    CHECK_EQ(world.movement_mode, PIXEL_MOVEMENT_MODE)
+    var/turf/mode_floor/t1 = locate(2, 2, 1)
+    var/turf/mode_floor/t2 = locate(3, 2, 1)
+    var/obj/mode_mover/m = new(t1)
+    try
+        mode_reset_turf(t1)
+        mode_reset_turf(t2)
+        t2.density = 0
+        t2.allow_enter = 0
+        m.bumps = list()
+        CHECK_EQ(m.Move(t2), 0)
+        CHECK_EQ(m.loc, t1)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps[1], t2)
+        m.bumps = list()
+        t2.allow_enter = 1
+        CHECK_EQ(!!m.Move(t2), 1)
+        CHECK_EQ(m.loc, t2)
+        CHECK_EQ(m.bumps.len, 0)
+    catch(var/e)
+        mode_reset_turf(t1)
+        mode_reset_turf(t2)
+        del m
+        throw e
+    mode_reset_turf(t1)
+    mode_reset_turf(t2)
+    del m
+
+/proc/test_pixel_step_adjacent_nondense()
+    CHECK_EQ(world.movement_mode, PIXEL_MOVEMENT_MODE)
+    var/mob/mover = new(locate(2, 5, 1))
+    var/mob/target = new(locate(3, 5, 1))
+    try
+        mover.density = 1
+        target.density = 0
+        CHECK_EQ(step_to(mover, target, 1), 0)
+        CHECK_EQ(mover.loc, locate(2, 5, 1))
+        CHECK_EQ(step_to(mover, target), 1)
+        CHECK_EQ(mover.loc, target.loc)
+        mover.loc = locate(2, 5, 1)
+        mover.density = 0
+        target.density = 1
+        CHECK_EQ(step_to(mover, target), 1)
+        CHECK_EQ(mover.loc, target.loc)
+    catch(var/e)
+        del mover
+        del target
+        throw e
+    del mover
+    del target
+
+/proc/test_pixel_tile_mover_half_block()
+    var/turf/t23 = locate(2, 3, 1)
+    var/turf/t33 = locate(3, 3, 1)
+    var/turf/t43 = locate(4, 3, 1)
+    var/obj/bw = new(t23)
+    bw.density = 1
+    bw.bound_width = 16
+    var/obj/pm_tm_mover/mw = new(t33)
+    mw.bumps = list()
+    var/obj/be = new(t43)
+    be.density = 1
+    be.bound_width = 16
+    be.step_x = 16
+    var/turf/t62 = locate(6, 2, 1)
+    var/turf/t63 = locate(6, 3, 1)
+    var/turf/t64 = locate(6, 4, 1)
+    var/obj/bs = new(t62)
+    bs.density = 1
+    bs.bound_height = 16
+    var/obj/bn = new(t64)
+    bn.density = 1
+    bn.bound_height = 16
+    bn.step_y = 16
+    var/obj/pm_tm_mover/ms = new(t63)
+    ms.bumps = list()
+    try
+        // West half-tile blocker + extended step
+        CHECK_EQ(step(mw, WEST), 0)
+        CHECK_EQ(mw.loc, t33)
+        CHECK_EQ(mw.step_x, 0)
+        CHECK_EQ(mw.step_y, 0)
+        CHECK_EQ(mw.bumps.len >= 1 && mw.bumps[1] == bw, 1)
+        mw.bumps = list()
+        CHECK_EQ(step(mw, WEST, 64), 0)
+        CHECK_EQ(mw.loc, t33)
+        CHECK_EQ(mw.bumps.len >= 1 && mw.bumps[1] == bw, 1)
+        // Mirrored east half-tile blocker
+        mw.bumps = list()
+        CHECK_EQ(step(mw, EAST), 0)
+        CHECK_EQ(mw.loc, t33)
+        CHECK_EQ(mw.step_x, 0)
+        CHECK_EQ(mw.bumps.len >= 1 && mw.bumps[1] == be, 1)
+        // South half-tile blocker
+        CHECK_EQ(step(ms, SOUTH), 0)
+        CHECK_EQ(ms.loc, t63)
+        CHECK_EQ(ms.step_x, 0)
+        CHECK_EQ(ms.step_y, 0)
+        CHECK_EQ(ms.bumps.len >= 1 && ms.bumps[1] == bs, 1)
+        // Mirrored north half-tile blocker
+        ms.bumps = list()
+        CHECK_EQ(step(ms, NORTH), 0)
+        CHECK_EQ(ms.loc, t63)
+        CHECK_EQ(ms.step_y, 0)
+        CHECK_EQ(ms.bumps.len >= 1 && ms.bumps[1] == bn, 1)
+        // Flush-edge controls for the same tile movers (blockers flush against mover tile boundary)
+        bw.step_x = 16
+        mw.bumps = list()
+        CHECK_EQ(step(mw, WEST), 0)
+        CHECK_EQ(mw.loc, t33)
+        CHECK_EQ(mw.step_x, 0)
+        CHECK_EQ(mw.bumps.len >= 1 && mw.bumps[1] == bw, 1)
+        be.step_x = 0
+        mw.bumps = list()
+        CHECK_EQ(step(mw, EAST), 0)
+        CHECK_EQ(mw.loc, t33)
+        CHECK_EQ(mw.step_x, 0)
+        CHECK_EQ(mw.bumps.len >= 1 && mw.bumps[1] == be, 1)
+        bs.step_y = 16
+        ms.bumps = list()
+        CHECK_EQ(step(ms, SOUTH), 0)
+        CHECK_EQ(ms.loc, t63)
+        CHECK_EQ(ms.step_y, 0)
+        CHECK_EQ(ms.bumps.len >= 1 && ms.bumps[1] == bs, 1)
+        bn.step_y = 0
+        ms.bumps = list()
+        CHECK_EQ(step(ms, NORTH), 0)
+        CHECK_EQ(ms.loc, t63)
+        CHECK_EQ(ms.step_y, 0)
+        CHECK_EQ(ms.bumps.len >= 1 && ms.bumps[1] == bn, 1)
+        // Extended 64px step from clear tile stops at last unblocked tile, then next step bumps blocker
+        bw.step_x = 0
+        be.density = 0
+        mw.loc = t43
+        mw.bumps = list()
+        step(mw, WEST, 64)
+        CHECK_EQ(mw.loc, t33)
+        CHECK_EQ(mw.step_x, 0)
+        CHECK_EQ(step(mw, WEST), 0)
+        CHECK_EQ(mw.loc, t33)
+        CHECK_EQ(mw.bumps.len >= 1 && mw.bumps[1] == bw, 1)
+    catch(var/e)
+        del mw
+        del bw
+        del be
+        del ms
+        del bs
+        del bn
+        throw e
+    del mw
+    del bw
+    del be
+    del ms
+    del bs
+    del bn
+
+/proc/test_pixel_half_pixel_contact()
+    var/obj/mode_mover/a = new(locate(2, 4, 1))
+    var/obj/mode_mover/b = new(locate(3, 4, 1))
+    a.bumps = list()
+    try
+        a.step_x = 0.5
+        b.step_x = 0.5
+        CHECK_EQ(step(a, EAST, 0.5), 0)
+        CHECK_EQ(a.x, 2)
+        CHECK_EQ(a.step_x, 0.5)
+        CHECK_EQ(a.bumps.len >= 1 && a.bumps[1] == b, 1)
+        a.bumps = list()
+        CHECK_EQ(step(a, EAST, 4), 0)
+        CHECK_EQ(a.x, 2)
+        CHECK_EQ(a.step_x, 0.5)
+        CHECK_EQ(a.bumps.len >= 1 && a.bumps[1] == b, 1)
+        b.density = 0
+        CHECK_EQ(step(a, EAST, 0.5), 1)
+        CHECK_EQ(a.step_x, 1)
+    catch(var/e)
+        del a
+        del b
+        throw e
+    del a
+    del b
+
+/proc/test_pixel_straddle_view_unique()
+    var/obj/k1 = new(locate(2, 2, 1))
+    var/obj/k2 = new(locate(3, 2, 1))
+    var/obj/k3 = new(locate(2, 3, 1))
+    var/obj/k4 = new(locate(3, 3, 1))
+    var/obj/kfar = new(locate(4, 2, 1))
+    var/mob/vm = new(locate(2, 2, 1))
+    try
+        vm.step_x = 16
+        vm.step_y = 16
+        CHECK_EQ(vm.locs.len, 4)
+        var/list/vv = view(2, vm)
+        var/list/ov = oview(2, vm)
+        var/list/marks = list(k1, k2, k3, k4, kfar)
+        for(var/m in marks)
+            var/cv = 0
+            var/co = 0
+            for(var/x in vv)
+                if(x == m)
+                    cv++
+            for(var/x in ov)
+                if(x == m)
+                    co++
+            CHECK_EQ(cv, 1)
+            CHECK_EQ(co, 1)
+        var/list/turfs = list(locate(2, 2, 1), locate(3, 2, 1), locate(2, 3, 1), locate(3, 3, 1), locate(4, 2, 1))
+        for(var/turf/tt in turfs)
+            var/ctv = 0
+            var/cto = 0
+            for(var/x in vv)
+                if(x == tt)
+                    ctv++
+            for(var/x in ov)
+                if(x == tt)
+                    cto++
+            CHECK_EQ(ctv, 1)
+            CHECK_EQ(cto, 1)
+        var/self_v = 0
+        var/self_o = 0
+        for(var/x in vv)
+            if(x == vm)
+                self_v++
+        for(var/x in ov)
+            if(x == vm)
+                self_o++
+        CHECK_EQ(self_v, 1)
+        CHECK_EQ(self_o, 0)
+        // Aligned control: turfs and occupants still appear once
+        vm.step_x = 0
+        vm.step_y = 0
+        var/list/va = view(2, vm)
+        var/list/oa = oview(2, vm)
+        for(var/turf/tt in turfs)
+            var/av = 0
+            var/ao = 0
+            for(var/x in va)
+                if(x == tt)
+                    av++
+            for(var/x in oa)
+                if(x == tt)
+                    ao++
+            CHECK_EQ(av, 1)
+            CHECK_EQ(ao, 1)
+    catch(var/e)
+        del k1
+        del k2
+        del k3
+        del k4
+        del kfar
+        del vm
+        throw e
+    del k1
+    del k2
+    del k3
+    del k4
+    del kfar
+    del vm
+
+/proc/test_pixel_neg_bound_edge()
+    var/mob/mw = new(locate(1, 2, 1))
+    var/mob/ms = new(locate(2, 1, 1))
+    var/mob/mi = new(locate(5, 5, 1))
+    try
+        mw.bound_x = -1
+        var/wx0 = 32 * (mw.x - 1) + mw.step_x
+        for(var/i in 1 to 5)
+            step(mw, WEST)
+        var/wx1 = 32 * (mw.x - 1) + mw.step_x
+        CHECK_EQ(mw.loc, locate(1, 2, 1))
+        CHECK_EQ(wx1 >= wx0, 1)
+
+        ms.bound_y = -1
+        var/sy0 = 32 * (ms.y - 1) + ms.step_y
+        for(var/i in 1 to 5)
+            step(ms, SOUTH)
+        var/sy1 = 32 * (ms.y - 1) + ms.step_y
+        CHECK_EQ(ms.loc, locate(2, 1, 1))
+        CHECK_EQ(sy1 >= sy0, 1)
+
+        mi.bound_x = -1
+        CHECK_EQ(step(mi, WEST), 1)
+        CHECK_EQ(mi.x < 5 || mi.step_x < 0, 1)
+    catch(var/e)
+        del mw
+        del ms
+        del mi
+        throw e
+    del mw
+    del ms
+    del mi
+
+/proc/test_pixel_straddle_oview_self()
+    var/mob/vm = new(locate(4, 4, 1))
+    vm.step_size = 8
+    var/obj/neighbor = new(locate(6, 4, 1))
+    try
+        CHECK_EQ(step(vm, EAST, 8), 1)
+        CHECK_EQ(vm.step_x, 8)
+        CHECK_EQ(vm in view(vm), 1)
+        CHECK_EQ(vm in oview(vm), 0)
+        CHECK_EQ(neighbor in oview(vm), 1)
+        CHECK_EQ(step(vm, NORTH, 8), 1)
+        CHECK_EQ(vm.step_y, 8)
+        CHECK_EQ(vm in view(vm), 1)
+        CHECK_EQ(vm in oview(vm), 0)
+    catch(var/e)
+        del neighbor
+        del vm
+        throw e
+    del neighbor
+    del vm
+
+/proc/test_pixel_shallow_diagonal_hit()
+    var/obj/mode_mover/sm = new(locate(3, 2, 1))
+    var/obj/blk = new(locate(3, 2, 1))
+    sm.bound_width = 2
+    sm.bound_height = 2
+    sm.step_size = 64
+    sm.bumps = list()
+    blk.density = 1
+    blk.bound_width = 4
+    blk.bound_height = 4
+    blk.step_x = 3
+    blk.step_y = 31
+    try
+        sm.Move(sm.loc, NORTHEAST, sm.step_x + 8, sm.step_y + 64)
+        var/final_y = 32 * (sm.y - 2) + sm.step_y
+        CHECK_EQ(blk in sm.bumps, 1)
+        CHECK_EQ(final_y < 64, 1)
+
+        // Displace blocker sideways by 12px -> clear passage
+        sm.loc = locate(3, 2, 1)
+        sm.step_x = 0
+        sm.step_y = 0
+        sm.bumps = list()
+        blk.step_x = 15
+        sm.Move(sm.loc, NORTHEAST, sm.step_x + 8, sm.step_y + 64)
+        var/clear_x = 32 * (sm.x - 3) + sm.step_x
+        var/clear_y = 32 * (sm.y - 2) + sm.step_y
+        CHECK_EQ(sm.bumps.len, 0)
+        CHECK_EQ(clear_x, 8)
+        CHECK_EQ(clear_y, 64)
+    catch(var/e)
+        del sm
+        del blk
+        throw e
+    del sm
+    del blk
+
+/proc/test_pixel_step_towards_same_tile()
+    var/obj/a = new(locate(5, 5, 1))
+    var/obj/b = new(locate(5, 5, 1))
+    try
+        a.bound_width = 8
+        a.bound_height = 8
+        b.bound_width = 8
+        b.bound_height = 8
+        a.step_size = 4
+        b.step_size = 4
+        a.step_x = 0
+        b.step_x = 12
+        step_towards(a, b)
+        CHECK_EQ(a.step_x, 4)
+        CHECK_EQ(a.step_y, 0)
+        // Reverse west
+        a.step_x = 12
+        b.step_x = 0
+        step_towards(a, b)
+        CHECK_EQ(a.step_x, 8)
+        CHECK_EQ(a.step_y, 0)
+        // Vertical north
+        a.step_x = 0
+        b.step_x = 0
+        a.step_y = 0
+        b.step_y = 12
+        step_towards(a, b)
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(a.step_y, 4)
+    catch(var/e)
+        del a
+        del b
+        throw e
+    del a
+    del b
+
+/proc/test_pixel_wide_bump_once()
+    var/obj/mode_mover/tm = new(locate(2, 5, 1))
+    var/obj/bigb = new(locate(2, 6, 1))
+    tm.bound_width = 64
+    tm.bumps = list()
+    bigb.density = 1
+    bigb.bound_width = 64
+    try
+        CHECK_EQ(step(tm, NORTH, 32), 0)
+        CHECK_EQ(tm.loc, locate(2, 5, 1))
+        CHECK_EQ(tm.bumps.len, 1)
+        CHECK_EQ(tm.bumps[1], bigb)
+    catch(var/e)
+        del tm
+        del bigb
+        throw e
+    del tm
+    del bigb
+
+/proc/test_pixel_straddle_view_mob_once()
+    var/mob/st = new(locate(4, 4, 1))
+    var/mob/ctrl = new(locate(5, 4, 1))
+    try
+        st.step_x = 4
+        var/c_st = 0
+        var/c_ctrl = 0
+        for(var/x in view(2, locate(4, 4, 1)))
+            if(x == st)
+                c_st++
+            if(x == ctrl)
+                c_ctrl++
+        CHECK_EQ(c_st, 1)
+        CHECK_EQ(c_ctrl, 1)
+        st.step_y = 4
+        c_st = 0
+        for(var/x in view(2, locate(4, 4, 1)))
+            if(x == st)
+                c_st++
+        CHECK_EQ(c_st, 1)
+    catch(var/e)
+        del st
+        del ctrl
+        throw e
+    del st
+    del ctrl
+
+/proc/test_pixel_step_one_default()
+    var/obj/o1 = new(locate(2, 6, 1))
+    var/obj/o2 = new(locate(2, 7, 1))
+    o2.step_size = 1
+    try
+        CHECK_EQ(step(o1, EAST, 1), 1)
+        CHECK_EQ(o1.loc, locate(2, 6, 1))
+        CHECK_EQ(o1.step_x, 1)
+        CHECK_EQ(o1.step_y, 0)
+        CHECK_EQ(step(o2, EAST, 1), 1)
+        CHECK_EQ(o2.loc, locate(2, 7, 1))
+        CHECK_EQ(o2.step_x, 1)
+        CHECK_EQ(o2.step_y, 0)
+    catch(var/e)
+        del o1
+        del o2
+        throw e
+    del o1
+    del o2
+
+/proc/test_pixel_uncrossed_container_move()
+    var/list/starts = list(locate(5, 5, 1), locate(5, 4, 1), locate(4, 5, 1), locate(4, 4, 1))
+    var/turf/box_turf = locate(3, 5, 1)
+    var/obj/box = new(box_turf)
+    var/obj/pm_uncrossed_mark/under
+    var/obj/pm_uncrossed_mark/east_m
+    var/obj/pm_uncrossed_mark/se_m
+    var/obj/mover
+    try
+        for(var/turf/st in starts)
+            under = new(st)
+            east_m = new(locate(st.x + 1, st.y, 1))
+            se_m = new(locate(st.x + 1, st.y - 1, 1))
+            under.left_by = list()
+            east_m.left_by = list()
+            se_m.left_by = list()
+            mover = new(st)
+            CHECK_EQ(mover.Move(box), 1)
+            CHECK_EQ(mover.loc, box)
+            CHECK_EQ(under.left_by.len, 1)
+            CHECK_EQ(under.left_by[1], mover)
+            CHECK_EQ(east_m.left_by.len, 0)
+            CHECK_EQ(se_m.left_by.len, 0)
+            del mover
+            del under
+            del east_m
+            del se_m
+
+        // Control: move to destination turf instead of container
+        var/turf/ctrl_st = locate(5, 5, 1)
+        under = new(ctrl_st)
+        east_m = new(locate(6, 5, 1))
+        se_m = new(locate(6, 4, 1))
+        under.left_by = list()
+        east_m.left_by = list()
+        se_m.left_by = list()
+        mover = new(ctrl_st)
+        CHECK_EQ(mover.Move(box_turf), 1)
+        CHECK_EQ(mover.loc, box_turf)
+        CHECK_EQ(under.left_by.len, 1)
+        CHECK_EQ(under.left_by[1], mover)
+        CHECK_EQ(east_m.left_by.len, 0)
+        CHECK_EQ(se_m.left_by.len, 0)
+    catch(var/e)
+        del mover
+        del box
+        del under
+        del east_m
+        del se_m
+        throw e
+    del mover
+    del box
+    del under
+    del east_m
+    del se_m
+
+/proc/test_pixel_two_tile_step_limit()
+    var/obj/pm_tm_mover/m = new(locate(2, 6, 1))
+    var/obj/wall = new(locate(3, 6, 1))
+    wall.density = 1
+    m.step_size = 64
+    try
+        CHECK_EQ(step(m, EAST), 0)
+        CHECK_EQ(m.x, 2)
+        wall.loc = locate(4, 6, 1)
+        m.loc = locate(2, 6, 1)
+        step(m, EAST)
+        CHECK_EQ(m.x <= 3, 1)
+        CHECK_EQ(m.loc != wall.loc, 1)
+        del wall
+        m.loc = locate(2, 6, 1)
+        CHECK_EQ(step(m, EAST), 1)
+        CHECK_EQ(m.x, 4)
+        CHECK_EQ(m.step_x, 0)
+    catch(var/e)
+        del wall
+        del m
+        throw e
+    del m
+
+/proc/test_empty_icon_insert_scale()
+    var/icon/tile = icon('grid.gif')
+    tile.DrawBox("#12aa34", 1, 1, 2, 3)
+    // Direct Scale on populated fileless icon
+    var/icon/direct = new /icon()
+    direct.Insert(tile, "s")
+    direct.Scale(32, 32)
+    CHECK_EQ(direct.Width(), 32)
+    CHECK_EQ(direct.Height(), 32)
+    CHECK_EQ(direct.GetPixel(1, 1, "s"), "#12aa34")
+    // Round-trip through fcopy_rsc + reload, then Scale
+    var/icon/src_pop = new /icon()
+    src_pop.Insert(tile, "s")
+    var/rsc = fcopy_rsc(src_pop)
+    var/icon/reloaded = icon(rsc)
+    reloaded.Scale(32, 32)
+    CHECK_EQ(reloaded.Width(), 32)
+    CHECK_EQ(reloaded.Height(), 32)
+    CHECK_EQ(reloaded.GetPixel(1, 1, "s"), "#12aa34")
+    // File-backed control
+    var/icon/ctrl = icon(tile)
+    ctrl.Scale(32, 32)
+    CHECK_EQ(ctrl.Width(), 32)
+    CHECK_EQ(ctrl.Height(), 32)
+    CHECK_EQ(ctrl.GetPixel(1, 1), "#12aa34")

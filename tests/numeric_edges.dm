@@ -9,6 +9,23 @@
     unsupported("math/range/vector_pixloc", "requires 516")
 #endif
     test("math/rounding/edges", /proc/ne_rounding_edges)
+    test("math/ieee/negative_zero", /proc/ne_ieee_negative_zero, 116326)
+    test("math/ieee/decimal_accumulation", /proc/ne_ieee_decimal_accumulation, 1244330)
+    test("math/matrix/interpolate_scale_flip", /proc/ne_matrix_interpolate_scale_flip, 1389933)
+    test("math/matrix/inline_arithmetic", /proc/ne_matrix_inline_arithmetic, 1604941)
+    test("operators/assign/null_lhs", /proc/ne_assign_null_lhs, 1760184)
+    test("operators/bits/mask_constant_fold", /proc/ne_bits_mask_constant_fold, 1959790)
+#if DM_VERSION != 516 || DM_BUILD != 1670
+    test("math/infinity/nan_literals", /proc/ne_infinity_nan_literals, 2010793)
+#else
+    skip("math/infinity/nan_literals", "stack underflow on 516.1670", 2010793)
+#endif
+    test("operators/bits/assign_null_rhs", /proc/ne_bits_assign_null_rhs, 2327546)
+    test("math/color/gradient_hue_interior", /proc/ne_color_gradient_hue_interior, 2830649)
+    test("math/turn/generator_angle", /proc/ne_turn_generator_angle, 2880913)
+    test("math/color/rgb2num_typepath_null", /proc/ne_color_rgb2num_typepath_null, 2661833)
+    test("math/color/rgb_null_alpha_runtime", /proc/ne_color_rgb_null_alpha_runtime)
+    test("operators/arithmetic/null_div_zero_runtime", /proc/ne_null_div_zero_runtime, 2947411)
 #if DM_BUILD >= 1648
     test("math/rounding/vector", /proc/ne_rounding_vector)
     test("math/rounding/pixloc", /proc/ne_rounding_pixloc)
@@ -79,7 +96,7 @@
     test("math/color/rgb2num_nonstring", /proc/ne_color_rgb2num_nonstring, 2661833)
     test("math/color/matrix_excess_elements", /proc/ne_color_matrix_excess_elements, 1998801)
     test("math/random/overloads", /proc/ne_random_overloads)
-    test("math/random/generator_ops", /proc/ne_generator_ops)
+    test("math/random/generator_ops", /proc/ne_generator_ops, 2652386)
     test("math/random/generator_color_text", /proc/ne_generator_color_text, 2750928)
     test("math/random/generator_color_rand", /proc/ne_generator_color_rand, 2749548)
     test("math/random/generator_circle_text", /proc/ne_generator_circle_text, 2748779)
@@ -476,6 +493,282 @@
         var/rot = t.Rand()
         CHECK_EQ(round(rot[1], 0.0625), 0)
         CHECK_EQ(round(rot[2], 0.0625), -2)
+
+/proc/ne_ieee_negative_zero()
+    var/list/grid = list(list(0, -4, -5), list(4, 0, -6), list(5, 6, 0))
+    var/x = 5 * (1 - 1)
+    var/y = -(5 * (1 - 1))
+    CHECK_EQ(x == y, 1)
+    CHECK_EQ(x == -y, 1)
+    CHECK_EQ(x != y, 0)
+    CHECK_EQ(x != -y, 0)
+    CHECK_EQ(grid[1][1] == -grid[1][1], 1)
+    CHECK_EQ(grid[1][1] != -grid[1][1], 0)
+    var/parsed = text2num("-0")
+    CHECK_EQ(parsed == 0, 1)
+    CHECK_EQ(parsed != 0, 0)
+    CHECK_EQ("[y]", "0")
+
+/proc/ne_ieee_decimal_accumulation()
+    var/first = 0
+    var/list/check_a = list()
+    var/list/text_a = list()
+    for(var/i = 1 to 100)
+        first += 0.01
+        if(i == 10 || i == 25 || i == 50 || i == 75 || i == 100)
+            check_a += first
+            text_a += num2text(first, 10)
+    var/second = 0
+    var/list/check_b = list()
+    var/list/text_b = list()
+    for(var/j = 1 to 100)
+        second += 0.01
+        if(j == 10 || j == 25 || j == 50 || j == 75 || j == 100)
+            check_b += second
+            text_b += num2text(second, 10)
+    CHECK_EQ(check_a.len, 5)
+    for(var/k = 1 to check_a.len)
+        CHECK_EQ(check_a[k], check_b[k])
+        CHECK_EQ(text_a[k], text_b[k])
+    CHECK_EQ(first, second)
+    CHECK_EQ(num2text(first, 10), num2text(second, 10))
+    CHECK_EQ(abs(first - 1) < 0.00001, 1)
+    CHECK_EQ(round(first, 0.01), 1)
+
+/proc/ne_matrix_interpolate_scale_flip()
+    var/matrix/m1 = matrix()
+    var/matrix/m2 = matrix()
+    m2.Scale(-1, -1)
+    var/matrix/m0 = m1.Interpolate(m2, 0)
+    CHECK_EQ(m0.a, 1)
+    CHECK_EQ(m0.e, 1)
+    var/matrix/m_end = m1.Interpolate(m2, 1)
+    CHECK_EQ(m_end.a, -1)
+    CHECK_EQ(m_end.e, -1)
+    var/matrix/mid = m1.Interpolate(m2, 0.5)
+    CHECK_EQ(round(mid.a, 0.001), 0)
+    CHECK_EQ(round(mid.b, 0.001), 0)
+    CHECK_EQ(round(mid.c, 0.001), 0)
+    CHECK_EQ(round(mid.d, 0.001), 0)
+    CHECK_EQ(round(mid.e, 0.001), 0)
+    CHECK_EQ(round(mid.f, 0.001), 0)
+
+/proc/ne_matrix_inline_arithmetic()
+    var/matrix/scaled = matrix(1, 2, 3, 4, 5, 6) * 3
+    var/matrix/ctrl = matrix(1, 2, 3, 4, 5, 6)
+    ctrl *= 3
+    CHECK_EQ(scaled.a, ctrl.a)
+    CHECK_EQ(scaled.b, ctrl.b)
+    CHECK_EQ(scaled.c, ctrl.c)
+    CHECK_EQ(scaled.d, ctrl.d)
+    CHECK_EQ(scaled.e, ctrl.e)
+    CHECK_EQ(scaled.f, ctrl.f)
+    CHECK_EQ(scaled.a, 3)
+    CHECK_EQ(scaled.f, 18)
+    var/matrix/sum = matrix(1, 2, 3, 0, 0, 0) + matrix(0, 0, 0, 4, 5, 6)
+    CHECK_EQ(sum.a, 1)
+    CHECK_EQ(sum.b, 2)
+    CHECK_EQ(sum.c, 3)
+    CHECK_EQ(sum.d, 4)
+    CHECK_EQ(sum.e, 5)
+    CHECK_EQ(sum.f, 6)
+    var/matrix/combo = matrix() + matrix(1, 2, 3, 4, 5, 6) * 3
+    CHECK_EQ(combo.a, 4)
+    CHECK_EQ(combo.b, 6)
+    CHECK_EQ(combo.c, 9)
+    CHECK_EQ(combo.d, 12)
+    CHECK_EQ(combo.e, 16)
+    CHECK_EQ(combo.f, 18)
+    var/matrix/thirds = matrix(1, 2, 3, 4, 5, 6) * (1 / 3)
+    CHECK_EQ(abs(thirds.a - 1 / 3) < 0.0001, 1)
+    CHECK_EQ(abs(thirds.b - 2 / 3) < 0.0001, 1)
+    CHECK_EQ(abs(thirds.c - 1) < 0.0001, 1)
+    CHECK_EQ(abs(thirds.d - 4 / 3) < 0.0001, 1)
+    CHECK_EQ(abs(thirds.e - 5 / 3) < 0.0001, 1)
+    CHECK_EQ(abs(thirds.f - 2) < 0.0001, 1)
+
+/proc/ne_assign_null_lhs()
+    var/k = 1
+    var/n = null
+    n *= k
+    CHECK_EQ(isnull(n), 0)
+    CHECK_EQ(n, 0)
+    n = null
+    n /= k
+    CHECK_EQ(isnull(n), 0)
+    CHECK_EQ(n, 0)
+    n = null
+    n |= k
+    CHECK_EQ(isnull(n), 0)
+    CHECK_EQ(n, 1)
+    n = null
+    n &= k
+    CHECK_EQ(isnull(n), 0)
+    CHECK_EQ(n, 0)
+    n = null
+    n ^= k
+    CHECK_EQ(isnull(n), 0)
+    CHECK_EQ(n, 1)
+    n = null
+    var/prod = n * k
+    var/quot = n / k
+    CHECK_EQ(isnull(prod), 0)
+    CHECK_EQ(prod, 0)
+    CHECK_EQ(isnull(quot), 0)
+    CHECK_EQ(quot, 0)
+
+/proc/ne_bits_mask_constant_fold()
+    var/a = 0x10000
+    var/b = 0xFFFF
+    var/const/ca = 0x10000
+    var/const/cb = 0xFFFF
+    CHECK_EQ(0xFFFF & 0x10000, 0)
+    CHECK_EQ(0xFFFF & a, 0)
+    CHECK_EQ(0xFFFF & ca, 0)
+    CHECK_EQ(b & 0x10000, 0)
+    CHECK_EQ(cb & 0x10000, 0)
+    CHECK_EQ(a & b, 0)
+    CHECK_EQ(a & cb, 0)
+    CHECK_EQ(ca & b, 0)
+    CHECK_EQ(ca & cb, 0)
+    var/hi = 0x1000000
+    CHECK_EQ(hi & 0xFFFFFF, 0)
+    CHECK_EQ(hi | 0, 0)
+    CHECK_EQ(hi ^ 0, 0)
+
+#if DM_VERSION != 516 || DM_BUILD != 1670
+/proc/ne_infinity_nan_literals()
+    var/nan = -(1.#INF / 1.#INF)
+    CHECK_EQ(isnan(nan), 1)
+    CHECK_EQ(isnan(1.#IND), 1)
+    CHECK_EQ(isnan(-1.#IND), 1)
+    CHECK_EQ(nan == 0, 0)
+    CHECK_EQ(nan == 1.#IND, 0)
+    CHECK_EQ(nan == nan, 0)
+    CHECK_EQ(1.#IND == 0, 0)
+    CHECK_EQ(-1.#IND == 0, 0)
+    CHECK_EQ(1.#IND == 1.#IND, 0)
+    CHECK_EQ(-1.#IND == -1.#IND, 0)
+#endif
+
+/proc/ne_bits_assign_null_rhs()
+    var/foo = 4
+    foo |= null
+    CHECK_EQ(foo, 4)
+    CHECK_EQ(foo, 4 | null)
+    var/baz = 4
+    baz ^= null
+    CHECK_EQ(baz, 4)
+    CHECK_EQ(baz, 4 ^ null)
+    var/list/keys = list("w" = 1)
+    var/dir = 4
+    dir |= keys["missing"]
+    CHECK_EQ(dir, 4)
+    dir ^= keys["missing"]
+    CHECK_EQ(dir, 4)
+
+/proc/ne_color_gradient_hue_interior()
+    CHECK_EQ(lowertext(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSL), 0)), "#ff0000")
+    CHECK_EQ(lowertext(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSL), 1)), "#00ff00")
+    CHECK_EQ(lowertext(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSV), 0)), "#ff0000")
+    CHECK_EQ(lowertext(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSV), 1)), "#00ff00")
+    var/hsl_mid = gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSL), 0.5)
+    var/hsv_mid = gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSV), 0.5)
+    CHECK_EQ(lowertext(hsl_mid), "#ffff00")
+    CHECK_EQ(lowertext(hsv_mid), "#ffff00")
+    var/list/hsl_q1 = rgb2num(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSL), 0.25), COLORSPACE_HSV)
+    var/list/hsl_q3 = rgb2num(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSL), 0.75), COLORSPACE_HSV)
+    CHECK_EQ(round(hsl_q1[1], 1), 30)
+    CHECK_EQ(round(hsl_q3[1], 1), 90)
+    var/list/hsv_q1 = rgb2num(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSV), 0.25), COLORSPACE_HSV)
+    var/list/hsv_q3 = rgb2num(gradient(list(0, "#ff0000", 1, "#00ff00", space = COLORSPACE_HSV), 0.75), COLORSPACE_HSV)
+    CHECK_EQ(round(hsv_q1[1], 1), 30)
+    CHECK_EQ(round(hsv_q3[1], 1), 90)
+
+/proc/ne_turn_generator_angle()
+    rand_seed(42)
+#if DM_BUILD >= 1648
+    var/generator/fixed = generator("vector", vector(0, 6, 0), vector(0, 6, 0), UNIFORM_RAND)
+    var/generator/fresh = generator("vector", vector(0, 6, 0), vector(0, 6, 0), UNIFORM_RAND)
+    var/generator/mut = generator("vector", vector(1, 6, 0), vector(-1, 6, 0), UNIFORM_RAND)
+#else
+    var/generator/fixed = generator("vector", list(0, 6, 0), list(0, 6, 0), UNIFORM_RAND)
+    var/generator/fresh = generator("vector", list(0, 6, 0), list(0, 6, 0), UNIFORM_RAND)
+    var/generator/mut = generator("vector", list(1, 6, 0), list(-1, 6, 0), UNIFORM_RAND)
+#endif
+    CHECK_EQ(fixed.Turn(45) == fixed, 1)
+    var/p = fixed.Rand()
+    CHECK_EQ(round(sqrt(p[1] * p[1] + p[2] * p[2]), 0.01), 6)
+    CHECK_EQ(round(p[1], 0.01), 4.24)
+    CHECK_EQ(round(p[2], 0.01), 4.24)
+
+    var/particles/ps = new
+    ps.velocity = fixed
+    var/generator/pv = ps.velocity
+    CHECK_EQ(pv == fixed, 1)
+    var/pp = pv.Rand()
+    CHECK_EQ(round(pp[1], 0.01), round(p[1], 0.01))
+    CHECK_EQ(round(pp[2], 0.01), round(p[2], 0.01))
+    del ps
+
+    var/generator/ret = mut.Turn(45)
+    CHECK_EQ(ret == mut, 1)
+    var/pm = mut.Rand()
+    CHECK_EQ(sqrt(pm[1] * pm[1] + pm[2] * pm[2]) > 5.5, 1)
+
+    var/generator/turned
+    CHECK_VALUE(!isnull((turned = turn(fresh, 45))), 1)
+    var/orig = fresh.Rand()
+    CHECK_EQ(orig[1], 0)
+    CHECK_EQ(orig[2], 6)
+    if(!isnull(turned))
+        var/tp = turned.Rand()
+        CHECK_EQ(round(tp[1], 0.01), 4.24)
+        CHECK_EQ(round(tp[2], 0.01), 4.24)
+
+/proc/ne_color_rgb2num_typepath_null()
+    var/list/null_res = rgb2num(null)
+    CHECK_EQ(islist(null_res), 1)
+    CHECK_EQ(null_res.len, 3)
+    CHECK_EQ(null_res[1], 255)
+    CHECK_EQ(null_res[2], 255)
+    CHECK_EQ(null_res[3], 255)
+    var/err_path
+    var/res_path
+    try
+        res_path = rgb2num(/datum)
+    catch(var/exception/e)
+        err_path = trimtext(e.name)
+    CHECK_EQ(err_path, "bad color")
+    CHECK_EQ(isnull(res_path), 1)
+
+/proc/ne_color_rgb_null_alpha_runtime()
+    CHECK_EQ(rgb(255, 0, 0), "#ff0000")
+    CHECK_EQ(rgb(255, 0, 0, 0), "#ff000000")
+    CHECK_EQ(rgb(255, 0, 0, 255), "#ff0000ff")
+    CHECK_EQ(rgb(255, 0, 0, null), "#ff0000")
+    CHECK_EQ(rgb(255, 0, 0, alpha = null), "#ff0000")
+    var/a = null
+    CHECK_EQ(rgb(255, 0, 0, a), "#ff0000")
+    CHECK_EQ(rgb(255, 0, 0, alpha = a), "#ff0000")
+
+/proc/ne_div_zero_helper(a, b)
+    return a / b
+
+/proc/ne_null_div_zero_runtime()
+    CHECK_EQ(ne_div_zero_helper(null, 2), 0)
+    var/caught_zero = 0
+    try
+        ne_div_zero_helper(0, 0)
+    catch(var/exception/e1)
+        caught_zero = 1
+    CHECK_EQ(caught_zero, 1)
+    var/caught = 0
+    try
+        ne_div_zero_helper(null, 0)
+    catch(var/exception/e2)
+        caught = 1
+    CHECK_EQ(caught, 1)
 
 /proc/ne_matrix_constructors()
     var/matrix/s2 = matrix(2, 3, MATRIX_SCALE)

@@ -1,0 +1,51 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("operators/output/browse_html", /proc/check_browse_html, 1376452)
+    test("operators/output/browse_icon", /proc/check_browse_icon, 1377868)
+    finish()
+    del(world)
+
+/proc/check_browse_html()
+    var/mob/m = new
+    var/err_rsc = null
+    try
+        m << browse('output_page.html', "window=changes")
+    catch(var/exception/e1)
+        err_rsc = trimtext(e1.name)
+    CHECK_EQ(err_rsc, null)
+
+    var/err_lit = null
+    try
+        m << browse("<html><body>naptime browse resource</body></html>", "window=changes")
+    catch(var/exception/e2)
+        err_lit = trimtext(e2.name)
+    CHECK_EQ(err_lit, null)
+    del m
+
+/proc/check_browse_icon()
+    var/mob/m = new
+    var/icon/img = icon()
+    var/cached = fcopy_rsc(img)
+    CHECK_EQ(isfile(cached), 1)
+
+    var/err_rsc = null
+    try
+        m << browse_rsc(img, "test_1377868.png")
+    catch(var/exception/e1)
+        err_rsc = trimtext(e1.name)
+    CHECK_EQ(err_rsc, null)
+
+    var/err_browse = null
+    try
+        m << browse(img)
+    catch(var/exception/e2)
+        err_browse = trimtext(e2.name)
+    CHECK_EQ(err_browse, null)
+    del m

@@ -1,0 +1,6 @@
+/datum/sv_used
+	var/static/counter = 0
+/proc/check_static_var_used_local()
+	var/datum/sv_used/d = new
+	d.counter++
+	return d.counter

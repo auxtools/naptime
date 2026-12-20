@@ -39,6 +39,22 @@
                 return list(\
                     "a.alpha expected 102 got 255",\
                     "a.alpha expected 37 got 255")
+        if("appearance/color/alpha_matrix_clip_write")
+            if(DM_BUILD < 1689)
+                return list(\
+                    "a.alpha expected 0 got 255",\
+                    "a.alpha expected 0 got 255",\
+                    "a.alpha expected 51 got 255")
+        if("appearance/color/alpha_matrix_rounding")
+            if(DM_BUILD < 1689)
+                return list(\
+                    "a.alpha expected 128 got 255",\
+                    "a.alpha expected 1 got 255",\
+                    "a.alpha expected 0 got 255")
+            if(DM_BUILD >= 1689 && DM_BUILD <= 1693)
+                return list(\
+                    "a.alpha expected 128 got 127",\
+                    "a.alpha expected 1 got 0")
         if("appearance/color/animate_alpha")
             if(DM_BUILD < 1689)
                 return list("tinted.alpha expected 0 got 255")
@@ -56,6 +72,10 @@
                 return list(\
                     "undefined proc or verb /Copy().",\
                     "length(b.filters) expected 1 got 0")
+        if("appearance/filters/default_null_icon")
+            return list(\
+                "isnull(fd:icon) expected 1 got 0",\
+                "isnull(o.filters\[2]:icon) expected 1 got 0")
         if("appearance/filters/names")
             if(DM_BUILD >= 1648 && DM_BUILD < 1689)
                 return list("length(o.filters) expected 1 got 2")
@@ -89,8 +109,30 @@
         if("appearance/invisibility")
             if(DM_BUILD < 1642)
                 return list("a.invisibility expected 31 got 0")
+        if("appearance/mutable/invisibility_copy")
+            if(DM_BUILD < 1642)
+                return list(\
+                    "z_atom.invisibility expected 0 got 1",\
+                    "z_atom.vars\[\"invisibility\"] expected 0 got 1",\
+                    "z_raw.invisibility expected 0 got 1",\
+                    "z_raw.vars\[\"invisibility\"] expected 0 got 1",\
+                    "nz_atom.invisibility expected 31 got 0",\
+                    "nz_atom.vars\[\"invisibility\"] expected 31 got 0",\
+                    "nz_raw.invisibility expected 31 got 0",\
+                    "nz_raw.vars\[\"invisibility\"] expected 31 got 0",\
+                    "nz_atom.invisibility expected 0 got 1",\
+                    "z_atom.vars\[\"visibility\"] expected 1 got 0",\
+                    "z_raw.vars\[\"visibility\"] expected 1 got 0")
+            if(DM_BUILD >= 1642)
+                return list(\
+                    "z_atom.vars\[\"visibility\"] expected 1 got 0",\
+                    "z_raw.vars\[\"visibility\"] expected 1 got 0")
         if("appearance/mutable/overlay_remove")
             return list("o.overlays.len expected 0 got 1")
+        if("appearance/overlay/replace_index")
+            return list(\
+                "cannot write to indexed value in this type of list",\
+                "direct_s2 expected \"D\" got \"B\"")
         if("assignment/builtin/desc_tag_custom")
             if(DM_BUILD == 1692)
                 return list(\
@@ -451,6 +493,11 @@
         if("calls/arglist/release")
             if(DM_BUILD < 1690)
                 return list("refcount(items) expected 1 got 2")
+        if("calls/arglist/single_empty_list")
+            if(DM_BUILD < 1683)
+                return list(\
+                    "err_zero expected null got \"list index out of bounds\"",\
+                    "istype(d_zero_fwd, /datum/nt_arg_echo) expected 1 got 0")
         if("calls/dispatch/cross_type_verb")
             return list(\
                 "colon_err expected null got \"undefined proc or verb /obj/nt_ct_obj/nt ct probe().\"",\
@@ -470,6 +517,11 @@
         if("calls/stack/end")
             if(DM_BUILD < 1660 || (DM_BUILD == 1660 && world.system_type == "MS Windows"))
                 return list("bad proc")
+        if("compiler/calls/member_invalidated_arg")
+            return list(\
+                "res\[\"caught\"] expected 1 got 0",\
+                "res\[\"got\"] expected \"none\" got \"child_old\"",\
+                "r2\[\"got\"] expected \"child_new\" got \"child_old\"")
         if("compiler/continuation/blank_lines")
             return list(\
                 "!isnull(text2path(\"/datum/flatest_cont_b\")) expected 1 got 0",\
@@ -910,6 +962,16 @@
         if("math/color/rgb_null_alpha")
             if(DM_BUILD < 1693)
                 return list("rgb(0, 100, 50, null, COLORSPACE_HSL) expected \"#ff0000\" got \"#ff000000\"")
+        if("math/color/rgb_null_alpha_runtime")
+            if(DM_BUILD < 1693)
+                return list(\
+                    "rgb(255, 0, 0, null) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(255, 0, 0, alpha = null) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(255, 0, 0, a) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(255, 0, 0, alpha = a) expected \"#ff0000\" got \"#ff000000\"")
+            return list(\
+                "rgb(255, 0, 0, a) expected \"#ff0000\" got \"#ff000000\"",\
+                "rgb(255, 0, 0, alpha = a) expected \"#ff0000\" got \"#ff000000\"")
         if("math/format/radix_leading_space_neg")
             return list("text2num(\"  -ff\", 16) expected -255 got 4294967040")
         if("math/format/radix_unsigned")
@@ -987,6 +1049,14 @@
             if(DM_BUILD >= 1648)
                 return list("round(mut.y, 0.0625) expected -2 got 2")
             return list("round(mut\[2], 0.0625) expected -2 got 2")
+        if("math/turn/generator_angle")
+            if(DM_BUILD < 1689)
+                return list(\
+                    "round(p\[1], 0.01) expected 4.23999977112 got -4.23999977112",\
+                    "bad turn")
+            return list(\
+                "round(p\[1], 0.01) expected 4.23999977112 got -4.23999977112",\
+                "round(tp\[1], 0.01) expected 4.23999977112 got -4.23999977112")
         if("math/turn/generator_proc")
             if(DM_BUILD < 1689)
                 return list("bad turn")
@@ -1007,9 +1077,16 @@
         if("movement/bounds/contains")
             if(DM_BUILD < 1642)
                 return list("o in next expected 1 got 0")
+        if("movement/bounds/overhang_contents")
+            if(DM_BUILD < 1642)
+                return list(\
+                    "o in next expected 1 got 0",\
+                    "o in next.contents expected 1 got 0")
         if("movement/grid/paths")
             if(DM_BUILD == 1645)
                 return list("o.loc == t expected 1 got 0")
+        if("movement/grid/step_from_turf")
+            return list("get_step_to(start, goal) expected /turf(3,6,1) got null")
         if("movement/path/diagonal")
             if(DM_BUILD < 1678)
                 return list("mover.loc == goal expected 1 got 0")
@@ -1059,6 +1136,8 @@
                 return list("bad_dirs expected 0 got 3")
             if(DM_BUILD >= 1650 && DM_BUILD < 1660)
                 return list("bad_dirs expected 0 got 2")
+        if("operators/arithmetic/null_div_zero_runtime")
+            return list("caught expected 1 got 0")
         if("operators/assign/shift")
             if(DM_BUILD < 1690)
                 return list(\
@@ -1888,6 +1967,12 @@
                     "parts\[1] expected \"\\u044f\" got \"\\u00d1\"",\
                     "parts\[2] expected \"\\u0451\" got \"\\u008f\"",\
                     "parts\[3] expected \"x\" got \"\\u00d1\"")
+        if("time/clock/around_zero")
+            if(DM_BUILD < 1668)
+                return list(\
+                    "time2text(0, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
+                    "time2text(1, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0",\
+                    "time2text(-1, \"hh:mm:ss\", 0) == \"00:00:00\" expected 1 got 0")
         if("time/clock/calendar")
             if(world.system_type == "MS Windows" && (DM_BUILD in 1668 to 1669))
                 return list(\
@@ -1970,6 +2055,10 @@
                     "lookup\[t.parent_type] expected null got \"atom_val\"",\
                     "im.parent_type == /datum expected 1 got 0",\
                     "lookup\[im.parent_type] expected \"datum_val\" got null")
+        if("types/reference/tag_with_ref_suffix")
+            return list(\
+                "locate(suffixed) expected /datum/sample got /datum/sample",\
+                "locate(suffixed) != a expected 1 got 0")
         if("vector/index_write")
             return list("cannot write to indexed value in this type of list")
         if("vector/iterate")

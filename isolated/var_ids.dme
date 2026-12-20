@@ -13,15 +13,20 @@
 
 /proc/known_failures(id)
     if(DM_BUILD < 1693)
-        return list("check_var_ids() expected 0 got 1")
+        if(id == "compiler/limits/return_slot")
+            return list("check_var_ids() expected 0 got 1")
+        if(id == "compiler/limits/return_slot_uninit")
+            return list("check_var_ids_uninit() expected 0 got 1")
     return null
 
 /world/New()
     nt_start()
 #if DM_BUILD >= 1689
     test("compiler/limits/return_slot", /proc/check_return_slot, list(1822135, 2993731))
+    test("compiler/limits/return_slot_uninit", /proc/check_return_slot_uninit, 2993731)
 #else
     skip("compiler/limits/return_slot", "invalid variable IDs before 516.1689", list(1822135, 2993731))
+    skip("compiler/limits/return_slot_uninit", "invalid variable IDs before 516.1689", 2993731)
 #endif
     finish()
     del(world)
@@ -29,4 +34,7 @@
 #if DM_BUILD >= 1689
 /proc/check_return_slot()
     CHECK_EQ(check_var_ids(), 0)
+
+/proc/check_return_slot_uninit()
+    CHECK_EQ(check_var_ids_uninit(), 0)
 #endif

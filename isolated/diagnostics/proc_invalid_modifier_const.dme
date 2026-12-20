@@ -1,0 +1,2 @@
+/datum/proc/const/bad_mod_proc()
+	return 1

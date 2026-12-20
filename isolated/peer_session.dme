@@ -1,0 +1,118 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+var/boot_phase = 1
+
+/proc/known_failures(id)
+    return null
+
+/world/OpenPort(port)
+    if(world.params["child"] && world.params["openport_marker"])
+        var/m = world.params["openport_marker"]
+        var/phase = (fexists(m) && findtextEx(file2text(m), "reboot_req") > 0) ? 2 : 1
+        text2file("openport[phase]:[port]", m)
+    return ..()
+
+/world/New()
+    if(world.params["child"])
+        if(world.params["openport_marker"])
+            var/m = world.params["openport_marker"]
+            if(fexists(m) && findtextEx(file2text(m), "reboot_req") > 0)
+                boot_phase = 2
+                text2file("boot2", m)
+            else
+                boot_phase = 1
+                text2file("boot1", m)
+        sleep(60)
+        del(world)
+        return
+    nt_start()
+    if(world.byond_version == 516 && world.byond_build == 1678)
+        skip("peer/startup/multi_session", "startup crash on 516.1678", 1829466)
+        skip("peer/startup/openport_reboot", "startup crash on 516.1678", list(98905, 103667))
+    else
+        if(!world.params["list"])
+            sleep(2)
+        test("peer/startup/multi_session", /proc/check_peer_multi_session, 1829466)
+        test("peer/startup/openport_reboot", /proc/check_peer_openport_reboot, list(98905, 103667))
+    finish()
+    del(world)
+
+/world/Topic(topic, address, master, keys)
+    if(!world.params["child"])
+        return ..()
+    if(topic == "openport_ping")
+        return "phase[boot_phase]"
+    if(topic == "do_reboot")
+        if(world.params["openport_marker"])
+            text2file("reboot_req", world.params["openport_marker"])
+        spawn(1)
+            world.Reboot()
+        return "rebooting"
+    spawn(2)
+        del(world)
+    if(topic == "ping")
+        return ..()
+    return ..()
+
+/proc/check_peer_multi_session()
+    var/ok = 0
+    for(var/i = 1 to 3)
+        var/address = startup("peer_session.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "child=1&owner=[world.process]")
+        CHECK_EQ(istext(address), 1)
+        if(!istext(address))
+            continue
+        var/port = text2num(copytext(address, findlasttext(address, ":") + 1))
+        if(port > 0 && port <= 65535 && world.Export("byond://127.0.0.1:[port]?ping") == 1)
+            ok++
+        CHECK_EQ(shutdown(address, 1), 0)
+    CHECK_EQ(ok, 3)
+
+/proc/check_peer_openport_reboot()
+    var/marker = "openport-[world.process].txt"
+    if(fexists(marker))
+        fdel(marker)
+    var/address = startup("peer_session.dmb", 0, "-ip", "127.0.0.1", "-invisible", "-safe", "-close", "-quiet", "-params", "child=1&openport_marker=[marker]&owner=[world.process]")
+    CHECK_EQ(istext(address), 1)
+    if(!istext(address))
+        return
+    var/port = text2num(copytext(address, findlasttext(address, ":") + 1))
+    CHECK_EQ(port > 0 && port <= 65535, 1)
+    if(port > 0 && port <= 65535)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port]?openport_ping"), "phase1")
+        sleep(2)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port]?do_reboot"), "rebooting")
+        sleep(12)
+        CHECK_EQ(world.Export("byond://127.0.0.1:[port]?openport_ping"), "phase2")
+    CHECK_EQ(shutdown(address, 1), 0)
+    var/log_text = fexists(marker) ? file2text(marker) : ""
+    var/list/lines = splittext(log_text, "\n")
+    var/seen_req = 0
+    var/pre_op_exact = 0
+    var/pre_boot1 = 0
+    var/post_op_exact = 0
+    var/post_boot2 = 0
+    for(var/raw_line in lines)
+        var/line = trimtext(raw_line)
+        if(line == "")
+            continue
+        if(line == "reboot_req")
+            seen_req++
+        else if(!seen_req)
+            if(line == "openport1:[port]")
+                pre_op_exact++
+            else if(line == "boot1")
+                pre_boot1++
+        else
+            if(line == "openport2:[port]")
+                post_op_exact++
+            else if(line == "boot2")
+                post_boot2++
+    CHECK_EQ(seen_req, 1)
+    CHECK_EQ(pre_op_exact, 1)
+    CHECK_EQ(pre_boot1, 1)
+    CHECK_EQ(post_op_exact, 1)
+    CHECK_EQ(post_boot2, 1)
+    if(fexists(marker))
+        fdel(marker)

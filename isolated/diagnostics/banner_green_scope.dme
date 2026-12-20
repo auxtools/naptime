@@ -1,0 +1,10 @@
+/obj/bn_item
+	var/paint_color = null
+/obj/bn_item/banner
+	paint_color = "#ffffff"
+	color = type::paint_color
+/obj/bn_item/banner/green
+	paint_color = "#00ff00"
+	color = type::paint_color
+/obj/bn_frame
+	color = /obj/bn_item/banner/green::color

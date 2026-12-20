@@ -18,6 +18,11 @@
     test("operators/throw", /proc/test_operator_throw, 2992875)
     test("operators/step/statement", /proc/test_step_statement, list(2992876, 2993671))
     test("operators/step/statement_datum", /proc/test_step_statement_datum, 2992876)
+    test("operators/overload/mob_add", /proc/test_overload_mob_add, 2297934)
+    test("operators/overload/datum_shift_and_add_assign", /proc/test_overload_datum_shift_and_add_assign, 2304873)
+    test("operators/overload/mod_datum", /proc/test_overload_mod_datum, 2323056)
+    test("operators/overload/pow_datum", /proc/test_overload_pow_datum, 2323078)
+    test("operators/overload/equiv_self_identity", /proc/test_overload_equiv_self_identity, 2374996)
 #ifdef SAFE_PREFIX_REFERENCE
     test("operators/step/reference", /proc/test_step_reference, list(2857111, 2993672))
 #else
@@ -496,3 +501,137 @@
     CHECK_EQ(eval_count_list(log, "si_hit", items)?[eval_count_val(log, "si_idx_hit", 2)], 40)
     CHECK_EQ(log.Join(","), "si_null,si_hit,si_idx_hit")
     del b
+
+/mob/add_mob
+    proc/operator+(mob/add_mob/m)
+        return "[name]+[m.name]"
+
+/proc/test_overload_mob_add()
+    var/mob/add_mob/a = new
+    var/mob/add_mob/b = new
+    a.name = "alpha"
+    b.name = "beta"
+    CHECK_EQ(a + b, "alpha+beta")
+    del a
+    del b
+
+/datum/op_plain_datum
+    var/a = 0
+    var/seen = ""
+
+    New(n = 0)
+        a = n
+
+    proc/operator+=(v)
+        if(isnum(v))
+            a += v
+        return src
+
+    proc/operator<<(msg)
+        seen += "[msg]"
+        return src
+
+/mob/op_index_mob
+    var/list/bag = list()
+
+    proc/operator[](k)
+        return bag[k]
+
+    proc/operator[]=(k, v)
+        bag[k] = v
+
+/proc/test_overload_datum_shift_and_add_assign()
+    var/datum/op_plain_datum/d = new(5)
+    d += 3
+    CHECK_EQ(d.a, 8)
+    d << "ok"
+    CHECK_EQ(d.seen, "ok")
+    var/mob/op_index_mob/m = new
+    var/datum/k1 = new
+    var/datum/k2 = new
+    var/datum/k_absent = new
+    m[k1] = "first"
+    m[k2] = "second"
+    CHECK_EQ(m[k1], "first")
+    CHECK_EQ(m[k2], "second")
+    CHECK_EQ(m[k_absent], null)
+    del m
+
+/datum/mod_box
+    var/val = 0
+
+    New(n)
+        val = n
+
+    proc/operator%(datum/mod_box/other)
+        return val % other.val
+
+/proc/test_overload_mod_datum()
+    var/datum/mod_box/a = new(17)
+    var/datum/mod_box/b = new(5)
+    CHECK_EQ(a % b, 2)
+
+/datum/pow_box
+    var/val = 0
+    var/list/ops = list()
+
+    New(n)
+        val = n
+
+    proc/operator**(exp)
+        ops += "pow:[exp]"
+        return val * 10 + exp
+
+#ifdef HAS_POWER_PRAGMA
+#pragma push
+#pragma optimize ** off
+/proc/pow_box_lit2(datum/pow_box/b)
+    return b ** 2
+#pragma pop
+#endif
+
+/proc/test_overload_pow_datum()
+    var/datum/pow_box/b = new(4)
+    var/exp = 2
+    CHECK_EQ(b ** exp, 42)
+    CHECK_EQ(b ** 3, 43)
+#ifdef HAS_POWER_PRAGMA
+    CHECK_EQ(pow_box_lit2(b), 42)
+    CHECK_EQ(b.ops.Join(","), "pow:2,pow:3,pow:2")
+#else
+    CHECK_EQ(b.ops.Join(","), "pow:2,pow:3")
+#endif
+
+/datum/equiv_self_box
+    var/val = 1
+
+    proc/operator~=(datum/equiv_self_box/other)
+        return src == other
+
+    proc/operator~!(datum/equiv_self_box/other)
+        return src != other
+
+/obj/equiv_self_atom
+    var/val = 1
+
+    proc/operator~=(obj/equiv_self_atom/other)
+        return src == other
+
+    proc/operator~!(obj/equiv_self_atom/other)
+        return src != other
+
+/proc/test_overload_equiv_self_identity()
+    var/datum/equiv_self_box/t1 = new
+    var/datum/equiv_self_box/t2 = new
+    CHECK_EQ(t1 ~= t1, 1)
+    CHECK_EQ(t1 ~! t1, 0)
+    CHECK_EQ(t1 ~= t2, 0)
+    CHECK_EQ(t1 ~! t2, 1)
+    var/obj/equiv_self_atom/a1 = new
+    var/obj/equiv_self_atom/a2 = new
+    CHECK_EQ(a1 ~= a1, 1)
+    CHECK_EQ(a1 ~! a1, 0)
+    CHECK_EQ(a1 ~= a2, 0)
+    CHECK_EQ(a1 ~! a2, 1)
+    del a1
+    del a2

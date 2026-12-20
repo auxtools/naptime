@@ -1,0 +1,8 @@
+/MapType111
+	parent_type = /datum
+/datum/map_var_holder
+	var
+		MapType111 = 0
+		MapType111/this_map
+	New()
+		MapType111 = 1
