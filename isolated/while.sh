@@ -9,7 +9,7 @@ if [[ ${version#*.} -ge 1690 && ${version#*.} -lt 1693 ]]; then
             exit 2
         fi
         echo "naptime  DM $version"
-        select_case flow/labels/while || finish_checks
+        select_case flow/labels/while 2993174 || finish_checks
         record XFAIL "compiler rejects continue"
         finish_checks
     fi

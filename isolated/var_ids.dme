@@ -1,5 +1,12 @@
+#if DM_BUILD >= 1693
+#pragma push
+#pragma error unused_var
+#endif
 #if DM_BUILD >= 1689
 #include "var_ids.dm"
+#endif
+#if DM_BUILD >= 1693
+#pragma pop
 #endif
 
 #include "../framework/runner.dm"

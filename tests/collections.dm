@@ -8,6 +8,7 @@
     test("lists/pairs/targets", /proc/test_lists_pairs_targets, 2983296)
     test("alist/keys", /proc/test_alist_keys)
     test("alist/subtract/self", /proc/test_alist_subtract_self, 2988110)
+    test("alist/subtract/self_direct", /proc/test_alist_subtract_self_direct, 2988110)
     test("alist/release/key", /proc/test_alist_release_key, 2990774)
 #else
     unsupported("lists/values/arithmetic", "requires 516")
@@ -16,6 +17,7 @@
     unsupported("lists/pairs/targets", "requires 516", 2983296)
     unsupported("alist/keys", "requires 516")
     unsupported("alist/subtract/self", "requires 516", 2988110)
+    unsupported("alist/subtract/self_direct", "requires 516", 2988110)
     unsupported("alist/release/key", "requires 516", 2990774)
 #endif
 #if DM_BUILD >= 1651
@@ -62,12 +64,15 @@
 #if DM_BUILD >= 1690
     test("alist/locate", /proc/test_alist_locate, 2993176)
     test("alist/visual/contents", /proc/test_alist_visual_contents, 2993176)
+    test("alist/visual/contents_assign", /proc/test_alist_visual_contents_assign, 2993176)
 #elif DM_BUILD >= 1648
     skip("alist/locate", "alist iteration can crash before 516.1690", 2993176)
     skip("alist/visual/contents", "alist iteration can crash before 516.1690", 2993176)
+    skip("alist/visual/contents_assign", "alist iteration can crash before 516.1690", 2993176)
 #else
     unsupported("alist/locate", "requires 516", 2993176)
     unsupported("alist/visual/contents", "requires 516", 2993176)
+    unsupported("alist/visual/contents_assign", "requires 516", 2993176)
 #endif
 #if DM_BUILD >= 1648
     test("alist/values", /proc/test_alist_values)
@@ -179,6 +184,19 @@
     CHECK_EQ("b" in items, 0)
     CHECK_EQ("c" in items, 0)
 
+/proc/test_alist_subtract_self_direct()
+    var/alist/items = alist("a" = null, "b" = null, "c" = null)
+    items -= items
+    CHECK_EQ(length(items), 0)
+    CHECK_EQ("a" in items, 0)
+    CHECK_EQ("b" in items, 0)
+    CHECK_EQ("c" in items, 0)
+    CHECK_EQ(json_encode(items), "{}")
+    var/list/plain = list("a" = null, "b" = null, "c" = null)
+    plain -= plain
+    CHECK_EQ(length(plain), 0)
+    CHECK_EQ(json_encode(plain), "\[]")
+
 /proc/test_alist_release_key()
     var/datum/key = new
     var/n = refcount(key)
@@ -268,6 +286,17 @@
     CHECK_EQ(length(holder.vis_contents), 0)
     items[entry] = 1
     holder.vis_contents += items
+    CHECK_EQ(entry in holder.vis_contents, 1)
+    del entry
+    del holder
+
+/proc/test_alist_visual_contents_assign()
+    var/obj/holder = new
+    var/obj/entry = new
+    holder.vis_contents = list(alist("a" = 1))
+    CHECK_EQ(length(holder.vis_contents), 0)
+    holder.vis_contents = list(alist(entry = 1), entry)
+    CHECK_EQ(length(holder.vis_contents), 1)
     CHECK_EQ(entry in holder.vis_contents, 1)
     del entry
     del holder

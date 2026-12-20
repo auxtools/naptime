@@ -72,9 +72,9 @@
     test("assignment/safe/list_copy", /proc/test_assignment_safe_list_copy, 2989502)
     test("compiler/scope/list", /proc/test_compiler_scope_list, 2989567)
 #if DM_BUILD != 1691
-    test("assignment/safe/receiver", /proc/test_assignment_safe_receiver, 2993673)
+    test("assignment/safe/receiver", /proc/test_assignment_safe_receiver, list(2993171, 2993673))
 #else
-    skip("assignment/safe/receiver", "compiler hang on 516.1691", 2993673)
+    skip("assignment/safe/receiver", "compiler hang on 516.1691", list(2993171, 2993673))
 #endif
 #if DM_BUILD >= 1644
     test("flow/iteration/catch", /proc/test_flow_iteration_catch)
@@ -82,9 +82,9 @@
     skip("flow/iteration/catch", "corrupt stack before 515.1644")
 #endif
 #if DM_BUILD < 1690 || DM_BUILD >= 1692
-    test("flow/labels/outer", /proc/test_flow_labels_outer, 2993697)
+    test("flow/labels/outer", /proc/test_flow_labels_outer, list(2993676, 2993697))
 #else
-    skip("flow/labels/outer", "label rejected on 516.1690 and 516.1691", 2993697)
+    skip("flow/labels/outer", "label rejected on 516.1690 and 516.1691", list(2993676, 2993697))
 #endif
 #if DM_BUILD >= 1646
     test("flow/sleep/large", /proc/test_flow_sleep_large)
@@ -93,8 +93,10 @@
 #endif
 #if DM_BUILD != 1691
     test("assignment/safe/right_call", /proc/test_assignment_safe_right_call, 2993171)
+    test("assignment/safe/right_list", /proc/test_assignment_safe_right_list, 2993171)
 #else
     skip("assignment/safe/right_call", "compiler hang on 516.1691", 2993171)
+    skip("assignment/safe/right_list", "compiler hang on 516.1691", 2993171)
 #endif
 
 #define PROC_NAME __PROC__
@@ -378,6 +380,32 @@
 
 /datum/language/proc/five()
     return 5
+
+/datum/language_item
+    var/x = 1
+
+/datum/language_holder
+    var/list/items
+    var/calls = 0
+
+    New(initial_x = 1)
+        var/datum/language_item/item = new
+        item.x = initial_x
+        items = list(item)
+
+    proc/five()
+        calls++
+        return 5
+
+/proc/test_assignment_safe_right_list()
+    var/datum/language_holder/a = new(1)
+    var/datum/language_holder/b = new(2)
+    a?.items[1].x = b.five()
+    var/datum/language_item/ai = a.items[1]
+    var/datum/language_item/bi = b.items[1]
+    CHECK_EQ(ai.x, 5)
+    CHECK_EQ(bi.x, 2)
+    CHECK_EQ(b.calls, 1)
 #endif
 
 /datum/flatest_final_a/proc/bar()

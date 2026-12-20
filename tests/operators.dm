@@ -1,11 +1,13 @@
 /proc/register_operators()
     test("operators/io/error_arg_release", /proc/test_flatest_io_error_arg_release, 2993734)
+    test("operators/output/value_error", /proc/test_output_value_error, 2993781)
     test("operators/compare/instance_rhs", /proc/test_fl_compare_instance, list(2983414, 2989336))
     test("operators/assign/shift", /proc/test_shift_assign, 2992876)
     test("operators/compare/equivalence", /proc/test_equivalence, 2992793)
+    test("operators/compare/equivalence_dispatch", /proc/test_equivalence_dispatch, 2992793)
     test("operators/turn", /proc/test_turn, 2992545)
     test("operators/throw", /proc/test_operator_throw, 2992875)
-    test("operators/step/statement", /proc/test_step_statement, 2993671)
+    test("operators/step/statement", /proc/test_step_statement, list(2992876, 2993671))
 #ifdef SAFE_PREFIX_REFERENCE
     test("operators/step/reference", /proc/test_step_reference, 2993672)
 #else
@@ -64,6 +66,82 @@
     CHECK_EQ(a ~= 5, 0)
     CHECK_EQ(a ~! 3, 0)
     CHECK_EQ(a ~! 5, 1)
+
+/datum/equiv_only
+    var/result
+    var/calls = 0
+
+    New(r)
+        result = r
+
+    proc/operator~=(other)
+        calls++
+        return result
+
+/datum/inequiv_only
+    var/result
+    var/calls = 0
+
+    New(r)
+        result = r
+
+    proc/operator~!(other)
+        calls++
+        return result
+
+/datum/equiv_both
+    var/eq_result
+    var/neq_result
+    var/trace = ""
+
+    New(eq_r, neq_r)
+        eq_result = eq_r
+        neq_result = neq_r
+
+    proc/operator~=(other)
+        trace += "E"
+        return eq_result
+
+    proc/operator~!(other)
+        trace += "N"
+        return neq_result
+
+/proc/test_equivalence_dispatch()
+    var/datum/equiv_only/eq_t = new(1)
+    CHECK_EQ(eq_t ~= 3, 1)
+    CHECK_EQ(eq_t.calls, 1)
+    CHECK_EQ(eq_t ~! 3, 0)
+    CHECK_EQ(eq_t.calls, 2)
+
+    var/datum/equiv_only/eq_f = new(0)
+    CHECK_EQ(eq_f ~= 3, 0)
+    CHECK_EQ(eq_f.calls, 1)
+    CHECK_EQ(eq_f ~! 3, 1)
+    CHECK_EQ(eq_f.calls, 2)
+
+    var/datum/inequiv_only/neq_t = new(1)
+    CHECK_EQ(neq_t ~! 3, 1)
+    CHECK_EQ(neq_t.calls, 1)
+    CHECK_EQ(neq_t ~= 3, 0)
+    CHECK_EQ(neq_t.calls, 2)
+
+    var/datum/inequiv_only/neq_f = new(0)
+    CHECK_EQ(neq_f ~! 3, 0)
+    CHECK_EQ(neq_f.calls, 1)
+    CHECK_EQ(neq_f ~= 3, 1)
+    CHECK_EQ(neq_f.calls, 2)
+
+    var/datum/equiv_both/both_one = new(1, 1)
+    CHECK_EQ(both_one ~= 3, 1)
+    CHECK_EQ(both_one.trace, "E")
+    CHECK_EQ(both_one ~! 3, 1)
+    CHECK_EQ(both_one.trace, "EN")
+
+    var/datum/equiv_both/both_zero = new(0, 0)
+    CHECK_EQ(both_zero ~= 3, 0)
+    CHECK_EQ(both_zero.trace, "E")
+    CHECK_EQ(both_zero ~! 3, 0)
+    CHECK_EQ(both_zero.trace, "EN")
 
 /proc/test_turn()
     var/datum/operand/a = new(3)
@@ -179,3 +257,34 @@
     CHECK_EQ(caught, 3)
     CHECK_EQ(refcount(a) - before_a, 0)
     CHECK_EQ(refcount(b) - before_b, 0)
+
+/proc/test_output_value_error()
+    var/list/control_null = list(world.log)
+    var/before_null = refcount(control_null)
+    var/message_null = null
+    try
+        control_null << output(null, "window")
+    catch(var/exception/e_null)
+        message_null = trimtext(e_null.name)
+    CHECK_EQ(message_null, null)
+    CHECK_EQ(refcount(control_null) - before_null, 0)
+
+    var/datum/control_text = new
+    var/before_text = refcount(control_text)
+    var/message_text = null
+    try
+        control_text << output("ok", "window")
+    catch(var/exception/e_text)
+        message_text = trimtext(e_text.name)
+    CHECK_EQ(message_text, null)
+    CHECK_EQ(refcount(control_text) - before_text, 0)
+
+    var/list/target = list(world.log)
+    var/before = refcount(target)
+    var/message = null
+    try
+        target << output(world, "window")
+    catch(var/exception/e)
+        message = trimtext(e.name)
+    CHECK_EQ(message, "bad output value")
+    CHECK_EQ(refcount(target) - before, 0)

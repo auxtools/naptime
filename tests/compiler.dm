@@ -13,7 +13,7 @@
 #endif
     test("compiler/path/world_node", /proc/test_fe_path_world_node, 2960599)
     test("compiler/division/default", /proc/test_division_default, 2993172)
-    test("compiler/division/global", /proc/test_division_global, 2993679)
+    test("compiler/division/global", /proc/test_division_global, list(2993172, 2993679))
 #ifdef HAS_POWER_PRAGMA
     test("compiler/optimize/power", /proc/test_power_optimization, list(2993674, 2992985))
 #else

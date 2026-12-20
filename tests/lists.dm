@@ -2638,7 +2638,7 @@ var/idx_gvar = 0
     test("lists/safe_null_skips", /proc/idx_test_safe_null_skips)
     test("lists/safe_list_ops", /proc/idx_test_safe_list_ops)
     test("lists/safe_assign_into_targets", /proc/idx_test_safe_assign_into_targets)
-    test("lists/safe_multi_field_canary", /proc/idx_test_safe_multi_field_canary)
+    test("lists/safe_multi_field_canary", /proc/idx_test_safe_multi_field_canary, 2993673)
     test("lists/safe_call_arg_clobber", /proc/idx_test_safe_call_arg_clobber, 2993673)
     test("lists/call_arg_logical_receiver", /proc/idx_test_call_arg_logical_receiver)
     test("lists/branching_rhs_and_contexts", /proc/idx_test_branching_rhs_and_contexts)

@@ -1,6 +1,7 @@
 /proc/register_numbers()
     test("math/range/minmax_null", /proc/test_fl_minmax_null, 2983357)
     test("math/matrix/equality", /proc/test_math_matrix_equality, 2984326)
+    test("math/matrix/equality_fields", /proc/test_math_matrix_equality_fields, 2984326)
     test("math/literals/large", /proc/test_math_literals_large)
 #if DM_BUILD >= 1648
     test("math/sign", /proc/test_math_sign)
@@ -68,6 +69,22 @@
     b.c++
     CHECK_EQ(a ~= b, 0)
     CHECK_EQ(a ~! b, 1)
+
+/proc/test_math_matrix_equality_fields()
+    for(var/field in list("a", "b", "c", "d", "e", "f"))
+        var/matrix/left = matrix(1, 2, 3, 4, 5, 6)
+        var/matrix/right = matrix(1, 2, 3, 4, 5, 6)
+        var/saved = right.vars[field]
+        right.vars[field] = saved + 1
+        CHECK_EQ(left ~= right, 0)
+        CHECK_EQ(right ~= left, 0)
+        CHECK_EQ(left ~! right, 1)
+        CHECK_EQ(right ~! left, 1)
+        right.vars[field] = saved
+        CHECK_EQ(left ~= right, 1)
+        CHECK_EQ(right ~= left, 1)
+        CHECK_EQ(left ~! right, 0)
+        CHECK_EQ(right ~! left, 0)
 
 /proc/test_math_literals_large()
     CHECK_EQ(4294967296, 2 ** 32)

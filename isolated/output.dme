@@ -34,7 +34,7 @@ var/outputs = 0
     skip("operators/output/return", "unsafe output overload before 516.1652", 2961383)
     skip("operators/output/release", "unsafe output overload before 516.1652", 2992664)
 #endif
-    test("operators/output/resource_error", /proc/check_resource_error)
+    test("operators/output/resource_error", /proc/check_resource_error, 2993781)
 #if DM_BUILD >= 1693
     test("operators/input/overload", /proc/check_input_overload, 2993733)
 #else
