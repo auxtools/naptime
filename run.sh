@@ -151,7 +151,8 @@ invalid_run() {
     exit 2
 }
 grep -Fq "naptime  DM ${build:+$build  DD $build  }" output || invalid_run
-if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
+diagnostic=$(grep -E "^(BUG:|runtime error:)" output || true)
+if [[ -n $diagnostic ]]; then
     case "$world $diagnostic" in
         "isolated/http "*)
             [[ $params != *list=1* ]] || invalid_run
@@ -182,12 +183,12 @@ if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
                         "BUG: Http error: HTTP server returned unexpected status: 403")
                             [[ -z $pending ]] || invalid_run
                             pending=http/status_403 ;;
+                        "XFAIL http/status"|"XFAIL http/status  "*|"XFAIL http/status_204"|"XFAIL http/status_204  "*|"XFAIL http/status_403"|"XFAIL http/status_403  "*)
+                            [[ -n $pending && ($line == "XFAIL $pending" || $line == "XFAIL $pending  "*) ]] || invalid_run
+                            pending=
+                            matched=$((matched + 1)) ;;
                         PASS\ *|FAIL\ *|ERROR\ *|XFAIL\ *|XPASS\ *|SKIP\ *|UNSUPPORTED\ *|UNAVAILABLE\ *)
-                            if [[ -n $pending ]]; then
-                                [[ $line == "XFAIL $pending" || $line == "XFAIL $pending  "* ]] || invalid_run
-                                pending=
-                                matched=$((matched + 1))
-                            fi ;;
+                            [[ -z $pending ]] || invalid_run ;;
                     esac
                 done < output
                 [[ -z $pending && $matched == "${#expected_diags[@]}" ]] || invalid_run
@@ -198,6 +199,15 @@ if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
             grep -q '  1 known ' output || invalid_run ;;
         *) invalid_run ;;
     esac
+elif [[ $world == isolated/http && $params != *list=1* ]] &&
+     grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output; then
+    if [[ $params == *verbose=1* ]] || grep -Eq '^XFAIL ' output; then
+        if grep -Eq '^XFAIL http/(status|status_204|status_403)($|  )' output; then
+            invalid_run
+        fi
+    elif ! grep -Fq '  0 known ' output; then
+        invalid_run
+    fi
 fi
 grep -Eq '^([0-9]+ passed .* unavailable|[0-9]+ cases)$' output || invalid_run
 [[ $(tail -1 output) == DONE ]] || invalid_run

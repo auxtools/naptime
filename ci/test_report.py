@@ -159,6 +159,21 @@ class ReportTests(unittest.TestCase):
         for bad in (dup, swapped, missing_204, intervening, wrong_status, wrong_build, extra_runtime, non_http, mismatch, pass_with_bug):
             with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
                 report.parse(bad, "linux")
+        # Missing all diagnostics on affected 516.1664 XFAILs must also be rejected
+        for case in ("http/status", "http/status_204", "http/status_403"):
+            with self.subTest(missing_single=case):
+                platform, _, single_no_diag = log("516.1664", "XFAIL", name=case, detail=detail)
+                with self.assertRaisesRegex(ValueError, "Missing expected HTTP diagnostic"):
+                    report.parse(single_no_diag, platform)
+        all_diags_removed = "\n".join(
+            line for line in combined.splitlines()
+            if not line.startswith("BUG: Http error:")
+        ) + "\n"
+        with self.assertRaisesRegex(ValueError, "Missing expected HTTP diagnostic"):
+            report.parse(all_diags_removed, "linux")
+        # Filtered 516.1664 HTTP run with zero affected XFAILs and zero diagnostics remains valid
+        platform, _, no_xfail = log("516.1664", "PASS", name="http/get")
+        self.assertEqual(report.parse(no_xfail, platform)[1]["http/get"][0], "p")
 
     def test_engine_error_before_header(self):
         _, _, text = log("516.1692")

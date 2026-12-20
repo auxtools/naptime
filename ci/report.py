@@ -550,20 +550,24 @@ def parse(text, platform):
             raise ValueError(f"Unexpected failure details for {name}")
         rows[name] = (STATES[status], message)
         counts[status] += 1
-    if diagnostics:
+    http_map = {
+        "BUG: Http error: HTTP server returned unexpected status: 404": "http/status",
+        "BUG: Http error: HTTP server returned unexpected status: 204": "http/status_204",
+        "BUG: Http error: HTTP server returned unexpected status: 403": "http/status_403",
+    }
+    expected_http = (
+        {case for case in http_map.values() if rows.get(case, (None,))[0] == "b"}
+        if version == "516.1664"
+        else set()
+    )
+    if diagnostics or expected_http:
         memory = (diagnostics == ["BUG: Out of memory."] and platform == "linux"
                   and rows == {"lists/insert/memory": ("p", "")})
-        http_map = {
-            "BUG: Http error: HTTP server returned unexpected status: 404": "http/status",
-            "BUG: Http error: HTTP server returned unexpected status: 204": "http/status_204",
-            "BUG: Http error: HTTP server returned unexpected status: 403": "http/status_403",
-        }
         http = False
         if (version == "516.1664"
                 and bool(rows) and all(name.startswith("http/") for name in rows)
                 and len(diagnostics) == len(set(diagnostics))
                 and all(line in http_map for line in diagnostics)):
-            expected_cases = {case for case in http_map.values() if rows.get(case, (None,))[0] == "b"}
             seen_cases = set()
             pending = None
             http = True
@@ -580,13 +584,16 @@ def parse(text, platform):
                             break
                         seen_cases.add(pending)
                         pending = None
-            if pending is not None or seen_cases != expected_cases:
+            if pending is not None or seen_cases != expected_http:
                 http = False
         modpath = (diagnostics == ["BUG: Attempted to write ref type 41"]
                    and set(rows) == {"savefile/paths/modified_type"}
                    and rows["savefile/paths/modified_type"][0] == "b")
         if not (memory or http or modpath):
-            raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
+            if diagnostics:
+                raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
+            missing = ", ".join(sorted(expected_http))
+            raise ValueError(f"Missing expected HTTP diagnostic for {missing}")
     summaries = SUMMARY.findall(text)
     if not rows or len(summaries) != 1 or tuple(int(n or 0) for n in summaries[0]) != tuple(counts[k] for k in STATES):
         raise ValueError("Missing or inconsistent results. Use --verbose")
