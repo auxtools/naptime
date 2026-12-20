@@ -1,7 +1,9 @@
 #include "../framework/runner.dm"
 
 /proc/known_failures(id)
-    return list("compiler rejects continue")
+    if(DM_BUILD < 1693)
+        return list("compiler rejects continue")
+    return null
 
 /world/New()
     nt_start()

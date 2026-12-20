@@ -35,7 +35,7 @@ NOTES = {
     "compiler/diagnostic/optimize": "DreamMaker requires an explicit on or off after #pragma optimize **.",
     "compiler/diagnostic/inode": "DreamMaker reports that the file does not exist when its inode exceeds 32 bits.",
     "compiler/diagnostic/parent": "The compiler emits an unexpected empty_parent warning.",
-    "flow/labels/while": "DreamMaker rejects continue to the inner loop label. The runtime assertion cannot execute.",
+    "flow/labels/while": "DreamMaker rejects continue to the inner loop label on 516.1690 through 516.1692.",
 }
 
 

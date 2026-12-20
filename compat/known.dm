@@ -49,7 +49,8 @@
                     "length(m.filters) expected 1 got 2",\
                     "m.filters\[1]:size expected 2 got 3",\
                     "m.filters\[\"b\"]:size expected 2 got 3")
-            return list("length(m.filters) expected 1 got 2")
+            if(DM_BUILD < 1693)
+                return list("length(m.filters) expected 1 got 2")
         if("appearance/image/offsets")
             if(DM_BUILD < 1652)
                 return list("i.pixel_w expected 128 got 0")
@@ -64,7 +65,7 @@
         if("appearance/mutable/overlay_remove")
             return list("o.overlays.len expected 0 got 1")
         if("assignment/builtin/desc_tag_custom")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "p.desc expected \"RD_H\" got \"\"",\
                     "b.desc expected \"B_D\" got \"RD_H\"",\
@@ -87,7 +88,7 @@
                 return list(\
                     "p.name expected \"R_F8\" got \"\"",\
                     "b.name expected \"B_N\" got \"R_F8\"")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "p.name expected \"R_F2\" got \"\"",\
                     "b.name expected \"B_N\" got \"R_F2\"",\
@@ -104,7 +105,7 @@
                     "dp.tag expected \"fld_f_r3\" got \"fld_tf_init\"",\
                     "db.tag expected \"fld_f_b3\" got \"fld_f_r3\"")
         if("assignment/builtin/name_and")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "p.name expected \"R_ANDH\" got \"p_set\"",\
                     "b.name expected \"B_N\" got \"R_ANDH\"",\
@@ -115,10 +116,10 @@
                     "p.name expected \"\" got \"init\"",\
                     "b.name expected \"B_N\" got \"\"")
         if("assignment/builtin/name_and_bare")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list("Undefined variable /datum/fld_bare/var/name", "p.name expected \"R_ANDB\" got \"p_set\"")
         if("assignment/builtin/name_or")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "p.name expected \"R_HELD\" got \"\"",\
                     "b.name expected \"B_N\" got \"R_HELD\"",\
@@ -136,14 +137,14 @@
                     "b.name expected \"B_N\" got \"R_COND\"",\
                     "b.name expected \"B_N\" got \"\"")
         if("assignment/builtin/name_or_bare")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list("Undefined variable /datum/fld_bare/var/name", "p.name expected \"R_BARE\" got \"\"")
         if("assignment/builtin/rhs_and_receivers")
             if(DM_BUILD <= 1672)
                 return list(\
                     "Cannot read null.name",\
                     "null_res expected null got 1")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "p.name expected \"R_OWN\" got \"\"",\
                     "bo.name expected \"PO_N\" got \"R_OWN\"",\
@@ -178,7 +179,7 @@
                     "b.name expected \"B_N\" got \"RW_SF\"",\
                     "world.name expected \"RW_SH\" got \"\"",\
                     "b.name expected \"B_N\" got \"RW_SH\"")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "world.name expected \"RW_HELD\" got \"\"",\
                     "b.name expected \"B_N\" got \"RW_HELD\"",\
@@ -320,7 +321,7 @@
         if("assignment/src_builtin_logical")
             if(DM_BUILD == 1691)
                 return list("Cannot read null.icon_state")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "p.name expected \"R_SRC1\" got \"\"",\
                     "b.name expected \"B_N\" got \"R_SRC1\"",\
@@ -380,7 +381,7 @@
                     "fld_op_untyped_same_and_dirty(u, oth) expected 11 got 811",\
                     "u.x expected 11 got 811")
         if("assignment/untyped_colon_logical/builtin")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "p.name expected \"R_COL2\" got \"\"",\
                     "b.name expected \"B_N\" got \"R_COL2\"")
@@ -540,7 +541,7 @@
                     "q.name expected \"b_name\" got \"from_b\"",\
                     "world.name expected \"from_b\" got \"\"",\
                     "q.name expected \"b_name\" got \"from_b\"")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "tag expected \"from_b\" got null",\
                     "b.tag expected \"b_tag\" got \"from_b\"",\
@@ -563,7 +564,7 @@
                 "list index out of bounds",\
                 "ic.GetPixel(1, 1) expected \"#80808080\" got \"#808080\"")
         if("icons/size/empty")
-            if(DM_BUILD >= 1690)
+            if(DM_BUILD >= 1690 && DM_BUILD < 1693)
                 return list("bad vector", "height expected 0 got null")
         if("json/strict_special_numbers")
             return list(\
@@ -779,7 +780,8 @@
                 "rgb(30, 150, 50, space = space) expected \"#dd6e00\" got \"#ff6600\"",\
                 "rgb(30, -1, 50, space = space) expected \"#808080\" got \"#7f8081\"")
         if("math/color/rgb_null_alpha")
-            return list("rgb(0, 100, 50, null, COLORSPACE_HSL) expected \"#ff0000\" got \"#ff000000\"")
+            if(DM_BUILD < 1693)
+                return list("rgb(0, 100, 50, null, COLORSPACE_HSL) expected \"#ff0000\" got \"#ff000000\"")
         if("math/format/radix_leading_space_neg")
             return list("text2num(\"  -ff\", 16) expected -255 got 4294967040")
         if("math/format/radix_unsigned")
@@ -896,9 +898,10 @@
                     "fl_expect_cmp_error(\"abc\", d, \"<=>\") expected \"ERR\" got \"VAL:\\\"abc\\\"\"")
             return errors
         if("operators/io/error_arg_release")
-            return list(\
-                "refcount(a) - before_a expected 0 got 3",\
-                "refcount(b) - before_b expected 0 got 3")
+            if(DM_BUILD < 1693)
+                return list(\
+                    "refcount(a) - before_a expected 0 got 3",\
+                    "refcount(b) - before_b expected 0 got 3")
         if("operators/step/statement")
             if(DM_BUILD < 1691)
                 return list(\
@@ -1022,7 +1025,7 @@
         if("pointers/safe/assign_into")
             if(DM_BUILD <= 1690)
                 return list("Cannot read null.p")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 77 got 10",\
                     "local_b expected 200 got 77",\
@@ -1078,7 +1081,7 @@
                     "ptr_op_colon_val_add(a, b) expected 87 got 277",\
                     "local_a expected 87 got 10",\
                     "local_b expected 200 got 277")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 77 got 10",\
                     "local_b expected 200 got 77",\
@@ -1094,12 +1097,12 @@
         if("pointers/safe/colon_into_logical_del")
             if(DM_BUILD <= 1690)
                 return list("Cannot read null.p")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 77 got 10",\
                     "local_b expected 200 got 77")
         if("pointers/safe/dot_add_stmt")
-            if(DM_BUILD >= 1668)
+            if(DM_BUILD >= 1668 && DM_BUILD < 1693)
                 return list(\
                     "local_a expected 87 got 10",\
                     "local_b expected 200 got 277",\
@@ -1108,7 +1111,7 @@
                     "caught expected 1 got 0",\
                     "local_b expected 200 got 277")
         if("pointers/safe/dot_add_val")
-            if(DM_BUILD >= 1668)
+            if(DM_BUILD >= 1668 && DM_BUILD < 1693)
                 return list(\
                     "r1 expected 87 got 277",\
                     "local_a expected 87 got 10",\
@@ -1126,7 +1129,7 @@
                     "lb\[1] expected 214 got 77",\
                     "caught expected 1 got 0",\
                     "local_b expected 200 got 77")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 77 got 10",\
                     "local_b expected 200 got 77",\
@@ -1143,14 +1146,14 @@
                     "local_b expected 200 got 77",\
                     "caught expected 1 got 0",\
                     "local_b expected 200 got 77")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 77 got 10",\
                     "local_b expected 200 got 77",\
                     "caught expected 1 got 0",\
                     "local_b expected 200 got 77")
         if("pointers/safe/dot_compounds")
-            if(DM_BUILD >= 1668)
+            if(DM_BUILD >= 1668 && DM_BUILD < 1693)
                 return list(\
                     "local_a expected 77 got 100",\
                     "local_b expected 200 got 177",\
@@ -1217,7 +1220,7 @@
                 return list(\
                     "local_o expected 107 got 30",\
                     "local_b expected 200 got 277")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_o expected 77 got 30",\
                     "local_bo expected 230 got 77",\
@@ -1270,7 +1273,7 @@
                     "local_o expected 107 got 30",\
                     "local_bo expected 230 got 307",\
                     "Cannot read null.p")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_o expected 77 got 30",\
                     "local_bo expected 230 got 77",\
@@ -1335,7 +1338,7 @@
                     "local_b expected 200 got 277",\
                     "local_o expected 77 got 30",\
                     "local_a expected 10 got 77")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_o expected 77 got 30",\
                     "local_b expected 200 got 77",\
@@ -1405,7 +1408,7 @@
                     "c2 expected 1 got 0",\
                     "local_b expected 200 got 77",\
                     "*ptr_b expected 200 got 77")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 77 got 10",\
                     "*ptr_a expected 77 got 10",\
@@ -1427,7 +1430,7 @@
                     "local_a expected 87 got 10",\
                     "local_b expected 200 got 277",\
                     "Cannot read null.pp")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 87 got 10",\
                     "local_b expected 200 got 277",\
@@ -1477,7 +1480,7 @@
                     "local_b expected 200 got 277",\
                     "local_o expected 107 got 30",\
                     "local_b expected 200 got 277")
-            if(DM_BUILD >= 1692)
+            if(DM_BUILD == 1692)
                 return list(\
                     "local_a expected 77 got 10",\
                     "local_b expected 200 got 77",\
