@@ -307,8 +307,52 @@ class ReportTests(unittest.TestCase):
                     {"proc": "/proc/bad_dir_trailing_code", "deps": ()},
                     root,
                 )
+            (root / "tests/bad_dir_nested_comment.dm").write_text(
+                "/proc/bad_dir_nested_comment()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650\n/* outer\n/* inner\n*/\n*/\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_nested_comment",
+                    "tests/bad_dir_nested_comment.dm#L1",
+                    {"proc": "/proc/bad_dir_nested_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_nested_comment.dm").write_text(
+                "/proc/bad_nested_comment()\n    CHECK_EQ(1, 1)\n/* outer\n/* inner\n*/\n*/\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Ambiguous column-one comment"):
+                report.build_standalone(
+                    "bad/nested_comment",
+                    "tests/bad_nested_comment.dm#L1",
+                    {"proc": "/proc/bad_nested_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_inline_block_comment.dm").write_text(
+                "/proc/bad_dir_inline_block_comment()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650 /* outer\ntext\n*/\n    CHECK_EQ(2, 2)\n#endif\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_inline_block_comment",
+                    "tests/bad_dir_inline_block_comment.dm#L1",
+                    {"proc": "/proc/bad_dir_inline_block_comment", "deps": ()},
+                    root,
+                )
+            (root / "tests/bad_dir_inline_block_comment_bare.dm").write_text(
+                "/proc/bad_dir_inline_block_comment_bare()\n    CHECK_EQ(1, 1)\n#if DM_BUILD >= 1650 /* outer\ntext\n*/\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Preprocessor directive"):
+                report.build_standalone(
+                    "bad/dir_inline_block_comment_bare",
+                    "tests/bad_dir_inline_block_comment_bare.dm#L1",
+                    {"proc": "/proc/bad_dir_inline_block_comment_bare", "deps": ()},
+                    root,
+                )
             (root / "tests/ok_after_endif_comment.dm").write_text(
-                "#if DM_BUILD >= 1650\n/proc/ok_after_endif_comment()\n    CHECK_EQ(1, 1)\n#endif\n// next section\n/* a */ /* b */\n/proc/other()\n    CHECK_EQ(2, 2)\n",
+                "#if DM_BUILD >= 1650\n/proc/ok_after_endif_comment()\n    CHECK_EQ(1, 1)\n#endif\n// next section\n/* a */ /* b */\n/* outer\n/* inner\n*/\n*/\n/proc/other()\n    CHECK_EQ(2, 2)\n",
                 encoding="utf-8",
             )
             ok_source = report.build_standalone(

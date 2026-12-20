@@ -58,19 +58,43 @@ def _skip_non_code_lines(lines, idx):
         pos = 0
         n = len(line)
         saw_comment = comment_depth > 0
+        in_directive = False
+        in_string = False
         while pos < n:
             if comment_depth > 0:
                 open_i = line.find("/*", pos)
                 close_i = line.find("*/", pos)
-                if close_i == -1:
-                    pos = n
-                    break
-                if open_i != -1 and open_i < close_i:
+                if open_i != -1 and (close_i == -1 or open_i < close_i):
                     comment_depth += 1
                     pos = open_i + 2
-                else:
+                elif close_i != -1:
                     comment_depth -= 1
                     pos = close_i + 2
+                else:
+                    pos = n
+                    break
+                continue
+            if in_directive:
+                ch = line[pos]
+                if in_string:
+                    if ch == "\\" and pos + 1 < n:
+                        pos += 2
+                    else:
+                        if ch == '"':
+                            in_string = False
+                        pos += 1
+                    continue
+                if line.startswith("//", pos):
+                    pos = n
+                    break
+                if line.startswith("/*", pos):
+                    saw_comment = True
+                    comment_depth = 1
+                    pos += 2
+                    continue
+                if ch == '"':
+                    in_string = True
+                pos += 1
                 continue
             while pos < n and line[pos].isspace():
                 pos += 1
@@ -85,11 +109,16 @@ def _skip_non_code_lines(lines, idx):
                 pos += 2
                 continue
             if line.startswith("#", pos) and not saw_comment:
-                pos = n
-                break
+                in_directive = True
+                pos += 1
+                continue
             return idx, saw_comment
         idx += 1
     return idx, comment_depth > 0
+
+
+def _is_top_level_decl(line):
+    return line.startswith("var/") or (line.startswith("/") and not line.startswith(("//", "/*")))
 
 
 def extract_dm_block(source, header, path):
@@ -106,13 +135,15 @@ def extract_dm_block(source, header, path):
         line = lines[end]
         if line and not line[0].isspace():
             if line.startswith(("#", "//", "/*")):
-                # A directive or column-one comment followed by indented lines means
-                # extraction could silently omit checks from the proc/type body.
+                # A directive or column-one comment followed by indented lines or non-declaration
+                # text means extraction could silently omit checks from the proc/type body.
                 probe, ambiguous = _skip_non_code_lines(lines, end)
-                if ambiguous or (probe < len(lines) and lines[probe][0].isspace()):
+                if ambiguous or (probe < len(lines) and (lines[probe][0].isspace() or not _is_top_level_decl(lines[probe]))):
                     if line.startswith("#") or any(l.lstrip().startswith("#") for l in lines[end:probe]):
                         raise ValueError(f"Preprocessor directive not allowed in standalone block {header} ({path})")
                     raise ValueError(f"Ambiguous column-one comment continuation in standalone block {header} ({path})")
+            elif not _is_top_level_decl(line):
+                raise ValueError(f"Ambiguous column-one continuation in standalone block {header} ({path})")
             break
         end += 1
     while end > start + 1 and not lines[end - 1].strip():
