@@ -365,7 +365,8 @@ var/te_regex_cb_seen_usr
 
 /proc/check_te_regex_global_find_start()
     var/regex/explicit_r = regex(@"[a-z]+", "g")
-    CHECK_EQ(explicit_r.Find("aa bb", 1), 1)
+    var/first_match = explicit_r.Find("aa bb", 1)
+    CHECK_EQ(first_match, 1)
     CHECK_EQ(explicit_r.Find("aa bb", 1), 1)
     var/regex/auto_r = regex(@"[a-z]+", "g")
     CHECK_EQ(auto_r.Find("aa bb"), 1)

@@ -9,16 +9,26 @@ from urllib.parse import parse_qs, urlsplit
 
 
 _RENDEZVOUS_LOCK = threading.Lock()
-_RENDEZVOUS_EVENTS = {}
+_RENDEZVOUS_PAIRS = {}
+_RENDEZVOUS_TIMEOUT = 2.0
 
 
-def _get_event(pair_id):
+class _RendezvousPair:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.first_arrived = threading.Event()
+        self.second_done = threading.Event()
+        self.first_active = False
+        self.second_matched = False
+
+
+def _get_pair(pair_id):
     with _RENDEZVOUS_LOCK:
-        ev = _RENDEZVOUS_EVENTS.get(pair_id)
-        if ev is None:
-            ev = threading.Event()
-            _RENDEZVOUS_EVENTS[pair_id] = ev
-        return ev
+        pair = _RENDEZVOUS_PAIRS.get(pair_id)
+        if pair is None:
+            pair = _RendezvousPair()
+            _RENDEZVOUS_PAIRS[pair_id] = pair
+        return pair
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,15 +69,35 @@ class Handler(BaseHTTPRequestHandler):
             self._send_chunked([b"alpha-", b"beta-", b"gamma"])
         elif path == "/rendezvous/first":
             pair_id = params.get("pair", ["default"])[0]
-            ev = _get_event(pair_id)
-            overlapped = ev.wait(timeout=2.0)
-            state = "overlap" if overlapped else "no_overlap"
-            self._send_fixed(200, f"first:{pair_id}:{state}".encode("ascii"))
+            pair = _get_pair(pair_id)
+            with pair.lock:
+                pair.first_active = True
+                pair.first_arrived.set()
+            overlapped = pair.second_done.wait(timeout=_RENDEZVOUS_TIMEOUT)
+            with pair.lock:
+                if not overlapped and pair.second_matched:
+                    overlapped = True
+                if not overlapped:
+                    pair.first_active = False
+                    pair.first_arrived.clear()
+            if overlapped:
+                pair.second_done.wait(timeout=0.5)
+                self._send_fixed(200, f"first:{pair_id}:overlap".encode("ascii"))
+            else:
+                self._send_fixed(504, f"first:{pair_id}:timeout".encode("ascii"))
         elif path == "/rendezvous/second":
             pair_id = params.get("pair", ["default"])[0]
-            ev = _get_event(pair_id)
-            self._send_fixed(200, f"second:{pair_id}".encode("ascii"))
-            ev.set()
+            pair = _get_pair(pair_id)
+            arrived = pair.first_arrived.wait(timeout=_RENDEZVOUS_TIMEOUT)
+            with pair.lock:
+                matched = arrived and pair.first_active
+                if matched:
+                    pair.second_matched = True
+            if matched:
+                self._send_fixed(200, f"second:{pair_id}".encode("ascii"))
+                pair.second_done.set()
+            else:
+                self._send_fixed(504, f"second:{pair_id}:timeout".encode("ascii"))
         else:
             self._send_fixed(404, b"missing")
 
@@ -88,22 +118,23 @@ def listen(stack, context=None):
     return server.server_port
 
 
-with ExitStack() as stack:
-    command = sys.argv[1:]
-    env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-    command[-1] += f"&port={listen(stack)}"
-    cert = env.pop("NAPTIME_TEST_CERT", None)
-    key = env.pop("NAPTIME_TEST_KEY", None)
-    if cert or key:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
-        env.update(SSL_CERT_FILE=cert, CURL_CA_BUNDLE=cert)
-        command[-1] += f"&tls={listen(stack, context)}"
-    try:
-        status = subprocess.call(command, env=env, timeout=45)
-    except subprocess.TimeoutExpired:
-        sys.exit("DreamDaemon timed out during HTTP tests")
-    if status < 0:
-        print(f"DreamDaemon terminated by signal {-status}", file=sys.stderr)
-        sys.exit(2)
-    sys.exit(status)
+if __name__ == "__main__":
+    with ExitStack() as stack:
+        command = sys.argv[1:]
+        env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        command[-1] += f"&port={listen(stack)}"
+        cert = env.pop("NAPTIME_TEST_CERT", None)
+        key = env.pop("NAPTIME_TEST_KEY", None)
+        if cert or key:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+            env.update(SSL_CERT_FILE=cert, CURL_CA_BUNDLE=cert)
+            command[-1] += f"&tls={listen(stack, context)}"
+        try:
+            status = subprocess.call(command, env=env, timeout=45)
+        except subprocess.TimeoutExpired:
+            sys.exit("DreamDaemon timed out during HTTP tests")
+        if status < 0:
+            print(f"DreamDaemon terminated by signal {-status}", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(status)

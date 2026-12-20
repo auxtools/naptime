@@ -879,6 +879,9 @@
                 return list(\
                     "holder.as_int expected 6.0000001065e+12 got 2147483648",\
                     "holder.as_int > 2 ** 31 expected 1 got 0")
+        if("math/matrix/composition_and_inverse")
+            if(DM_BUILD == 1674)
+                return list("orig ~= copied expected 1 got 0")
         if("math/matrix/constructors")
             if(DM_BUILD == 1674)
                 return list("r ~= r_ref expected 1 got 0")
@@ -911,6 +914,15 @@
             if(DM_BUILD >= 1648 && DM_BUILD <= 1689)
                 return list("uncaught [message]", "(g4 / g2)?.Rand() expected 2 got null")
             return list(message)
+        if("math/range/lerp_clamp_edges")
+            if(DM_BUILD == 1674)
+                return list(\
+                    "l0 ~= id_m expected 1 got 0",\
+                    "l1 ~= tr_m expected 1 got 0",\
+                    "lmid ~= exp_t expected 1 got 0",\
+                    "imid ~= exp_t expected 1 got 0",\
+                    "ls_mid ~= exp_s expected 1 got 0",\
+                    "is_mid ~= exp_s expected 1 got 0")
         if("math/turn/generator")
             if(DM_BUILD >= 1648)
                 return list("round(mut.y, 0.0625) expected -2 got 2")

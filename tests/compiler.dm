@@ -303,11 +303,11 @@ datum/flatest_cont_b
 #endif
 
 /proc/test_skipped_raw_string()
-    var/reached = 1
+    var/value = "kept"
 #if 0
-    var/skipped = @(xyz)This is textxyz
+    value = @(xyz)This is textxyz
 #endif
-    CHECK_EQ(reached, 1)
+    CHECK_EQ(value, "kept")
 
 /datum/static_callee
     proc/static()

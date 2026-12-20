@@ -124,8 +124,6 @@
     CHECK_EQ("alpha_two.txt" in pref2, 1)
     CHECK_EQ("alpha_sub/" in pref2, 1)
 
-    var/completed = 1
-    CHECK_EQ(completed, 1)
     CHECK_EQ(fdel(fsub), 1)
     CHECK_EQ(fdel(sub), 1)
     CHECK_EQ(fdel(f1), 1)
