@@ -154,13 +154,44 @@ grep -Fq "naptime  DM ${build:+$build  DD $build  }" output || invalid_run
 if diagnostic=$(grep -E "^(BUG:|runtime error:)" output); then
     case "$world $diagnostic" in
         "isolated/http "*)
+            [[ $params != *list=1* ]] || invalid_run
             grep -Fq 'naptime  DM 516.1664  DD 516.1664 ' output || invalid_run
-            if grep -Evx 'BUG: Http error: HTTP server returned unexpected status: (404|204|403)' <<< "$diagnostic" >/dev/null; then
-                invalid_run
-            fi
-            known_count=$(printf '%s\n' "$diagnostic" | wc -l)
-            [[ $(printf '%s\n' "$diagnostic" | sort -u | wc -l) == "$known_count" ]] || invalid_run
-            grep -Fq "  $known_count known " output || invalid_run ;;
+            expected_diags=()
+            for pair in "http/status:404" "http/status_204:204" "http/status_403:403"; do
+                case_id=${pair%%:*}
+                code=${pair#*:}
+                if [[ -z $filter || $case_id == "$filter" || ($params != *exact=1* && $case_id == "$filter/"*) ]]; then
+                    expected_diags+=("BUG: Http error: HTTP server returned unexpected status: $code")
+                fi
+            done
+            (( ${#expected_diags[@]} )) || invalid_run
+            expected_diag_text=$(printf '%s\n' "${expected_diags[@]}")
+            [[ $diagnostic == "$expected_diag_text" ]] || invalid_run
+            grep -Fq "  ${#expected_diags[@]} known " output || invalid_run
+            if [[ $params == *verbose=1* ]] || grep -Eq '^XFAIL ' output; then
+                pending=
+                matched=0
+                while IFS= read -r line; do
+                    case $line in
+                        "BUG: Http error: HTTP server returned unexpected status: 404")
+                            [[ -z $pending ]] || invalid_run
+                            pending=http/status ;;
+                        "BUG: Http error: HTTP server returned unexpected status: 204")
+                            [[ -z $pending ]] || invalid_run
+                            pending=http/status_204 ;;
+                        "BUG: Http error: HTTP server returned unexpected status: 403")
+                            [[ -z $pending ]] || invalid_run
+                            pending=http/status_403 ;;
+                        PASS\ *|FAIL\ *|ERROR\ *|XFAIL\ *|XPASS\ *|SKIP\ *|UNSUPPORTED\ *|UNAVAILABLE\ *)
+                            if [[ -n $pending ]]; then
+                                [[ $line == "XFAIL $pending" || $line == "XFAIL $pending  "* ]] || invalid_run
+                                pending=
+                                matched=$((matched + 1))
+                            fi ;;
+                    esac
+                done < output
+                [[ -z $pending && $matched == "${#expected_diags[@]}" ]] || invalid_run
+            fi ;;
         "isolated/insert BUG: Out of memory.")
             grep -q '^1 passed ' output || invalid_run ;;
         "isolated/modpath_save BUG: Attempted to write ref type 41")

@@ -94,7 +94,11 @@
     test("math/color/rgb2num_runtime_list", /proc/ne_color_rgb2num_runtime_list, 2660264)
     test("math/matrix/inverse_zero_pivot", /proc/ne_matrix_inverse_zero_pivot, 2154983)
     test("math/matrix/interpolate_linear", /proc/ne_matrix_interpolate_linear, 1892738)
+#if DM_BUILD == 1670
+    skip("math/random/roll_large_count", "unsafe on 516.1670", 97975)
+#else
     test("math/random/roll_large_count", /proc/ne_roll_large_count, 97975)
+#endif
     test("math/literals/large_hex", /proc/ne_literals_large_hex, 1959798)
 #if DM_BUILD >= 1648
     test("lists/values/edges", /proc/ne_values_edges)

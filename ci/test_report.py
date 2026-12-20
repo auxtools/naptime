@@ -115,15 +115,18 @@ class ReportTests(unittest.TestCase):
                 platform, _, text = log("516.1664", "XFAIL", name=case, detail=detail)
                 text = text.replace("XFAIL ", f"BUG: Http error: HTTP server returned unexpected status: {code}\nXFAIL ")
                 self.assertEqual(report.parse(text, platform)[1][case][0], "b")
-        # Combined 404 + 204 + 403 positive case (with passing + unavailable siblings)
+        # Combined 404 + 204 + 403 positive case (with passing, trace, and unavailable siblings)
         combined = (
             "naptime  DM 516.1664  DD 516.1664  UNIX\n"
             "PASS http/post\n"
             "BUG: Http error: HTTP server returned unexpected status: 404\n"
+            "CHECK http/status http.dme:71 FAIL\n"
             "XFAIL http/status\n" + detail +
             "BUG: Http error: HTTP server returned unexpected status: 204\n"
+            "CHECK http/status_204 http.dme:174 FAIL\n"
             "XFAIL http/status_204\n" + detail +
             "BUG: Http error: HTTP server returned unexpected status: 403\n"
+            "CHECK http/status_403 http.dme:181 FAIL\n"
             "XFAIL http/status_403\n" + detail +
             "UNAVAILABLE http/secure  requires test certificate\n"
             "1 passed  0 failed  0 errors  3 known  0 unexpected passes  0 skipped  0 unsupported  1 unavailable\n"
@@ -133,8 +136,18 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(ver, "516.1664")
         for case in ("http/status", "http/status_204", "http/status_403"):
             self.assertEqual(rows[case][0], "b")
-        # Negative controls: duplicate status, mismatched XFAIL, 500, 516.1665, runtime error, non-http case
+        # Negative controls: duplicate, swapped 204/403, missing 204, intervening result,
+        # 500, 516.1665, extra runtime error, non-http case, wrong single-case code, passing with bug
         dup = combined.replace("status: 204", "status: 404")
+        swapped = (combined
+                   .replace("status: 204", "status: __TMP__")
+                   .replace("status: 403", "status: 204")
+                   .replace("status: __TMP__", "status: 403"))
+        missing_204 = combined.replace("BUG: Http error: HTTP server returned unexpected status: 204\n", "")
+        intervening = combined.replace(
+            "BUG: Http error: HTTP server returned unexpected status: 404\n",
+            "BUG: Http error: HTTP server returned unexpected status: 404\nPASS http/chunked\n",
+        ).replace("1 passed", "2 passed")
         wrong_status = combined.replace("status: 403", "status: 500")
         wrong_build = combined.replace("516.1664", "516.1665")
         extra_runtime = combined.replace("PASS http/post\n", "PASS http/post\nruntime error: extra\n")
@@ -143,7 +156,7 @@ class ReportTests(unittest.TestCase):
         mismatch = mismatch.replace("XFAIL ", "BUG: Http error: HTTP server returned unexpected status: 404\nXFAIL ")
         _, _, pass_with_bug = log("516.1664", "PASS", name="http/status")
         pass_with_bug = pass_with_bug.replace("PASS ", "BUG: Http error: HTTP server returned unexpected status: 404\nPASS ")
-        for bad in (dup, wrong_status, wrong_build, extra_runtime, non_http, mismatch, pass_with_bug):
+        for bad in (dup, swapped, missing_204, intervening, wrong_status, wrong_build, extra_runtime, non_http, mismatch, pass_with_bug):
             with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
                 report.parse(bad, "linux")
 

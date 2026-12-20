@@ -558,10 +558,30 @@ def parse(text, platform):
             "BUG: Http error: HTTP server returned unexpected status: 204": "http/status_204",
             "BUG: Http error: HTTP server returned unexpected status: 403": "http/status_403",
         }
-        http = (version == "516.1664"
+        http = False
+        if (version == "516.1664"
                 and bool(rows) and all(name.startswith("http/") for name in rows)
                 and len(diagnostics) == len(set(diagnostics))
-                and all(line in http_map and rows.get(http_map[line], (None,))[0] == "b" for line in diagnostics))
+                and all(line in http_map for line in diagnostics)):
+            expected_cases = {case for case in http_map.values() if rows.get(case, (None,))[0] == "b"}
+            seen_cases = set()
+            pending = None
+            http = True
+            for line in lines:
+                if line in http_map:
+                    if pending is not None:
+                        http = False
+                        break
+                    pending = http_map[line]
+                elif match := re.match(r"^(PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)(?:  .*)?$", line):
+                    if pending is not None:
+                        if match[1] != "XFAIL" or match[2] != pending:
+                            http = False
+                            break
+                        seen_cases.add(pending)
+                        pending = None
+            if pending is not None or seen_cases != expected_cases:
+                http = False
         modpath = (diagnostics == ["BUG: Attempted to write ref type 41"]
                    and set(rows) == {"savefile/paths/modified_type"}
                    and rows["savefile/paths/modified_type"][0] == "b")
