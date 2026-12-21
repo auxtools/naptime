@@ -674,6 +674,43 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
                 self.assertIn(expected_err, res.stderr)
 
+    def test_run_sh_client_rejects_absent_python_and_unexpected_exit(self):
+        run_sh = report.ROOT / "run.sh"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "client").mkdir()
+            (root / "client" / "skin.dme").write_text("// stub\n", encoding="utf-8")
+            (root / "client" / "wine_client.py").write_text("# stub\n", encoding="utf-8")
+            shutil_copy = root / "run.sh"
+            shutil_copy.write_text(run_sh.read_text(encoding="utf-8"), encoding="utf-8")
+            shutil_copy.chmod(0o755)
+
+            env_missing = dict(os.environ, PYTHON="missing-naptime-helper-not-installed")
+            res = subprocess.run(
+                ["bash", str(shutil_copy), "--client", "--client-suite", "skin"],
+                cwd=root,
+                env=env_missing,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertIn("Missing Python interpreter", res.stderr)
+
+            bad_helper = root / "bad_python.sh"
+            bad_helper.write_text("#!/usr/bin/env bash\nexit 42\n", encoding="utf-8")
+            bad_helper.chmod(0o755)
+            env_bad = dict(os.environ, PYTHON=str(bad_helper))
+            res_bad = subprocess.run(
+                ["bash", str(shutil_copy), "--client", "--client-suite", "skin"],
+                cwd=root,
+                env=env_bad,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_bad.returncode, 2, res_bad.stdout + res_bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

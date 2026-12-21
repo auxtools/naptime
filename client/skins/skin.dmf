@@ -27,13 +27,13 @@ window "default"
 		pos = 0,270
 		size = 120x30
 		text = "JSON"
-		command = "nt-skin-capture \"[[skin_input.text as json]]\""
+		command = "nt-skin-capture-json \"[[skin_input.text as json]]\""
 	elem "btn_jsondm"
 		type = BUTTON
 		pos = 120,270
 		size = 120x30
 		text = "JSONDM"
-		command = "nt-skin-capture \"[[skin_input.text as json-dm]]\""
+		command = "nt-skin-capture-jsondm \"[[skin_input.text as json-dm]]\""
 	elem "skin_label"
 		type = LABEL
 		pos = 240,270

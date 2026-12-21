@@ -117,6 +117,8 @@ if [[ -n $bin ]]; then bin=$(cd "$bin" && pwd) || exit 2; fi
 
 if (( client_mode )); then
     [[ -f client/wine_client.py ]] || fail "Missing client/wine_client.py"
+    python_bin=${PYTHON:-python3}
+    command -v "$python_bin" >/dev/null 2>&1 || fail "Missing Python interpreter $python_bin"
     client_suites=()
     if [[ -n $client_suite ]]; then
         client_suites=("$client_suite")
@@ -132,19 +134,18 @@ if (( client_mode )); then
     client_params="${params}filter=$filter"
     client_exit=0
     for suite_name in "${client_suites[@]}"; do
-        cmd=("${PYTHON:-python3}" client/wine_client.py --suite "$suite_name" --repo-root "$PWD" --params "$client_params")
+        cmd=("$python_bin" client/wine_client.py --suite "$suite_name" --repo-root "$PWD" --params "$client_params")
         [[ -n $bin ]] && cmd+=(--bin-dir "$bin")
         [[ -n $build ]] && cmd+=(--build "$build")
         [[ $params == *list=1* ]] && cmd+=(--list)
         status=0
         "${cmd[@]}" || status=$?
-        if (( status == 2 )); then
-            client_exit=2
-        elif (( status == 1 && client_exit != 2 )); then
-            client_exit=1
-        elif (( status == 3 && client_exit == 0 )); then
-            client_exit=3
-        fi
+        case $status in
+            0) ;;
+            1) (( client_exit != 2 )) && client_exit=1 ;;
+            3) (( client_exit == 0 )) && client_exit=3 ;;
+            *) client_exit=2 ;;
+        esac
     done
     exit "$client_exit"
 fi
