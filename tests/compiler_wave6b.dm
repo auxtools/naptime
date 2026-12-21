@@ -327,7 +327,9 @@ var/cw6_global_num = 5
     CHECK_EQ(verb_container, /mob/cw6_pv/verb)
 
 /proc/cw6_macro_large_decimal_literal()
+    var/expected_n15 = 1e15
     CHECK_EQ(CW6_N15 > 2147483647, 1)
+    CHECK_EQ(CW6_N15 == expected_n15, 1)
     CHECK_EQ(CW6_N16 == 1e15, 1)
     CHECK_EQ(1e15 > 2147483647, 1)
 

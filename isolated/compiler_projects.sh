@@ -18,8 +18,9 @@ check_w6b_map_removed_var() {
         return
     fi
     if [[ $status == 255 && ! -s $proj/main.dmb ]] &&
-       grep -Fq 'm.dmm:1:error: invalid variable name: removed_var' "$proj/log" &&
-       grep -Fq '2 errors, 0 warnings' "$proj/log"; then
+       match_diagnostics_file "$proj/log" main '2 errors, 0 warnings' \
+           'm.dmm:1:error: invalid variable name: removed_var' \
+           'm.dmm:1:error: expected )'; then
         record PASS
     else
         record FAIL "expected removed map var error"
@@ -37,23 +38,21 @@ check_w6b_extra_space_tab() {
         record ERROR "compiler exited with status $status"
         return
     fi
-    if [[ $status != 0 || ! -s $proj/main.dmb ]] || ! grep -Fq '0 errors, 0 warnings' "$proj/log"; then
+    if [[ $status != 0 || ! -s $proj/main.dmb ]] || ! match_diagnostics_file "$proj/log" main '0 errors, 0 warnings'; then
         record FAIL "expected clean compile"
         cat "$proj/log"
         return
     fi
     run_project_daemon "$proj/main.dmb" 30
-    if (( dd_status == 124 )); then
-        record ERROR "daemon timed out"
-        return
-    fi
-    if ! grep -Fxq 'W6B_SPACE_TAB s=ABC' dd.out; then
-        record FAIL "expected W6B_SPACE_TAB s=ABC"
+    local rc=0
+    check_daemon_marker '^W6B_SPACE_TAB ' || rc=$?
+    if (( rc == 2 )); then
+        record ERROR "$dd_err"
         cat dd.out
         return
     fi
-    if (( dd_status != 0 )); then
-        record ERROR "daemon exited with status $dd_status"
+    if (( rc != 0 )) || [[ $dd_marker != 'W6B_SPACE_TAB s=ABC' ]]; then
+        record FAIL "${dd_err:-expected W6B_SPACE_TAB s=ABC got '$dd_marker'}"
         cat dd.out
         return
     fi
@@ -77,24 +76,22 @@ EOF
         return
     fi
     if [[ $status == 255 && ! -s $proj/main.dmb ]] &&
-       grep -Fxq 'main.dme:6:error: end of file reached inside of comment' "$proj/log" &&
-       grep -Fq '1 error, 0 warnings' "$proj/log"; then
+       match_diagnostics_file "$proj/log" main '1 error, 0 warnings' \
+           'main.dme:6:error: end of file reached inside of comment'; then
         record XFAIL "main.dme:6:error: end of file reached inside of comment"
         return
     fi
-    if [[ $status == 0 && -s $proj/main.dmb ]] && grep -Fq '0 errors, 0 warnings' "$proj/log"; then
+    if [[ $status == 0 && -s $proj/main.dmb ]] && match_diagnostics_file "$proj/log" main '0 errors, 0 warnings'; then
         run_project_daemon "$proj/main.dmb" 30
-        if (( dd_status == 124 )); then
-            record ERROR "daemon timed out"
-            return
-        fi
-        if ! grep -Fxq 'W6B_AFTER_OK' dd.out; then
-            record FAIL "expected W6B_AFTER_OK after closing block comment"
+        local rc=0
+        check_daemon_marker '^W6B_AFTER_OK$' || rc=$?
+        if (( rc == 2 )); then
+            record ERROR "$dd_err"
             cat dd.out
             return
         fi
-        if (( dd_status != 0 )); then
-            record ERROR "daemon exited with status $dd_status"
+        if (( rc != 0 )); then
+            record FAIL "${dd_err:-expected W6B_AFTER_OK after closing block comment}"
             cat dd.out
             return
         fi
@@ -124,27 +121,29 @@ EOF
         return
     fi
     if [[ $status == 255 && ! -s $proj/main.dmb ]] &&
-       grep -Fq 'undefined type: /nonexistent_type_xyz' "$proj/log"; then
+       ! grep -aEq '^(BUG:|runtime error:)' "$proj/log" &&
+       [[ $(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$proj/log" || true) == 1 ]] &&
+       [[ $(grep -aEc '^main\.dmb - 1 error, 0 warnings \([^()]*[0-9]:[0-9][^()]*\)$' "$proj/log" || true) == 1 ]] &&
+       [[ $(grep -aEc '^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:|: cannot find file$|unable to open ' "$proj/log" || true) == 1 ]] &&
+       grep -aEq '^main\.dme:2:error: .*undefined type: /nonexistent_type_xyz$' "$proj/log"; then
         record XPASS
         return
     fi
-    if [[ $status != 0 || ! -s $proj/main.dmb ]] || ! grep -Fq '0 errors, 0 warnings' "$proj/log"; then
+    if [[ $status != 0 || ! -s $proj/main.dmb ]] || ! match_diagnostics_file "$proj/log" main '0 errors, 0 warnings'; then
         record FAIL "unexpected compile outcome (status $status)"
         cat "$proj/log"
         return
     fi
     run_project_daemon "$proj/main.dmb" 30
-    if (( dd_status == 124 )); then
-        record ERROR "daemon timed out"
-        return
-    fi
-    if ! grep -Fxq 'W6B_1844695 V=ok C=ok' dd.out; then
-        record FAIL "expected W6B_1844695 V=ok C=ok"
+    local rc=0
+    check_daemon_marker '^W6B_1844695 ' || rc=$?
+    if (( rc == 2 )); then
+        record ERROR "$dd_err"
         cat dd.out
         return
     fi
-    if (( dd_status != 0 )); then
-        record ERROR "daemon exited with status $dd_status"
+    if (( rc != 0 )) || [[ $dd_marker != 'W6B_1844695 V=ok C=ok' ]]; then
+        record FAIL "${dd_err:-expected W6B_1844695 V=ok C=ok got '$dd_marker'}"
         cat dd.out
         return
     fi
@@ -163,9 +162,9 @@ check_w6b_warn_no_newline() {
         return
     fi
     if [[ $status == 0 && -s $proj/main.dmb ]] &&
-       grep -Fq 'inc.dm:2:warning: #warn "in_inc"' "$proj/log" &&
-       grep -Fq 'main.dme:2:warning: #warn "after_inc"' "$proj/log" &&
-       grep -Fq '0 errors, 2 warnings' "$proj/log"; then
+       match_diagnostics_file "$proj/log" main '0 errors, 2 warnings' \
+           'inc.dm:2:warning: #warn "in_inc"' \
+           'main.dme:2:warning: #warn "after_inc"'; then
         record PASS
     else
         record FAIL "expected two #warn diagnostics"
@@ -206,11 +205,12 @@ PYDMI
 EOF
     (cd "$proj" && compile main.dme && printf '%s' "$status" > rc) || true
     status=$(cat "$proj/rc" 2>/dev/null || echo 2)
-    if [[ $status != 0 || ! -s $proj/main.dmb || ! -s $proj/main.rsc ]] || ! grep -Fq '0 errors, 0 warnings' "$proj/log"; then
+    if [[ $status != 0 || ! -s $proj/main.dmb || ! -s $proj/main.rsc ]] || ! match_diagnostics_file "$proj/log" main '0 errors, 0 warnings'; then
         record ERROR "initial build failed (status $status)"
         cat "$proj/log"
         return
     fi
+    rm -f "$proj/daemon.log" "$proj/daemon.out" "$proj/naptime.log"
     (cd "$proj" && timeout -k 2 30 "${daemon[@]}" main.dmb -safe -close -invisible -ip 127.0.0.1 > daemon.log 2>&1) &
     local pid=$! i
     for ((i = 0; i < 100; i++)); do
@@ -221,6 +221,15 @@ EOF
         touch "$proj/finished"
         wait "$pid" || true
         record ERROR "daemon did not become ready"
+        cat "$proj/daemon.log"
+        return
+    fi
+    local ready_val
+    ready_val=$(tr -d '\r\n' < "$proj/ready")
+    if [[ $ready_val != "32" ]]; then
+        touch "$proj/finished"
+        wait "$pid" || true
+        record ERROR "unexpected ready value '$ready_val' (expected 32)"
         cat "$proj/daemon.log"
         return
     fi
@@ -236,9 +245,10 @@ EOF
     touch "$proj/finished"
     local drc=0
     wait "$pid" || drc=$?
-    if (( drc != 0 )) || grep -Eq '^(runtime error:|BUG:)' "$proj/daemon.log"; then
+    (cd "$proj" && merge_naptime_logs daemon.log . daemon.out)
+    if (( drc != 0 )) || grep -aEq '^(runtime error:|BUG:)' "$proj/daemon.out"; then
         record ERROR "daemon exited unexpectedly (status $drc)"
-        cat "$proj/daemon.log"
+        cat "$proj/daemon.out"
         return
     fi
     if (( locked_status == 124 || locked_status >= 128 && locked_status != 255 )); then
@@ -247,17 +257,18 @@ EOF
         return
     fi
     if [[ $locked_status != 255 ]] ||
-       ! grep -Eq '^BUG: The file .*main\.rsc is locked up!' "$proj/locked.log" ||
-       ! grep -Fq "main.dme:14:error: 'pie.dmi': cannot find file" "$proj/locked.log" ||
-       ! grep -Fq '1 error, 0 warnings' "$proj/locked.log"; then
+       ! match_diagnostics_locked_file "$proj/locked.log" main '1 error, 0 warnings' main.rsc "main.dme:14:error: 'pie.dmi': cannot find file"; then
         record FAIL "expected locked rsc diagnostic for new dmi"
         cat "$proj/locked.log"
         return
     fi
+    rm -f "$proj/main.dmb"
     (cd "$proj" && compile main.dme && printf '%s' "$status" > rc) || true
     status=$(cat "$proj/rc" 2>/dev/null || echo 2)
-    if [[ $status != 0 || ! -s $proj/main.dmb ]] || ! grep -Fq '0 errors, 0 warnings' "$proj/log"; then
-        record FAIL "expected unlocked retry with pie.dmi to succeed"
+    if [[ $status != 0 || ! -s $proj/main.dmb || ! -s $proj/main.rsc ]] ||
+       ! match_diagnostics_file "$proj/log" main '0 errors, 0 warnings' ||
+       ! grep -aFq 'pie.dmi' "$proj/main.rsc"; then
+        record FAIL "expected unlocked retry with pie.dmi to write fresh dmb and rsc"
         cat "$proj/log"
         return
     fi
@@ -270,9 +281,7 @@ EOF
     (cd "$proj" && compile ctrl.dme && printf '%s' "$status" > rc) || true
     status=$(cat "$proj/rc" 2>/dev/null || echo 2)
     if [[ $status != 255 || -s $proj/ctrl.dmb ]] ||
-       ! grep -Fq "ctrl.dme:2:error: 'missing_pie.dmi': cannot find file" "$proj/log" ||
-       ! grep -Fq '1 error, 0 warnings' "$proj/log" ||
-       grep -Fq 'is locked up!' "$proj/log"; then
+       ! match_diagnostics_file "$proj/log" ctrl '1 error, 0 warnings' "ctrl.dme:2:error: 'missing_pie.dmi': cannot find file"; then
         record FAIL "expected plain missing-file error without lock notice on absent control"
         cat "$proj/log"
         return
@@ -310,11 +319,12 @@ EOF
 EOF
     (cd "$proj" && compile main.dme && printf '%s' "$status" > rc) || true
     status=$(cat "$proj/rc" 2>/dev/null || echo 2)
-    if [[ $status != 0 || ! -s $proj/main.dmb || ! -s $proj/main.rsc ]] || ! grep -Fq '0 errors, 0 warnings' "$proj/log"; then
+    if [[ $status != 0 || ! -s $proj/main.dmb || ! -s $proj/main.rsc ]] || ! match_diagnostics_file "$proj/log" main '0 errors, 0 warnings'; then
         record ERROR "initial build failed (status $status)"
         cat "$proj/log"
         return
     fi
+    rm -f "$proj/daemon.log" "$proj/daemon.out" "$proj/naptime.log"
     (cd "$proj" && timeout -k 2 30 "${daemon[@]}" main.dmb -safe -close -invisible -ip 127.0.0.1 > daemon.log 2>&1) &
     local pid=$! i
     for ((i = 0; i < 100; i++)); do
@@ -325,6 +335,15 @@ EOF
         touch "$proj/finished"
         wait "$pid" || true
         record ERROR "daemon did not become ready"
+        cat "$proj/daemon.log"
+        return
+    fi
+    local ready_val
+    ready_val=$(tr -d '\r\n' < "$proj/ready")
+    if [[ $ready_val != "ok" ]]; then
+        touch "$proj/finished"
+        wait "$pid" || true
+        record ERROR "unexpected ready value '$ready_val' (expected ok)"
         cat "$proj/daemon.log"
         return
     fi
@@ -344,9 +363,10 @@ EOF
     touch "$proj/finished"
     local drc=0
     wait "$pid" || drc=$?
-    if (( drc != 0 )) || grep -Eq '^(runtime error:|BUG:)' "$proj/daemon.log"; then
+    (cd "$proj" && merge_naptime_logs daemon.log . daemon.out)
+    if (( drc != 0 )) || grep -aEq '^(runtime error:|BUG:)' "$proj/daemon.out"; then
         record ERROR "daemon exited unexpectedly (status $drc)"
-        cat "$proj/daemon.log"
+        cat "$proj/daemon.out"
         return
     fi
     if (( locked_status == 124 || locked_status >= 128 && locked_status != 255 )); then
@@ -354,29 +374,29 @@ EOF
         cat "$proj/locked.log"
         return
     fi
+    rm -f "$proj/main.dmb"
     (cd "$proj" && compile main.dme && printf '%s' "$status" > rc) || true
     status=$(cat "$proj/rc" 2>/dev/null || echo 2)
-    if [[ $status != 0 || ! -s $proj/main.dmb ]] ||
-       ! grep -Fq '0 errors, 0 warnings' "$proj/log" ||
-       grep -Fq 'is locked up!' "$proj/log" ||
-       grep -Fq 'cannot find file' "$proj/log"; then
-        record FAIL "expected unlocked retry with updated skin.dmf to succeed"
+    if [[ $status != 0 || ! -s $proj/main.dmb || ! -s $proj/main.rsc ]] ||
+       ! match_diagnostics_file "$proj/log" main '0 errors, 0 warnings' ||
+       ! grep -aFq '800x600' "$proj/main.rsc"; then
+        record FAIL "expected unlocked retry with updated skin.dmf to write fresh dmb and rsc"
         cat "$proj/log"
         return
     fi
     if [[ $locked_status == 0 ]] &&
-       grep -Eq '^BUG: The file .*main\.rsc is locked up!' "$proj/locked.log" &&
-       grep -Fq 'skin.dmf: cannot find file' "$proj/locked.log" &&
-       grep -Fq '0 errors, 0 warnings' "$proj/locked.log"; then
+       match_diagnostics_locked_file "$proj/locked.log" main '0 errors, 0 warnings' main.rsc 'skin.dmf: cannot find file' &&
+       grep -aFxq 'saving main.dmb' "$proj/locked.log"; then
         record XFAIL "locked skin.dmf reported cannot find file with 0 errors, 0 warnings"
         return
     fi
     if [[ $locked_status == 255 ]] &&
-       grep -Eq '^BUG: The file .*main\.rsc is locked up!' "$proj/locked.log" &&
-       grep -Fq 'skin.dmf: cannot find file' "$proj/locked.log" &&
-       ! grep -Fq 'saving main.dmb' "$proj/locked.log" &&
-       ! grep -Fq '0 errors,' "$proj/locked.log" &&
-       grep -Eq '[1-9][0-9]* errors?,' "$proj/locked.log"; then
+       [[ $(grep -aEc '^(BUG:|runtime error:)' "$proj/locked.log" || true) == 1 ]] &&
+       [[ $(grep -aEc '^BUG: The file .*main\.rsc is locked up!$' "$proj/locked.log" || true) == 1 ]] &&
+       [[ $(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$proj/locked.log" || true) == 1 ]] &&
+       [[ $(grep -aEc '^main\.dmb - [1-9][0-9]* errors?, 0 warnings \([^()]*[0-9]:[0-9][^()]*\)$' "$proj/locked.log" || true) == 1 ]] &&
+       grep -aFq 'skin.dmf: cannot find file' "$proj/locked.log" &&
+       ! grep -aFq 'saving main.dmb' "$proj/locked.log"; then
         record XPASS
         return
     fi
@@ -401,11 +421,12 @@ mkdir -p "$PROJ_ROOT"
 
 w6c_clean_compile() {
     local dmb=$1
+    local stem=${dmb%.dmb}
     if (( status == 124 || status >= 128 && status != 255 )); then
         w6c_err="compiler timed out or exited abnormally (status $status)"
         return 2
     fi
-    if [[ $status == 0 && -s $dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
+    if [[ $status == 0 && -s $dmb ]] && match_diagnostics "$stem" '0 errors, 0 warnings'; then
         return 0
     fi
     w6c_err="compile failed (status $status)"
@@ -426,26 +447,15 @@ w6c_run_expect() {
         return "$rc"
     fi
     run_project_daemon "$dmb" "$timeout_s"
-    if (( dd_status == 124 || dd_status >= 128 )); then
-        w6c_err="daemon timed out or exited abnormally (status $dd_status)"
-        cd "$PROJ_HOME"
-        return 2
-    fi
-    if (( dd_status != 0 )); then
-        w6c_err="daemon exited $dd_status"
-        cd "$PROJ_HOME"
-        return 2
-    fi
-    if grep -Eq '^(BUG:|runtime error:)' dd.out; then
-        w6c_err=$(grep -m1 -E '^(BUG:|runtime error:)' dd.out)
-        cd "$PROJ_HOME"
-        return 1
-    fi
-    local got
-    got=$(grep -m1 '^OUT=' dd.out || true)
+    rc=0
+    check_daemon_marker '^OUT=' || rc=$?
     cd "$PROJ_HOME"
-    if [[ $got != "$want" ]]; then
-        w6c_err="expected '$want' got '${got:-<missing>}'"
+    if (( rc != 0 )); then
+        w6c_err=$dd_err
+        return "$rc"
+    fi
+    if [[ $dd_marker != "$want" ]]; then
+        w6c_err="expected '$want' got '${dd_marker:-<missing>}'"
         return 1
     fi
     return 0
@@ -493,17 +503,39 @@ DM
         record ERROR "compiler exited $status"
         return
     fi
+    if [[ $status != 0 || -s xml_suite.dmb ]]; then
+        cd "$PROJ_HOME"
+        record FAIL "XML generation failed (status $status)"
+        return
+    fi
     local msg= rc=0
     msg=$("$PY" - "$d/log" <<'PY'
-import sys, xml.etree.ElementTree as ET
+import re, sys, xml.etree.ElementTree as ET
 
-raw = open(sys.argv[1], "rb").read()
-start = raw.find(b"<?xml")
-if start < 0:
-    print("missing XML declaration")
+text = open(sys.argv[1], "rb").read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
+    print("unexpected compiler notice")
+    sys.exit(1)
+start = text.find("<?xml")
+dm_start = text.find("<dm>")
+if start < 0 or dm_start < 0 or dm_start < start:
+    print("missing XML declaration or <dm> root")
+    sys.exit(1)
+for line in text[:start].splitlines():
+    s = line.strip()
+    if s and not re.fullmatch(r"(DM compiler version [0-9.]+|loading [^\n]+)", s):
+        print(f"unexpected text before XML: {s}")
+        sys.exit(1)
+decl_end = text.find("?>", start)
+if decl_end < 0 or decl_end >= dm_start or text[decl_end + 2:dm_start].strip():
+    print("unexpected text between XML declaration and <dm>")
+    sys.exit(1)
+dm_end = text.find("</dm>", dm_start)
+if dm_end < 0 or text[dm_end + 5:].strip():
+    print("unexpected text after </dm>")
     sys.exit(1)
 try:
-    root = ET.fromstring(raw[start:].decode("utf-8", errors="replace"))
+    root = ET.fromstring(text[start:dm_end + 5])
 except ET.ParseError as exc:
     print(f"invalid XML: {exc}")
     sys.exit(1)
@@ -590,16 +622,45 @@ DM
         record ERROR "compiler exited $status"
         return
     fi
+    if [[ $status != 0 || -s xml_ovr.dmb ]]; then
+        cd "$PROJ_HOME"
+        record FAIL "XML generation failed (status $status)"
+        return
+    fi
     local msg= rc=0
     msg=$("$PY" - "$d/log" <<'PY'
-import sys, xml.etree.ElementTree as ET
+import re, sys, xml.etree.ElementTree as ET
 
-raw = open(sys.argv[1], "rb").read()
-start = raw.find(b"<?xml")
-if start < 0:
-    print("FAIL missing XML declaration")
+text = open(sys.argv[1], "rb").read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
+    print("FAIL unexpected compiler notice")
     sys.exit(1)
-root = ET.fromstring(raw[start:].decode("utf-8", errors="replace"))
+start = text.find("<?xml")
+dm_start = text.find("<dm>")
+if start < 0 or dm_start < 0 or dm_start < start:
+    print("FAIL missing XML declaration or <dm> root")
+    sys.exit(1)
+for line in text[:start].splitlines():
+    s = line.strip()
+    if s and not re.fullmatch(r"(DM compiler version [0-9.]+|loading [^\n]+)", s):
+        print(f"FAIL unexpected text before XML: {s}")
+        sys.exit(1)
+decl_end = text.find("?>", start)
+if decl_end < 0 or decl_end >= dm_start or text[decl_end + 2:dm_start].strip():
+    print("FAIL unexpected text between XML declaration and <dm>")
+    sys.exit(1)
+dm_end = text.find("</dm>", dm_start)
+if dm_end < 0 or text[dm_end + 5:].strip():
+    print("FAIL unexpected text after </dm>")
+    sys.exit(1)
+try:
+    root = ET.fromstring(text[start:dm_end + 5])
+except ET.ParseError as exc:
+    print(f"FAIL invalid XML: {exc}")
+    sys.exit(1)
+if root.tag != "dm":
+    print(f"FAIL unexpected root tag {root.tag}")
+    sys.exit(1)
 def node_name(el): return (el.text or "").strip()
 def find_child(parent, tag, name):
     for el in parent:
@@ -693,7 +754,8 @@ DM
         record ERROR "missing_skin.dme exited $status"
         return
     fi
-    if [[ $status != 255 || -s missing_skin.dmb ]] || ! grep -Fq 'unable to open "missing_skin.dmf"' log; then
+    if [[ $status != 255 || -s missing_skin.dmb ]] ||
+       ! match_diagnostics missing_skin '1 error, 0 warnings' 'missing_skin.dme:1:error: unable to open "missing_skin.dmf".'; then
         cd "$PROJ_HOME"
         record FAIL "missing_skin.dme not diagnosed as expected"
         return
@@ -843,9 +905,11 @@ DM
             if (( rc == 2 )); then cd "$PROJ_HOME"; record ERROR "$mode: $w6c_err"; return; fi
             if (( rc != 0 )); then cd "$PROJ_HOME"; record FAIL "$mode: $w6c_err"; return; fi
             run_project_daemon p.dmb 30
-            if (( dd_status != 0 )); then cd "$PROJ_HOME"; record ERROR "$mode: daemon exited $dd_status"; return; fi
-            got=$(grep -m1 '^OUT=' dd.out || true)
+            rc=0; check_daemon_marker '^OUT=' || rc=$?
             cd "$PROJ_HOME"
+            if (( rc == 2 )); then record ERROR "$mode: $dd_err"; return; fi
+            if (( rc != 0 )); then record FAIL "$mode: $dd_err"; return; fi
+            got=$dd_marker
             if [[ $got == "$xfail_want" ]]; then
                 xfail_hits=$((xfail_hits+1))
             elif [[ $got == "$want" ]]; then
@@ -914,34 +978,38 @@ DM
     if (( status == 124 || status >= 128 && status != 255 )); then
         cd "$PROJ_HOME"; record ERROR "absent: compiler exited $status"; return
     fi
-    if [[ $status != 255 || -s use.dmb ]]; then
-        cd "$PROJ_HOME"; record FAIL "absent archive unexpectedly compiled"; return
+    if [[ $status != 255 || -s use.dmb ]] ||
+       ! match_diagnostics use '1 error, 0 warnings' 'use.dme:1:error: unable to open "missing.rsc".'; then
+        cd "$PROJ_HOME"; record FAIL "absent archive not diagnosed as expected"; return
     fi
     cd "$PROJ_HOME"
 
-    local mode bad_cache_hits=0 clean_hits=0 got
+    local mode bad_cache_hits=0 clean_hits=0 got expected_bad_diag
     for mode in use_via_lib use_direct; do
+        if [[ $mode == use_via_lib ]]; then
+            expected_bad_diag="lib_api.dm:3:error (bad_cache_file): 'two.dmi': file found only in .rsc"
+        else
+            expected_bad_diag="use.dme:5:error (bad_cache_file): 'two.dmi': file found only in .rsc"
+        fi
         cd "$d/$mode"
         compile use.dme
         if (( status == 124 || status >= 128 && status != 255 )); then
             cd "$PROJ_HOME"; record ERROR "$mode: compiler exited $status"; return
         fi
-        if [[ ! -s use.dmb ]]; then
-            cd "$PROJ_HOME"; record FAIL "$mode: missing use.dmb (status $status)"; return
-        fi
-        if grep -Fq '0 errors, 0 warnings' log; then
+        if [[ $status == 0 && -s use.dmb ]] && match_diagnostics use '0 errors, 0 warnings'; then
             clean_hits=$((clean_hits+1))
-        elif grep -Fq "error (bad_cache_file): 'two.dmi': file found only in .rsc" log && grep -Fq '1 error, 0 warnings' log; then
+        elif [[ ( $status == 0 || $status == 255 ) && -s use.dmb ]] &&
+           match_diagnostics use '1 error, 0 warnings' "$expected_bad_diag"; then
             bad_cache_hits=$((bad_cache_hits+1))
         else
-            cd "$PROJ_HOME"; record FAIL "$mode: unexpected compile diagnostics"; return
+            cd "$PROJ_HOME"; record FAIL "$mode: unexpected compile outcome (status $status)"; return
         fi
         run_project_daemon use.dmb 30
-        if (( dd_status != 0 )); then
-            cd "$PROJ_HOME"; record ERROR "$mode: daemon exited $dd_status"; return
-        fi
-        got=$(grep -m1 '^OUT=' dd.out || true)
+        rc=0; check_daemon_marker '^OUT=' || rc=$?
         cd "$PROJ_HOME"
+        if (( rc == 2 )); then record ERROR "$mode: $dd_err"; return; fi
+        if (( rc != 0 )); then record FAIL "$mode: $dd_err"; return; fi
+        got=$dd_marker
         if [[ $got != "OUT=2x1:#ff0000:#0000ff" ]]; then
             record FAIL "$mode: expected 'OUT=2x1:#ff0000:#0000ff' got '${got:-<missing>}'"
             return
@@ -1101,30 +1169,50 @@ DM
     world.log << "OUT=[b.f()]"
     del(world)
 DM
-    local w_without w_with out_without out_with
+    local w_without w_with out_without out_with rc=0
     cd "$d/without"
     compile p.dme
     if (( status == 124 || status >= 128 && status != 255 )); then cd "$PROJ_HOME"; record ERROR "without: compiler exited $status"; return; fi
-    if [[ $status != 0 || ! -s p.dmb ]]; then cd "$PROJ_HOME"; record FAIL "without: compile failed (status $status)"; return; fi
-    w_without=$(grep -c 'warning (override_before_def)' log || true)
+    if [[ $status == 0 && -s p.dmb ]] &&
+       match_diagnostics p '0 errors, 2 warnings' \
+           'p.dme:2:warning (override_before_def): f: procedure override precedes definition' \
+           'p.dme:4:warning (override_before_def): f: definition is here'; then
+        w_without=2
+    elif [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
+        w_without=0
+    else
+        cd "$PROJ_HOME"; record FAIL "without: unexpected compile outcome (status $status)"; return
+    fi
     run_project_daemon p.dmb 30
-    if (( dd_status != 0 )); then cd "$PROJ_HOME"; record ERROR "without: daemon exited $dd_status"; return; fi
-    out_without=$(grep -m1 '^OUT=' dd.out || true)
+    rc=0; check_daemon_marker '^OUT=' || rc=$?
     cd "$PROJ_HOME"
+    if (( rc == 2 )); then record ERROR "without: $dd_err"; return; fi
+    if (( rc != 0 )); then record FAIL "without: $dd_err"; return; fi
+    out_without=$dd_marker
 
     cd "$d/with"
     compile p.dme
     if (( status == 124 || status >= 128 && status != 255 )); then cd "$PROJ_HOME"; record ERROR "with: compiler exited $status"; return; fi
-    if [[ $status != 0 || ! -s p.dmb ]]; then cd "$PROJ_HOME"; record FAIL "with: compile failed (status $status)"; return; fi
-    w_with=$(grep -c 'warning (override_before_def)' log || true)
+    if [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
+        w_with=0
+    elif [[ $status == 0 && -s p.dmb ]] &&
+       match_diagnostics p '0 errors, 2 warnings' \
+           'p.dme:5:warning (override_before_def): f: procedure override precedes definition' \
+           'p.dme:7:warning (override_before_def): f: definition is here'; then
+        w_with=2
+    else
+        cd "$PROJ_HOME"; record FAIL "with: unexpected compile outcome (status $status)"; return
+    fi
     run_project_daemon p.dmb 30
-    if (( dd_status != 0 )); then cd "$PROJ_HOME"; record ERROR "with: daemon exited $dd_status"; return; fi
-    out_with=$(grep -m1 '^OUT=' dd.out || true)
+    rc=0; check_daemon_marker '^OUT=' || rc=$?
     cd "$PROJ_HOME"
+    if (( rc == 2 )); then record ERROR "with: $dd_err"; return; fi
+    if (( rc != 0 )); then record FAIL "with: $dd_err"; return; fi
+    out_with=$dd_marker
 
     if [[ $out_without == "$out_with" && $w_without == "$w_with" && ( $out_without == "OUT=1" || $out_without == "OUT=2" ) ]]; then
         record XPASS
-    elif [[ $out_without == "OUT=2" && $out_with == "OUT=1" && $w_without -ge 1 && $w_with == 0 ]]; then
+    elif [[ $out_without == "OUT=2" && $out_with == "OUT=1" && $w_without == 2 && $w_with == 0 ]]; then
         record XFAIL "unrelated proc suppresses override_before_def warnings ($w_without vs $w_with) and flips return ($out_without vs $out_with)"
     else
         record FAIL "unexpected paired override outcome: without=($w_without,$out_without) with=($w_with,$out_with)"
@@ -1147,40 +1235,26 @@ DM
     if (( status == 124 || status >= 128 && status != 255 )); then
         cd "$PROJ_HOME"; record ERROR "compiler exited $status"; return
     fi
-    if [[ $status == 255 && ! -s p.dmb ]] && grep -Fq '3 errors, 0 warnings' log; then
-        local ok
-        ok=$("$PY" - log <<'PY'
-import sys
-lines = [l.strip() for l in open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()]
-want = [
-    'p.dme:4:error: unterminated text (expecting ")',
-    'p.dme:4:error: ]: expected }',
-    'p.dme:4:error: location of top-most unmatched {',
-]
-errs = [l for l in lines if l.startswith("p.dme:4:error: ")]
-print("1" if errs == want else "0")
-PY
-        )
+    if [[ $status == 255 && ! -s p.dmb ]] &&
+       match_diagnostics_ordered p '3 errors, 0 warnings' \
+           'p.dme:4:error: unterminated text (expecting ")' \
+           'p.dme:4:error: ]: expected }' \
+           'p.dme:4:error: location of top-most unmatched {'; then
         cd "$PROJ_HOME"
-        if [[ $ok == 1 ]]; then
-            record XFAIL 'p.dme:4:error: unterminated text (expecting ")'
-        else
-            record FAIL "unexpected 3-error diagnostics for nested raw bracket"
-        fi
+        record XFAIL 'p.dme:4:error: unterminated text (expecting ")'
         return
     fi
-    if [[ $status == 0 && -s p.dmb ]]; then
+    if [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
         run_project_daemon p.dmb 30
-        if (( dd_status != 0 )); then
-            cd "$PROJ_HOME"; record ERROR "daemon exited $dd_status"; return
-        fi
-        local got
-        got=$(grep -m1 '^OUT=' dd.out || true)
+        local rc=0
+        check_daemon_marker '^OUT=' || rc=$?
         cd "$PROJ_HOME"
-        if [[ $got == "OUT=1:93" ]]; then
+        if (( rc == 2 )); then record ERROR "$dd_err"; return; fi
+        if (( rc != 0 )); then record FAIL "$dd_err"; return; fi
+        if [[ $dd_marker == "OUT=1:93" ]]; then
             record XPASS
         else
-            record FAIL "accepted nested raw bracket produced '${got:-<missing>}' instead of OUT=1:93"
+            record FAIL "accepted nested raw bracket produced '${dd_marker:-<missing>}' instead of OUT=1:93"
         fi
         return
     fi
@@ -1404,18 +1478,26 @@ DM
 DM
         for shape in ovr subinh newdyn; do
             sub="$d/${kw}_${shape}"
+            local decl_line=3
+            if [[ $shape == newdyn ]]; then decl_line=1; fi
             cd "$sub"
             compile p.dme
             if (( status == 124 || status >= 128 && status != 255 )); then
                 cd "$PROJ_HOME"; record ERROR "${kw}_${shape}: compiler exited $status"; return
             fi
-            if [[ $status == 255 && ! -s p.dmb ]] && ! grep -Fq 'BUG:' log && grep -Eq '^p\.dme:[0-9]+:error:' log; then
-                rejected=$((rejected+1))
-            elif [[ $status == 0 && -s p.dmb ]]; then
+            if [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
                 compiled=$((compiled+1))
                 compiled_dirs+=("${kw}_${shape}")
+            elif [[ $status == 255 && ! -s p.dmb ]] &&
+               ! grep -aEq '^(BUG:|runtime error:)' log &&
+               [[ $(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' log || true) == 1 ]] &&
+               [[ $(grep -aEc '^p\.dmb - [1-9][0-9]* errors?, 0 warnings \([^()]*[0-9]:[0-9][^()]*\)$' log || true) == 1 ]] &&
+               ! grep -aEq '^(.+:[0-9]+:)?warning( \([^)]*\))?:' log &&
+               ! grep -aFq 'missing expression' log &&
+               grep -aEq "^p\.dme:${decl_line}:error: .*(${kw}|reserved|invalid type|invalid path)" log; then
+                rejected=$((rejected+1))
             else
-                cd "$PROJ_HOME"; record FAIL "${kw}_${shape}: unexpected compile status $status"; return
+                cd "$PROJ_HOME"; record FAIL "${kw}_${shape}: unexpected compile outcome (status $status)"; return
             fi
             cd "$PROJ_HOME"
         done
@@ -1425,20 +1507,19 @@ DM
         return
     fi
     if (( number <= 1693 )); then
-        record SKIP "unsafe keyword type-path runtime calls on <= 516.1693 ($compiled compiled, $rejected rejected)"
+        record SKIP "unsafe keyword type-path runtime calls on 515.1637 through 516.1693 ($compiled compiled, $rejected rejected)"
         return
     fi
-    local name got
+    local name rc=0
     for name in "${compiled_dirs[@]}"; do
         cd "$d/$name"
         run_project_daemon p.dmb 30
-        if (( dd_status != 0 )); then
-            cd "$PROJ_HOME"; record ERROR "$name: daemon exited $dd_status"; return
-        fi
-        got=$(grep -m1 '^OUT=' dd.out || true)
+        rc=0; check_daemon_marker '^OUT=' || rc=$?
         cd "$PROJ_HOME"
-        if [[ $got != "OUT=1|1|1" ]]; then
-            record FAIL "$name: expected OUT=1|1|1 got '${got:-<missing>}'"
+        if (( rc == 2 )); then record ERROR "$name: $dd_err"; return; fi
+        if (( rc != 0 )); then record FAIL "$name: $dd_err"; return; fi
+        if [[ $dd_marker != "OUT=1|1|1" ]]; then
+            record FAIL "$name: expected OUT=1|1|1 got '${dd_marker:-<missing>}'"
             return
         fi
     done

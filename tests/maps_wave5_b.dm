@@ -54,6 +54,8 @@
         var/by = (b.y - 1) * world.icon_size + b.step_y
         var/cx = (c.x - 1) * world.icon_size + c.step_x
         var/cy = (c.y - 1) * world.icon_size + c.step_y
+        CHECK_EQ(bx, 83)
+        CHECK_EQ(by, 82)
         CHECK_EQ(ax, bx)
         CHECK_EQ(ay, by)
         CHECK_EQ(cx, bx)
@@ -80,6 +82,8 @@
         var/src_sw_y = (src_o.y - 1) * world.icon_size + src_o.step_y + src_o.bound_y
         var/dst_sw_x = (dst_o.x - 1) * world.icon_size + dst_o.step_x + dst_o.bound_x
         var/dst_sw_y = (dst_o.y - 1) * world.icon_size + dst_o.step_y + dst_o.bound_y
+        CHECK_EQ(src_sw_x, 112)
+        CHECK_EQ(src_sw_y, 112)
         CHECK_EQ(dst_sw_x, src_sw_x)
         CHECK_EQ(dst_sw_y, src_sw_y)
 

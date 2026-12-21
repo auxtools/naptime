@@ -253,8 +253,22 @@ W6A_DEFINE_WITH_STMT(W6A_NDEF_D, 4)
     CHECK_EQ(istype(p.drift, /generator), 1)
     var/generator/pos = p.position
     var/generator/dr = p.drift
-    CHECK_EQ(!isnull(pos.Rand()), 1)
-    CHECK_EQ(!isnull(dr.Rand()), 1)
+    var/ps = pos.Rand()
+    var/ds = dr.Rand()
+#if DM_BUILD >= 1648
+    CHECK_EQ(istype(ps, /vector) && length(ps) == 3, 1)
+    CHECK_EQ(istype(ds, /vector) && length(ds) == 3, 1)
+#else
+    CHECK_EQ(islist(ps) && length(ps) == 3, 1)
+    CHECK_EQ(islist(ds) && length(ds) == 3, 1)
+#endif
+    CHECK_EQ(isnum(ps[1]) && isnum(ps[2]) && isnum(ps[3]), 1)
+    CHECK_EQ(ps[1] >= -300.001 && ps[1] <= 300.001, 1)
+    CHECK_EQ(ps[2] >= 249.999 && ps[2] <= 300.001, 1)
+    CHECK_EQ(ps[3] >= -0.001 && ps[3] <= 100.001, 1)
+    CHECK_EQ(isnum(ds[1]) && isnum(ds[2]) && isnum(ds[3]), 1)
+    var/dr_r = sqrt(ds[1] * ds[1] + ds[2] * ds[2] + ds[3] * ds[3])
+    CHECK_EQ(dr_r >= 0 && dr_r <= 2.001, 1)
     del p
 
 /proc/w6a_test_particles_movable_decl_init()
@@ -395,13 +409,17 @@ var/const/w6a_rep_z = 15
 /proc/w6a_test_initial_wrong_runtime_type()
     var/datum/w6a_one_field/o = /datum
     var/caught = 0
+    var/err_msg = ""
     var/got = "unset"
     try
         got = initial(o.only_on_one)
-    catch
+    catch(var/exception/e)
         caught = 1
+        err_msg = trimtext(e.name)
+    var/expected_err = findtext(err_msg, "undefined variable") > 0 && findtext(err_msg, "only_on_one") > 0
     CHECK_EQ(caught, 1)
-    CHECK_EQ(isnull(got), 1)
+    CHECK_EQ(expected_err, 1)
+    CHECK_EQ(got, "unset")
     var/datum/w6a_one_field/valid = /datum/w6a_one_field
     CHECK_EQ(initial(valid.only_on_one), 1)
 

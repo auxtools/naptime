@@ -605,11 +605,15 @@
                 "mod\[\"foo\"] expected \"changed\" got null",\
                 "mod\[\"bar\"] expected \"bar\" got null")
         if("compiler/initial/wrong_runtime_type")
-            return list("caught expected 1 got 0")
+            return list(\
+                "caught expected 1 got 0",\
+                "expected_err expected 1 got 0",\
+                "got expected \"unset\" got null")
         if("compiler/macro/large_decimal_literal")
             if(DM_BUILD < 1644)
                 return list(\
                     "CW6_N15 > 2147483647 expected 1 got 0",\
+                    "CW6_N15 == expected_n15 expected 1 got 0",\
                     "CW6_N16 == 1e15 expected 1 got 0")
         if("compiler/macro/stringify_paste_order")
             return list(\

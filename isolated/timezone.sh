@@ -35,7 +35,7 @@ if [[ $params != *list=1* ]]; then
             local want_z="$3"
             local allow_transition="$4"
             local out_file="tz_probe_out.txt"
-            rm -f "$out_file" "isolated/$out_file" tz_probe.log
+            rm -f "$out_file" "isolated/$out_file" tz_probe.log tz_probe.out naptime.log isolated/naptime.log
 
             tz_read_offset "$label-pre" "$tz"
             local before="$tz_offset_out"
@@ -54,9 +54,23 @@ if [[ $params != *list=1* ]]; then
             else
                 rc=$?
             fi
+            cp tz_probe.log tz_probe.merged
+            if [[ -s naptime.log ]]; then
+                cat naptime.log >> tz_probe.merged
+            fi
+            if [[ -s isolated/naptime.log ]] && { [[ ! -e naptime.log ]] || [[ ! naptime.log -ef isolated/naptime.log ]]; }; then
+                cat isolated/naptime.log >> tz_probe.merged
+            fi
+            tr -d '\r' < tz_probe.merged | sed -E '/^The BYOND hub reports that port [0-9]+ is not reachable\.$/d' > tz_probe.out
+            rm -f tz_probe.merged
             if (( rc != 0 )); then
-                cat tz_probe.log >&2
+                cat tz_probe.out >&2
                 echo "timezone probe ($label): daemon exited with status $rc" >&2
+                exit 2
+            fi
+            if grep -aEq '^(BUG:|runtime error:)' tz_probe.out; then
+                cat tz_probe.out >&2
+                echo "timezone probe ($label): unexpected daemon diagnostic" >&2
                 exit 2
             fi
 
@@ -88,16 +102,37 @@ if [[ $params != *list=1* ]]; then
                 exit 2
             fi
 
-            local lines=()
-            mapfile -t lines < <(tr -d '\r' < "$found")
-            if (( ${#lines[@]} != 1 )); then
-                echo "timezone probe ($label): expected 1 value, got ${#lines[@]} lines" >&2
+            local raw_len no_nul nl_count cr_count val
+            raw_len=$(wc -c < "$found")
+            no_nul=$(tr -d '\0' < "$found" | wc -c)
+            if (( raw_len != no_nul )); then
+                echo "timezone probe ($label): embedded NUL byte in probe output" >&2
                 exit 2
             fi
-            local val="${lines[0]}"
-            if [[ ! $val =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+            nl_count=$(tr -cd '\n' < "$found" | wc -c)
+            cr_count=$(tr -cd '\r' < "$found" | wc -c)
+            if (( nl_count > 1 || cr_count > 1 || (cr_count == 1 && nl_count == 0) )); then
+                echo "timezone probe ($label): malformed line endings or multiple lines" >&2
+                exit 2
+            fi
+            val=$(tr -d '\r\n' < "$found")
+            if [[ ! $val =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || (( ${#val} + nl_count + cr_count != raw_len )); then
                 echo "timezone probe ($label): malformed numeric value '$val'" >&2
                 exit 2
+            fi
+            local tail_bytes
+            if (( cr_count == 1 )); then
+                tail_bytes=$(tail -c 2 "$found" | od -An -tx1 | tr -d ' \n')
+                if [[ $tail_bytes != "0d0a" ]]; then
+                    echo "timezone probe ($label): misplaced CR/LF bytes in probe output" >&2
+                    exit 2
+                fi
+            elif (( nl_count == 1 )); then
+                tail_bytes=$(tail -c 1 "$found" | od -An -tx1 | tr -d ' \n')
+                if [[ $tail_bytes != "0a" ]]; then
+                    echo "timezone probe ($label): trailing text after newline in probe output" >&2
+                    exit 2
+                fi
             fi
             tz_probe_val="$val"
         }

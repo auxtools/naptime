@@ -50,6 +50,9 @@ class WorkflowTests(unittest.TestCase):
             ("label rejected on 516.1690 through 516.1692", "516.1691", "516.1693"),
             ("compiler hang on 516.1691", "516.1691", "516.1692"),
             ("file import can crash on 516", "516.1692", "517.1693"),
+            ("unsafe keyword type-path runtime calls on 515.1637 through 516.1693 (6 compiled, 0 rejected)", "515.1637", "516.1694"),
+            ("unsafe keyword type-path runtime calls on 515.1637 through 516.1693 (6 compiled, 0 rejected)", "516.1665", "516.1694"),
+            ("unsafe keyword type-path runtime calls on 515.1637 through 516.1693 (6 compiled, 0 rejected)", "516.1693", "516.1694"),
         ]:
             with self.subTest(reason=reason):
                 self.assertFalse(changes.stale_skip(inside, reason))
