@@ -594,15 +594,28 @@ PY
             if [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then result=PASS; fi ;;
         w6a_goto_typepath)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(/datum|goto|label|type)"; then result=XPASS; fi ;;
-        w6a_lentext_zero_args|w6a_lentext_two_args)
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: (/datum: (invalid (goto target|label)|undefined label|bad label|expected label)|goto: (invalid (target|label)|expected label)|invalid goto( target)?)$"; then result=XPASS; fi ;;
+        w6a_lentext_zero_args)
             if [[ $status == 0 && -s $1.dmb ]] &&
                match_diagnostics "$1" '0 errors, 1 warning' "$1.dme:2:warning (new_name): lentext: lentext is being phased out; replace with length"; then
                 result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && {
-                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*lentext.*(expected|argument|parameter|found|too (few|many)|wrong number)" ||
+                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: lentext: (expected 1 argument( \\(found 0\\))?|too few arguments|wrong number of arguments)$" ||
                 match_diagnostics_re "$1" '1 error, 1 warning' \
-                    "^$1\\.dme:2:error: .*lentext.*(expected|argument|parameter|found|too (few|many)|wrong number)" \
+                    "^$1\\.dme:2:error: lentext: (expected 1 argument( \\(found 0\\))?|too few arguments|wrong number of arguments)$" \
+                    "^$1\\.dme:2:warning \\(new_name\\): lentext: lentext is being phased out; replace with length$"
+            }; then
+                result=XPASS
+            fi ;;
+        w6a_lentext_two_args)
+            if [[ $status == 0 && -s $1.dmb ]] &&
+               match_diagnostics "$1" '0 errors, 1 warning' "$1.dme:2:warning (new_name): lentext: lentext is being phased out; replace with length"; then
+                result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && {
+                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: lentext: (expected 1 argument( \\(found 2\\))?|too many arguments|wrong number of arguments)$" ||
+                match_diagnostics_re "$1" '1 error, 1 warning' \
+                    "^$1\\.dme:2:error: lentext: (expected 1 argument( \\(found 2\\))?|too many arguments|wrong number of arguments)$" \
                     "^$1\\.dme:2:warning \\(new_name\\): lentext: lentext is being phased out; replace with length$"
             }; then
                 result=XPASS
@@ -613,12 +626,12 @@ PY
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
                match_diagnostics_re "$1" '2 errors, 0 warnings' \
-                   "^$1\\.dme:1:error: .*(var|const|bad variable|duplicate|modifier)" \
-                   "^$1\\.dme:2:error: .*(var|const|bad variable|duplicate|modifier)"; then result=XPASS; fi ;;
+                   "^$1\\.dme:1:error: ((var|const|var/const|foo/bar/var/const/x|x): (bad variable definition|duplicate (var|const) modifier|duplicate modifier|invalid variable( path| definition)?|invalid var modifier)|bad variable definition|duplicate (var|const) modifier)$" \
+                   "^$1\\.dme:2:error: ((var|const|var/const|\\./var/const/y|y): (bad variable definition|duplicate (var|const) modifier|duplicate modifier|invalid variable( path| definition)?|invalid var modifier)|bad variable definition|duplicate (var|const) modifier)$"; then result=XPASS; fi ;;
         w6a_embedded_line_comment)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:[23]:error: .*(embed|comment|unterminated|expected|\\]|//|end of file)"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:[23]:error: (bad embedded expression \\[//\\]|unterminated embedded expression.*|end of file: expected \\]|//: (comment not allowed in embedded expression|invalid embedded expression))$"; then result=XPASS; fi ;;
         w6a_embedded_line_comment_assign)
             if [[ $status == 255 && ! -s $1.dmb ]] &&
                match_diagnostics "$1" '2 errors, 0 warnings' \
@@ -629,51 +642,51 @@ PY
         w6a_empty_interp)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(embed|empty|expression|\\[\\]|expected|\\])"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: (bad embedded expression \\[\\]|empty embedded expression( \\[\\])?|\\[\\]: (empty|bad|missing) embedded expression)$"; then result=XPASS; fi ;;
         w6a_param_leading_slash_var)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(/var|var/x|argument|param|bad arg)"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: ((/var/x|/var|var/x): (bad argument definition|invalid argument( definition)?|invalid parameter( definition)?|invalid variable( definition)?)|bad argument definition)$"; then result=XPASS; fi ;;
         w6b_var_parens_bare)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(bad argument|(^|[^[:alnum:]_])(test|var)([^[:alnum:]_]|$)|paren|\\(|\\)|missing =)"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: ((test|var/test): (bad argument definition|bad variable definition|invalid variable( name| definition)?|missing =)|bad argument definition)$"; then result=XPASS; fi ;;
         w6b_dup_param_default)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(duplicate|redef|already|previous|(^|[^[:alnum:]_])a:)"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: (a: (duplicate (definition|argument|parameter)|redefinition|already defined)|duplicate (argument|parameter)( name)?: a)$"; then result=XPASS; fi ;;
         w6b_repeated_var_const)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(var|const|foo|bad variable|duplicate|modifier)"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: ((var|const|var/const|var/const/var/foo|foo): (bad variable definition|duplicate (var|const) modifier|duplicate modifier|invalid variable( path| definition)?|invalid var modifier)|bad variable definition|duplicate (var|const) modifier)$"; then result=XPASS; fi ;;
         w6b_nonexistent_type_decl)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(nonexistent_type_xyz|undefined type|unknown.*type)"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: ((x|/datum/d/var/x): (undefined|unknown) (variable )?type(: /?nonexistent_type_xyz)?|(/?nonexistent_type_xyz): (undefined|unknown) type( path)?)$"; then result=XPASS; fi ;;
         w6c_nameless_verb_alone)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(verb|nameless|unnamed|missing name|empty.*name|bad (proc|verb|arg)|invalid (proc|verb))"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: ((/client/verb|verb): (invalid verb( definition| name)?|missing verb name|nameless verb|bad verb( definition)?)|invalid verb( definition| name)?|missing verb name|nameless verb)$"; then result=XPASS; fi ;;
         w6c_nameless_verb_after_named)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:3:error: .*(verb|nameless|unnamed|missing name|empty.*name|bad (proc|verb|arg)|invalid (proc|verb))"; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:3:error: ((/client/verb|verb): (invalid verb( definition| name)?|missing verb name|nameless verb|bad verb( definition)?)|invalid verb( definition| name)?|missing verb name|nameless verb)$"; then result=XPASS; fi ;;
         w6a_set_indented_mid_proc)
             if [[ $status == 0 && -s $1.dmb ]]; then
                 if match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
                 elif ! grep -aFq 'warning (unused_var):' log && {
-                    match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:(4|9|14):warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)" ||
+                    match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:(4|9|14):warning( \\((set|misplaced_set|proc_set|syntax|deprecated)\\))?: ((set|name): )?(misplaced set( statement)?|set( statement)? (must be|should be|not allowed|ignored|at (the )?(start|top|beginning)).*)$" ||
                     match_diagnostics_re "$1" '0 errors, 3 warnings' \
-                        "^$1\\.dme:4:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)" \
-                        "^$1\\.dme:9:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)" \
-                        "^$1\\.dme:14:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)"
+                        "^$1\\.dme:4:warning( \\((set|misplaced_set|proc_set|syntax|deprecated)\\))?: ((set|name): )?(misplaced set( statement)?|set( statement)? (must be|should be|not allowed|ignored|at (the )?(start|top|beginning)).*)$" \
+                        "^$1\\.dme:9:warning( \\((set|misplaced_set|proc_set|syntax|deprecated)\\))?: ((set|name): )?(misplaced set( statement)?|set( statement)? (must be|should be|not allowed|ignored|at (the )?(start|top|beginning)).*)$" \
+                        "^$1\\.dme:14:warning( \\((set|misplaced_set|proc_set|syntax|deprecated)\\))?: ((set|name): )?(misplaced set( statement)?|set( statement)? (must be|should be|not allowed|ignored|at (the )?(start|top|beginning)).*)$"
                 }; then result=XPASS; fi
             fi ;;
         w6a_set_late_unindented)
             if [[ $status == 0 && -s $1.dmb ]]; then
                 if match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
                 elif ! grep -aFq 'warning (unused_var):' log &&
-                   match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:3:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)"; then result=XPASS; fi
+                   match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:3:warning( \\((set|misplaced_set|proc_set|syntax|deprecated)\\))?: ((set|name): )?(misplaced set( statement)?|set( statement)? (must be|should be|not allowed|ignored|at (the )?(start|top|beginning)).*)$"; then result=XPASS; fi
             fi ;;
         w6a_macro_direct_directive|w6a_macro_wrap_directive)
             if [[ $status == 255 && ! -s $1.dmb ]] &&
@@ -691,9 +704,9 @@ PY
         w6a_abs_label_proc_style)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 1 warning' "$1.dme:$expected"; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && {
-                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: .*(label|(^|[^[:alnum:]_])sub([^[:alnum:]_]|$)|proc|definition|not allowed)" ||
+                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: (proc definition not allowed inside another proc|(/proc/check_abs_label/sub|sub): (invalid (label|proc)( definition)?|bad label|proc definition not allowed inside another proc)|bad label( definition)?)$" ||
                 match_diagnostics_re "$1" '1 error, 1 warning' \
-                    "^$1\\.dme:4:error: .*(label|(^|[^[:alnum:]_])sub([^[:alnum:]_]|$)|proc|definition|not allowed)" \
+                    "^$1\\.dme:4:error: (proc definition not allowed inside another proc|(/proc/check_abs_label/sub|sub): (invalid (label|proc)( definition)?|bad label|proc definition not allowed inside another proc)|bad label( definition)?)$" \
                     "^$1\\.dme:2:warning \\(unused_var\\): v: variable defined but not used$"
             }; then result=XPASS; fi ;;
         w6a_div_literal_null_interp)
@@ -721,7 +734,7 @@ PY
             fi ;;
         w6c_nameless_verb)
             if [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(verb|nameless|unnamed|missing name|empty.*name|bad (proc|verb|arg)|invalid (proc|verb))"; then result=XPASS
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: ((/client/verb|verb): (invalid verb( definition| name)?|missing verb name|nameless verb|bad verb( definition)?)|invalid verb( definition| name)?|missing verb name|nameless verb)$"; then result=XPASS
             elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 1 warning' "$1.dme:$expected"; then
                 result=XFAIL
             fi ;;
@@ -785,16 +798,16 @@ PY
             if [[ ( $status == 255 || $status == 1 ) && ! -s $1.dmb ]] && grep -aFq "$expected" log; then result=PASS; fi ;;
         w6b_empty_if)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:2:warning \\(no_effect\\): if: .*no effect"; then result=XPASS
-            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*((^|[^[:alnum:]_])if([^[:alnum:]_]|$)|empty|statement|expected|indent)"; then result=XPASS; fi ;;
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:2:warning \\(no_effect\\): if: if statement has no effect$"; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: (if: (empty if( statement)?|empty statement|missing body)|empty if( statement)?)$"; then result=XPASS; fi ;;
         w6b_empty_while)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:2:warning \\(no_effect\\): while: .*no effect"; then result=XPASS
-            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*((^|[^[:alnum:]_])while([^[:alnum:]_]|$)|empty|statement|expected|indent)"; then result=XPASS; fi ;;
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:2:warning \\(no_effect\\): while: while statement has no effect$"; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: (while: (empty while( statement)?|empty statement|missing body)|empty while( statement)?)$"; then result=XPASS; fi ;;
         w6b_empty_else)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:4:warning \\((empty_else|no_effect)\\): else: .*(empty|no effect)"; then result=XPASS
-            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: .*((^|[^[:alnum:]_])else([^[:alnum:]_]|$)|empty|statement|expected|indent)"; then result=XPASS; fi ;;
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:4:warning \\((empty_else|no_effect)\\): else: (empty else( clause| statement)?|else (clause|statement) has no effect)$"; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: (else: (empty else( clause| statement)?|empty statement|missing body)|empty else( clause| statement)?)$"; then result=XPASS; fi ;;
         w6b_define_type_space)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XPASS
             elif [[ $status == 255 && ! -s $1.dmb ]] &&

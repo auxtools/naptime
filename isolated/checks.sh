@@ -111,6 +111,7 @@ check_compiler_log_lines() {
             if (s ~ /^Total time: /) return 1
             if (s ~ /^(BUG:|runtime error:)/) return 1
             if (s ~ /^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:/) return 1
+            if (s ~ /^.+:[0-9]+:[ \t]*beginning of comment$/) return 1
             if (s ~ /: (cannot find file|invalid file)$/) return 1
             if (index(s, "unable to open ") > 0) return 1
             return 0

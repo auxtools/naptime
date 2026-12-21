@@ -279,11 +279,12 @@ source isolated/{suite}.sh
             self.assertEqual(p_raw_bad.stderr, "")
             self.assertNotEqual(p_raw_bad.returncode, 0)
 
-        # 6. Map-failure notice must not hide compiler notices inside or after the map line
+        # 6. Map-failure notice must not hide compiler notices (including foreign comment notes) inside or after the map line
         for map_injection in (
             "Failed to load map file m.dmm\nother.dme does not exist.\n",
             "Failed to load map file m.dmm.\nother.dme does not exist.\n",
             "Failed to load map file m.dmm\nDM compiler version 515.1637\n",
+            "Failed to load map file raw\nother.dme:99: beginning of comment\nmultiline junk.\n",
         ):
             dm_map_inj = {
                 "main.dme": {
@@ -301,6 +302,41 @@ source isolated/{suite}.sh
             _, out, err = self._run_suite("compiler_projects", "compiler/projects/w6b_map_removed_var", dm_map_inj)
             self.assertEqual(err, "")
             self.assertEqual(self._case_status(out, "compiler/projects/w6b_map_removed_var"), "FAIL")
+
+        # 6b. w6c_dmm_undef_key: valid multiline map excerpt PASSES, foreign comment note inside excerpt FAILS
+        dm_dmm_ok = {
+            "w6c_dmm_undef_key.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "loading w6c_dmm_undef_key.dme\n"
+                    'w6c_bad.dmm:5:error: undefined map symbol: "b"\n'
+                    "Failed to load map file raw\nmultiline junk.\n"
+                    "w6c_dmm_undef_key.dmb - 1 error, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, err = self._run_suite("diagnostics", "compiler/diagnostic/w6c_dmm_undef_key", dm_dmm_ok)
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6c_dmm_undef_key"), "PASS")
+
+        dm_dmm_comment = {
+            "w6c_dmm_undef_key.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "loading w6c_dmm_undef_key.dme\n"
+                    'w6c_bad.dmm:5:error: undefined map symbol: "b"\n'
+                    "Failed to load map file raw\n"
+                    "other.dme:99: beginning of comment\n"
+                    "multiline junk.\n"
+                    "w6c_dmm_undef_key.dmb - 1 error, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, err = self._run_suite("diagnostics", "compiler/diagnostic/w6c_dmm_undef_key", dm_dmm_comment)
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6c_dmm_undef_key"), "FAIL")
 
         # 7. Shared allowlist rejects foreign comment notes, conflicting banners, unrelated loads, and saves on rejected compiles
         for extra_line in (
@@ -1152,6 +1188,115 @@ source isolated/diagnostics.sh
             proc = subprocess.run([BASH, str(driver)], capture_output=True, text=True, timeout=30)
             self.assertEqual(proc.stderr, "")
             self.assertEqual(self._case_status(proc.stdout, "compiler/diagnostic/w6a_full_paths_indent"), "FAIL")
+
+    def test_recovery_cross_fixture_error_bodies_rejected(self):
+        # Every diagnostic-emitting Wave 6 recovery must XPASS on genuine recovery and FAIL on every cross-fixture error body
+        cross_error_bodies = [
+            "findtext: expected 2 to 4 arguments (found 1)",
+            "W6A_DENS: undefined var",
+            "o:x: undefined type: /nonexistent_type_xyz",
+            "lentext: unexpected token",
+            "ex: duplicate definition",
+            "?: bad variable definition",
+            ".: expected end of statement",
+            "else: 'else' clause without preceding 'if' statement",
+            "value: unknown variable type",
+            'unterminated text (expecting ")',
+            "expected expression",
+            "unrelated",
+        ]
+        cross_warning_bodies = [
+            ("unused_var", "offset: variable defined but not used"),
+            ("unused_var", "set: variable defined but not used"),
+            ("no_effect", ": statement has no effect"),
+            ("new_name", "lentext: lentext is being phased out; replace with length"),
+            ("set", "unrelated"),
+        ]
+        # (fixture, build, rc, write_dmb, summary, line_no, kind, genuine_lines, tail_lines)
+        recovery_specs = [
+            ("w6a_goto_typepath", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6a_goto_typepath.dme:2:error: /datum: invalid goto target"], []),
+            ("w6a_lentext_zero_args", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6a_lentext_zero_args.dme:2:error: lentext: expected 1 argument (found 0)"], []),
+            ("w6a_lentext_two_args", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6a_lentext_two_args.dme:2:error: lentext: expected 1 argument (found 2)"], []),
+            ("w6a_var_repeated_const_path", "516.1693", 255, False, "2 errors, 0 warnings", 1, "error", ["w6a_var_repeated_const_path.dme:1:error: duplicate const modifier", "w6a_var_repeated_const_path.dme:2:error: duplicate const modifier"], ["w6a_var_repeated_const_path.dme:2:error: duplicate const modifier"]),
+            ("w6a_embedded_line_comment", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6a_embedded_line_comment.dme:2:error: bad embedded expression [//]"], []),
+            ("w6a_empty_interp", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6a_empty_interp.dme:2:error: empty embedded expression []"], []),
+            ("w6a_param_leading_slash_var", "516.1693", 255, False, "1 error, 0 warnings", 1, "error", ["w6a_param_leading_slash_var.dme:1:error: /var/x: bad argument definition"], []),
+            ("w6b_var_parens_bare", "516.1693", 255, False, "1 error, 0 warnings", 1, "error", ["w6b_var_parens_bare.dme:1:error: test: bad argument definition"], []),
+            ("w6b_dup_param_default", "516.1693", 255, False, "1 error, 0 warnings", 1, "error", ["w6b_dup_param_default.dme:1:error: a: duplicate definition"], []),
+            ("w6b_repeated_var_const", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_repeated_var_const.dme:2:error: duplicate const modifier"], []),
+            ("w6b_nonexistent_type_decl", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_nonexistent_type_decl.dme:2:error: x: undefined type: /nonexistent_type_xyz"], []),
+            ("w6c_nameless_verb_alone", "516.1693", 255, False, "1 error, 0 warnings", 1, "error", ["w6c_nameless_verb_alone.dme:1:error: verb: invalid verb definition"], []),
+            ("w6c_nameless_verb_after_named", "516.1693", 255, False, "1 error, 0 warnings", 3, "error", ["w6c_nameless_verb_after_named.dme:3:error: verb: invalid verb definition"], []),
+            ("w6a_set_indented_mid_proc", "516.1693", 0, True, "0 errors, 1 warning", 4, "warning", ["w6a_set_indented_mid_proc.dme:4:warning (set): misplaced set statement"], []),
+            ("w6a_set_late_unindented", "516.1693", 0, True, "0 errors, 1 warning", 3, "warning", ["w6a_set_late_unindented.dme:3:warning (set): misplaced set statement"], []),
+            ("w6a_macro_param_directive", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6a_macro_param_directive.dme:2:error: #error help"], []),
+            ("w6a_abs_label_proc_style", "516.1693", 255, False, "1 error, 0 warnings", 4, "error", ["w6a_abs_label_proc_style.dme:4:error: proc definition not allowed inside another proc"], []),
+            ("w6a_div_literal_null_interp", "515.1637", 255, False, "1 error, 0 warnings", 2, "error", ["w6a_div_literal_null_interp.dme:2:error: null: attempted division by zero"], []),
+            ("w6c_nameless_verb", "516.1693", 255, False, "1 error, 0 warnings", 1, "error", ["w6c_nameless_verb.dme:1:error: verb: invalid verb definition"], []),
+            ("w6b_empty_if", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_empty_if.dme:2:error: if: empty statement"], []),
+            ("w6b_empty_if", "516.1693", 0, True, "0 errors, 1 warning", 2, "warning", ["w6b_empty_if.dme:2:warning (no_effect): if: if statement has no effect"], []),
+            ("w6b_empty_while", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_empty_while.dme:2:error: while: empty statement"], []),
+            ("w6b_empty_while", "516.1693", 0, True, "0 errors, 1 warning", 2, "warning", ["w6b_empty_while.dme:2:warning (no_effect): while: while statement has no effect"], []),
+            ("w6b_empty_else", "516.1693", 255, False, "1 error, 0 warnings", 4, "error", ["w6b_empty_else.dme:4:error: else: empty statement"], []),
+            ("w6b_empty_else", "516.1693", 0, True, "0 errors, 1 warning", 4, "warning", ["w6b_empty_else.dme:4:warning (empty_else): else: empty else clause"], []),
+            ("w6b_builtin_named_arg", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_builtin_named_arg.dme:2:error: arglist: arglist() or named arguments cannot be used here"], []),
+            ("w6b_builtin_named_copytext_first", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_builtin_named_copytext_first.dme:2:error: arglist: arglist() or named arguments cannot be used here"], []),
+            ("w6b_builtin_named_copytext_start", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_builtin_named_copytext_start.dme:2:error: arglist: arglist() or named arguments cannot be used here"], []),
+            ("w6b_builtin_named_copytext_end", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_builtin_named_copytext_end.dme:2:error: arglist: arglist() or named arguments cannot be used here"], []),
+            ("w6b_builtin_named_roll_first", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_builtin_named_roll_first.dme:2:error: arglist: arglist() or named arguments cannot be used here"], []),
+            ("w6b_builtin_named_roll_later", "516.1693", 255, False, "1 error, 0 warnings", 2, "error", ["w6b_builtin_named_roll_later.dme:2:error: arglist: arglist() or named arguments cannot be used here"], []),
+            ("w6b_image_step_xy", "515.1637", 255, False, "2 errors, 1 warning", 3, "error", ["w6b_image_step_xy.dme:3:error: I.step_x: undefined var", "w6b_image_step_xy.dme:3:error: I.step_y: undefined var", "w6b_image_step_xy.dme:2:warning (unused_var): I: variable defined but not used"], ["w6b_image_step_xy.dme:3:error: I.step_y: undefined var", "w6b_image_step_xy.dme:2:warning (unused_var): I: variable defined but not used"]),
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "work"
+            shutil.copytree(ROOT / "isolated", work / "isolated")
+            dm_json = Path(td) / "dm.json"
+            stub_dm = Path(td) / "stub_dm"
+            _make_stub_compiler(stub_dm, dm_json)
+            diag_dir = work / "isolated/diagnostics"
+
+            def run_one(fixture: str, build: str, rc: int, write_dmb: bool, summary: str, diag_lines: list[str]) -> str:
+                for old in (diag_dir / f"{fixture}.dmb", diag_dir / "control.dmb", diag_dir / "log"):
+                    if old.exists():
+                        old.unlink()
+                save_line = f"saving {fixture}.dmb\n" if write_dmb else ""
+                files = {f"{fixture}.dmb": "DMB"} if write_dmb else {}
+                out_text = (
+                    f"DM compiler version {build}\n"
+                    f"loading {fixture}.dme\n"
+                    + "\n".join(diag_lines)
+                    + f"\n{save_line}{fixture}.dmb - {summary} (0:01)\n"
+                )
+                dm_spec = {"control_version": build, f"{fixture}.dme": {"rc": rc, "write_files": files, "out": out_text}}
+                dm_json.write_text(json.dumps(dm_spec), encoding="utf-8")
+                script = (
+                    f"set -eu\nplatform=linux\nlauncher=()\ncompiler=({str(stub_dm)!r})\ndaemon=(true)\n"
+                    f"build={build!r}\nfilter='compiler/diagnostic/{fixture}'\nparams='verbose=1&exact=1&'\n"
+                    f"PYTHON={sys.executable!r}\nsource isolated/diagnostics.sh\n"
+                )
+                proc = subprocess.run([BASH, "-c", script], cwd=work, capture_output=True, text=True, timeout=30)
+                self.assertEqual(proc.stderr, "", f"stderr on {fixture}: {proc.stderr!r}")
+                return self._case_status(proc.stdout, f"compiler/diagnostic/{fixture}")
+
+            own_xfail = {
+                ("w6a_macro_param_directive", "expected expression"),
+                ("w6b_builtin_named_arg", "findtext: expected 2 to 4 arguments (found 1)"),
+            }
+            for fixture, build, rc, write_dmb, summary, line_no, kind, genuine_lines, tail_lines in recovery_specs:
+                with self.subTest(fixture=fixture, kind=kind, mode="genuine"):
+                    self.assertEqual(run_one(fixture, build, rc, write_dmb, summary, genuine_lines), "XPASS")
+                if kind == "error":
+                    for body in cross_error_bodies:
+                        mutated = [f"{fixture}.dme:{line_no}:error: {body}"] + tail_lines
+                        want = "XFAIL" if (fixture, body) in own_xfail else "FAIL"
+                        with self.subTest(fixture=fixture, kind=kind, body=body, want=want):
+                            self.assertEqual(run_one(fixture, build, rc, write_dmb, summary, mutated), want)
+                else:
+                    for cat, body in cross_warning_bodies:
+                        mutated = [f"{fixture}.dme:{line_no}:warning ({cat}): {body}"] + tail_lines
+                        with self.subTest(fixture=fixture, kind=kind, cat=cat, body=body):
+                            self.assertEqual(run_one(fixture, build, rc, write_dmb, summary, mutated), "FAIL")
 
 
 if __name__ == "__main__":
