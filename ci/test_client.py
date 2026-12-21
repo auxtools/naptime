@@ -1090,9 +1090,26 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             with self.assertRaises(verify_vcredist.VerificationError):
                 verify_vcredist.verify_executable(bad_sig_path, t / "ca.pem", openssl=openssl)
 
-            # Wrong root CA rejected
-            with self.assertRaisesRegex(verify_vcredist.VerificationError, "openssl cms failed"):
-                verify_vcredist.verify_executable(valid_exe, t / "wrong_ca.pem", openssl=openssl)
+            # Wrong root CA rejected even when ambient SSL_CERT_FILE / SSL_CERT_DIR contain the real CA
+            vv_src = (report.ROOT / "ci" / "verify_vcredist.py").read_text(encoding="utf-8")
+            self.assertIn('"-no-CApath"', vv_src)
+            self.assertIn('"-no-CAstore"', vv_src)
+            cert_dir = t / "ambient_certs"
+            cert_dir.mkdir()
+            subj_hash = subprocess.run(
+                [openssl, "x509", "-in", str(t / "ca.pem"), "-noout", "-subject_hash"],
+                check=True,
+                text=True,
+                capture_output=True,
+            ).stdout.strip()
+            (cert_dir / f"{subj_hash}.0").write_text((t / "ca.pem").read_text(encoding="utf-8"), encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {"SSL_CERT_FILE": str(t / "ca.pem"), "SSL_CERT_DIR": str(cert_dir)},
+                clear=False,
+            ):
+                with self.assertRaisesRegex(verify_vcredist.VerificationError, "openssl cms failed"):
+                    verify_vcredist.verify_executable(valid_exe, t / "wrong_ca.pem", openssl=openssl)
 
 
 if __name__ == "__main__":
