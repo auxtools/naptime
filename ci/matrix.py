@@ -120,8 +120,8 @@ def extract_d3dx9(dest, version=None):
     return dest / "d3dx9_43.dll"
 
 
-def validate(platform, version, suite, log, expected_cases=None):
-    actual, rows = report.parse(log, platform)
+def validate(platform, version, suite, log, expected_cases=None, require_daemon=False):
+    actual, rows = report.parse(log, platform, require_daemon=require_daemon)
     if version != actual:
         raise ValueError(f"Expected {version}, got {actual}")
     expected = SUITES[suite] if expected_cases is None else expected_cases
@@ -130,12 +130,12 @@ def validate(platform, version, suite, log, expected_cases=None):
     return rows
 
 
-def execute(cmd, platform, version, suite, path, expected_cases=None, timeout=240):
+def execute(cmd, platform, version, suite, path, expected_cases=None, timeout=240, require_daemon=False):
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout)
     log = result.stdout.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
     path.write_text(log, encoding="utf-8")
     try:
-        rows = validate(platform, version, suite, log, expected_cases=expected_cases)
+        rows = validate(platform, version, suite, log, expected_cases=expected_cases, require_daemon=require_daemon)
         expected = report.EXIT_CODES[log.splitlines()[-2].split()[1]]
         if result.returncode != expected:
             raise ValueError(f"Unexpected exit {result.returncode}")
@@ -180,6 +180,7 @@ def run_client(version, suite, folder, expected_cases):
         folder / f"{version}-{suite}.log",
         expected_cases=expected_cases,
         timeout=300,
+        require_daemon=True,
     )
     has_xpass = False
     for name, (state, message) in rows.items():
@@ -250,7 +251,7 @@ def combine(full, client=False, client_suite=None):
                 path = Path("results") / "client" / "wine" / f"{version}-{suite}.log"
                 try:
                     text = path.read_text(encoding="utf-8")
-                    rows = validate("wine", version, suite, text, expected_cases=by_suite[suite])
+                    rows = validate("wine", version, suite, text, expected_cases=by_suite[suite], require_daemon=True)
                     if suite == "skin" and rows and all(state == "a" for state, _ in rows.values()):
                         skin_unavailable = True
                         print(f"{path}: skin suite is wholly unavailable")
@@ -261,7 +262,7 @@ def combine(full, client=False, client_suite=None):
         if not logs:
             Path("changes-client.tsv").write_text("No valid client logs found.\n", encoding="utf-8")
             return 2
-        data, status = report.assemble(selected_cases, logs, all_suites=True, requested=("wine",))
+        data, status = report.assemble(selected_cases, logs, all_suites=True, requested=("wine",), require_daemon=True)
         report.write_report(data, Path("naptime-client.html"))
         report.write_report(data, Path("naptime-client.json"))
         if full:

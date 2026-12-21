@@ -39,7 +39,6 @@ jobs:
       PARTS: ${{ inputs.full && 6 || 1 }}
       CACHE_RANGE: ${{ inputs.full && format('full-{0}', matrix.part) || 'key' }}
       NAPTIME_CLIENT_ARTIFACTS: ${{ github.workspace }}/results/client/artifacts
-      NAPTIME_WINE_TMPDIR: ${{ runner.temp }}/client-tmp
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -75,25 +74,40 @@ jobs:
         run: |
           set -euo pipefail
           export WINEARCH=win32 WINEDEBUG=-all WINEPREFIX="$RUNNER_TEMP/wine-base"
-          mkdir -p "$RUNNER_TEMP/vcredist" "$NAPTIME_WINE_TMPDIR"
+          export NAPTIME_WINE_TMPDIR="$RUNNER_TEMP/client-tmp"
+          dll_dir="$RUNNER_TEMP/client-dlls"
+          mkdir -p "$RUNNER_TEMP/vcredist" "$NAPTIME_WINE_TMPDIR" "$dll_dir"
           redist="$RUNNER_TEMP/vcredist/vc_redist.x86.exe"
           if [[ ! -s "$redist" ]]; then
             curl --fail --silent --show-error --location --retry 3 --max-time 120 \
               --output "$redist" "https://aka.ms/vs/17/release/vc_redist.x86.exe"
           fi
-          sig_out="$(osslsigncode verify -in "$redist" -CAfile /etc/ssl/certs/ca-certificates.crt 2>&1 || true)"
-          cur_digest="$(sed -n 's/^Current message digest *: *//p' <<<"$sig_out" | head -1)"
-          calc_digest="$(sed -n 's/^Calculated message digest *: *//p' <<<"$sig_out" | head -1)"
+          sig_file="$RUNNER_TEMP/vcredist/osslsigncode.log"
+          if ! osslsigncode verify -in "$redist" -CAfile /etc/ssl/certs/ca-certificates.crt > "$sig_file" 2>&1; then
+            cat "$sig_file" >&2
+            echo "VC++ redistributable Authenticode verification failed" >&2
+            exit 1
+          fi
+          cur_digest="$(sed -n 's/^Current message digest *: *//p' "$sig_file" | head -1)"
+          calc_digest="$(sed -n 's/^Calculated message digest *: *//p' "$sig_file" | head -1)"
           if [[ -z "$cur_digest" || "$cur_digest" != "$calc_digest" ]]; then
+            cat "$sig_file" >&2
             echo "VC++ redistributable Authenticode digest check failed" >&2
             exit 1
           fi
-          if ! grep -qE 'Subject: (/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation|CN=Microsoft Corporation,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US)$' <<<"$sig_out"; then
-            echo "VC++ redistributable is not signed by Microsoft Corporation" >&2
+          if ! grep -qx 'Signature verification: ok' "$sig_file"; then
+            cat "$sig_file" >&2
+            echo "VC++ redistributable signature verification line missing" >&2
             exit 1
           fi
-          if ! grep -qE 'Signature verification: ok|Succeeded' <<<"$sig_out"; then
-            echo "VC++ redistributable signature chain verification failed" >&2
+          signer_subject="$(awk '
+            /Signer #0:/ { in_signer = 1; next }
+            in_signer && /Subject:/ { print; exit }
+            in_signer && /^(Signer #|Number of|CAfile:|Timestamp|Signature verification:)/ { exit }
+          ' "$sig_file")"
+          if ! grep -qE 'Subject: (/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation|CN=Microsoft Corporation,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US)$' <<<"$signer_subject"; then
+            cat "$sig_file" >&2
+            echo "VC++ redistributable Signer #0 is not Microsoft Corporation" >&2
             exit 1
           fi
           WINEDLLOVERRIDES="mscoree=d;mshtml=d" wineboot --init
@@ -101,27 +115,44 @@ jobs:
           install_status=0
           xvfb-run -a -s "-screen 0 1024x768x24" env WINEDLLOVERRIDES="mscoree=d;mshtml=d" \
             wine "$redist" /install /quiet /norestart || install_status=$?
-          if [[ "$install_status" != 0 && "$install_status" != 3010 ]]; then
+          # Windows ERROR_SUCCESS_REBOOT_REQUIRED (3010) truncates to 194 (3010 & 0xff) in POSIX shells.
+          if [[ "$install_status" != 0 && "$install_status" != 194 ]]; then
             echo "VC++ redistributable install exited $install_status" >&2
             exit 1
           fi
           wineserver -w
           sys32="$WINEPREFIX/drive_c/windows/system32"
-          python3 -m ci.matrix prepare-d3dx9 --dest "$sys32"
-          for dll in mfc140u.dll msvcp140.dll vcruntime140.dll d3dx9_43.dll; do
-            if ! find "$sys32" -maxdepth 1 -iname "$dll" -size +0c | grep -q .; then
-              echo "Missing required 32-bit runtime DLL: $dll" >&2
+          python3 -m ci.matrix prepare-d3dx9 --dest "$dll_dir"
+          for dll in mfc140u.dll msvcp140.dll vcruntime140.dll; do
+            found="$(find "$sys32" -maxdepth 1 -iname "$dll" -size +0c | head -1)"
+            if [[ -z "$found" ]]; then
+              echo "Missing required 32-bit VC++ runtime DLL: $dll" >&2
               exit 1
             fi
+            cp -f "$found" "$dll_dir/$dll"
           done
+          python3 - "$dll_dir" <<'PY'
+          import sys
+          from pathlib import Path
+          dll_dir = Path(sys.argv[1])
+          for name in ("mfc140u.dll", "msvcp140.dll", "vcruntime140.dll", "d3dx9_43.dll"):
+              path = dll_dir / name
+              data = path.read_bytes() if path.is_file() else b""
+              if len(data) < 4096 or not data.startswith(b"MZ"):
+                  raise SystemExit(f"Invalid or missing PE binary: {path}")
+              if b"Wine builtin DLL" in data or b"Wine placeholder DLL" in data:
+                  raise SystemExit(f"Staged DLL is a Wine stub, not the verified x86 runtime: {path}")
+          PY
       - name: Run client tests
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p results/client/wine results/client/artifacts
           export WINEARCH=win32 WINEDEBUG=-all WINEPREFIX="$RUNNER_TEMP/wine-base"
-          export NAPTIME_WINE_DLL_DIR="$RUNNER_TEMP/wine-base/drive_c/windows/system32"
+          export NAPTIME_WINE_TMPDIR="$RUNNER_TEMP/client-tmp"
+          export NAPTIME_WINE_DLL_DIR="$RUNNER_TEMP/client-dlls"
           export NAPTIME_CLIENT_USE_EXISTING_DISPLAY=1
+          mkdir -p "$NAPTIME_WINE_TMPDIR"
           args=(wine --client --part "$PART" --parts "$PARTS")
           if [[ -n "$RANGE_FLAG" ]]; then
             args+=("$RANGE_FLAG")

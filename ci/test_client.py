@@ -293,6 +293,18 @@ class ClientReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
             report.parse(diag_log, "wine")
 
+        # Client mode requires complete matching DM/DD + MS Windows header,
+        # while headless compiler-only logs keep working without require_daemon.
+        full_log = make_client_log("515.1637", [("client/skin/round_trip", "PASS", "", ())])
+        dm_only_log = full_log.replace("naptime  DM 515.1637  DD 515.1637  MS Windows", "naptime  DM 515.1637", 1)
+        no_sys_log = full_log.replace("naptime  DM 515.1637  DD 515.1637  MS Windows", "naptime  DM 515.1637  DD 515.1637", 1)
+        self.assertEqual(report.parse(dm_only_log, "linux")[0], "515.1637")
+        for truncated in (dm_only_log, no_sys_log):
+            with self.assertRaisesRegex(ValueError, "Missing daemon or platform header"):
+                report.parse(truncated, "wine", require_daemon=True)
+            with self.assertRaisesRegex(ValueError, "Missing daemon or platform header"):
+                matrix.validate("wine", "515.1637", "skin", truncated, expected_cases={"client/skin/round_trip"}, require_daemon=True)
+
 
 class ClientMatrixTests(unittest.TestCase):
     def test_client_default_and_full_builds(self):
@@ -595,6 +607,29 @@ class ClientAuditTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("Late check  client/skin/round_trip", out.getvalue())
 
+            # Client audit rejects logs missing DD or MS Windows in header
+            for bad_header in ("naptime  DM 516.1693", "naptime  DM 516.1693  DD 516.1693"):
+                trunc_log = root / "trunc.log"
+                trunc_log.write_text(
+                    f"{bad_header}\n"
+                    f"CHECK client/skin/round_trip skin.dme:{by_owner['client/skin/round_trip'][0]} PASS\n"
+                    "PASS client/skin/round_trip\n"
+                    "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                    "1 checks  0 mismatches  0 exceptions\n"
+                    "RESULT PASS\n"
+                    "DONE\n",
+                    encoding="utf-8",
+                )
+                with (
+                    patch("ci.report.ROOT", root),
+                    patch("ci.report.client_catalog", return_value=cases),
+                ):
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        code = audit.audit([trunc_log], [], False, client=True)
+                    self.assertEqual(code, 1)
+                    self.assertIn("Missing daemon or platform header", out.getvalue())
+
 
 class ClientWorkflowAndCliTests(unittest.TestCase):
     def test_client_workflow_structure(self):
@@ -628,6 +663,16 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         # Deterministic VC++ runtime + d3dx9_43 extraction + display & artifact wiring
         self.assertIn("vc_redist.x86.exe", text)
         self.assertIn("osslsigncode verify", text)
+        self.assertNotIn("osslsigncode verify -in \"$redist\" -CAfile /etc/ssl/certs/ca-certificates.crt 2>&1 || true", text)
+        self.assertIn("grep -qx 'Signature verification: ok'", text)
+        self.assertNotIn("Signature verification: ok|Succeeded", text)
+        self.assertIn("Signer #0:", text)
+        self.assertIn('"$install_status" != 194', text)
+        self.assertNotIn('"$install_status" != 3010', text)
+        self.assertIn("Wine builtin DLL", text)
+        self.assertIn("Wine placeholder DLL", text)
+        self.assertIn('NAPTIME_WINE_DLL_DIR="$RUNNER_TEMP/client-dlls"', text)
+        self.assertIn('NAPTIME_WINE_TMPDIR="$RUNNER_TEMP/client-tmp"', text)
         self.assertIn("prepare-d3dx9", text)
         self.assertIn("d3dx9_43.dll", text)
         self.assertIn("mfc140u.dll", text)
@@ -639,6 +684,28 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn("python3 -m ci.matrix", text)
         self.assertIn("python3 -m ci.audit", text)
         self.assertIn("if: always()", text)
+
+        # GitHub Actions forbids runner.* context in workflow-level or job-level env: blocks
+        lines = text.splitlines()
+        in_top_env = False
+        in_job_env = False
+        for line in lines:
+            if line == "env:":
+                in_top_env = True
+                continue
+            if in_top_env:
+                if line and not line.startswith(" "):
+                    in_top_env = False
+                else:
+                    self.assertNotIn("runner.", line, f"Invalid workflow-level runner context: {line}")
+            if line == "    env:":
+                in_job_env = True
+                continue
+            if in_job_env:
+                if line and not line.startswith("      "):
+                    in_job_env = False
+                else:
+                    self.assertNotIn("runner.", line, f"Invalid job-level runner context: {line}")
 
         # Every action uses pinned commit SHA matching test.yml (no floating @v tags)
         uses = re.findall(r"uses:\s*([^\s]+)", text)

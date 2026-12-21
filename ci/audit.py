@@ -117,7 +117,7 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
             continue
         try:
             platform = "wine" if client else ("windows" if lines[0].endswith("MS Windows") else "linux")
-            _, rows = report.parse(text, platform)
+            _, rows = report.parse(text, platform, require_daemon=client)
             for case in rows.keys() - catalog.keys():
                 issues.append(f"Unknown result  {case}  {path}")
         except ValueError as exc:

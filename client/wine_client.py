@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,14 @@ FULL_SUMMARY_RE = re.compile(
     r"^(\d+) passed  (\d+) failed  (\d+) errors  (\d+) known  "
     r"(\d+) unexpected passes  (\d+) skipped  (\d+) unsupported  (\d+) unavailable$"
 )
+CHECKS_SUMMARY_RE = re.compile(
+    r"^(\d+) checks  (\d+) mismatches  (\d+) exceptions$"
+)
 LIST_SUMMARY_RE = re.compile(r"^(\d+) cases$")
+LIST_ROW_RE = re.compile(r"^([a-z0-9_/]+)(?:  .*)?$")
+STATUS_ROW_RE = re.compile(
+    r"^(PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)(?:  (.*))?$"
+)
 RESULT_RE = re.compile(r"^RESULT (PASS|FAIL|ERROR|NEUTRAL)$")
 PORT_COLLISION_RE = re.compile(
     r"Unable to open port|Address already in use|Could not bind|port .* in use",
@@ -82,7 +90,7 @@ def parse_args(argv=None):
         "--list",
         action="store_true",
         dest="list_only",
-        help="List cases headlessly without Xvfb or Dream Seeker",
+        help="List cases without starting Dream Seeker",
     )
     parser.add_argument("--compile-timeout", type=int, default=60)
     parser.add_argument("--startup-timeout", type=int, default=30)
@@ -198,7 +206,7 @@ def base_wine_env(prefix, display=None, dll_overrides=None, clear_xauthority=Fal
     env = dict(os.environ)
     env["WINEPREFIX"] = str(prefix)
     env["WINEARCH"] = "win32"
-    env.setdefault("WINEDEBUG", "-all")
+    env.setdefault("WINEDEBUG", "err+all")
     if dll_overrides is not None:
         env["WINEDLLOVERRIDES"] = dll_overrides
     if display is None:
@@ -250,6 +258,17 @@ def find_case_insensitive(directory, filename):
     return None
 
 
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def isolate_wine_documents(prefix):
     """Replace Wine user Documents symlinks with private directories inside prefix."""
     users_dir = prefix / "drive_c/users"
@@ -267,6 +286,62 @@ def isolate_wine_documents(prefix):
                 doc_path.mkdir(parents=True, exist_ok=True)
 
 
+def stage_runtime_dlls(prefix, original_wineprefix, dlls_to_stage, required=True):
+    """Overlay verified x86 runtime DLLs ahead of Wine stubs and verify integrity."""
+    system32 = prefix / "drive_c/windows/system32"
+    system32.mkdir(parents=True, exist_ok=True)
+    search_dirs = dll_search_dirs(original_wineprefix)
+    explicit_dll_dir = bool(os.environ.get("NAPTIME_WINE_DLL_DIR", "").strip())
+    using_template = bool(os.environ.get("NAPTIME_WINE_TEMPLATE_PREFIX", "").strip())
+
+    missing = []
+    staged = {}
+    for dll in dlls_to_stage:
+        found = None
+        for d in search_dirs:
+            candidate = find_case_insensitive(d, dll)
+            if candidate is not None and candidate.stat().st_size > 0:
+                found = candidate
+                break
+
+        if found is not None:
+            # Always prefer supplied x86 runtime over any pre-existing Wine stub in system32.
+            existing = find_case_insensitive(system32, dll)
+            target = system32 / dll
+            if existing is not None and existing != target:
+                existing.unlink()
+            if target.is_symlink() or target.exists():
+                target.unlink()
+            shutil.copy2(found, target)
+            if target.stat().st_size == 0 or _file_sha256(target) != _file_sha256(found):
+                raise RuntimeError(f"Failed to verify staged DLL {dll} from {found}")
+            staged[dll] = str(found)
+            continue
+
+        # Only accept an existing file in system32 when reusing a verified template prefix
+        # (and not when an explicit NAPTIME_WINE_DLL_DIR failed to supply the file).
+        existing = find_case_insensitive(system32, dll)
+        if (
+            using_template
+            and not explicit_dll_dir
+            and existing is not None
+            and existing.stat().st_size > 0
+        ):
+            staged[dll] = f"template:{existing}"
+            continue
+
+        if required:
+            missing.append(dll)
+
+    if missing:
+        searched = ", ".join(str(d) for d in search_dirs) or "(none)"
+        raise RuntimeError(
+            f"Missing required Dream Seeker DLLs: {', '.join(missing)}. "
+            f"Searched: {searched}. Set NAPTIME_WINE_DLL_DIR or NAPTIME_WINE_TEMPLATE_PREFIX."
+        )
+    return staged
+
+
 def prepare_wine_prefix(
     prefix,
     wine_path,
@@ -275,10 +350,13 @@ def prepare_wine_prefix(
     need_client_dlls,
     display=None,
     clear_xauthority=False,
+    wineboot_log_path=None,
 ):
     template = os.environ.get("NAPTIME_WINE_TEMPLATE_PREFIX")
     if template and (Path(template) / "system.reg").is_file():
         shutil.copytree(template, prefix, symlinks=True)
+        if wineboot_log_path is not None:
+            Path(wineboot_log_path).write_text(f"Copied template prefix from {template}\n", encoding="utf-8")
     else:
         prefix.mkdir(parents=True, exist_ok=True)
         init_env = base_wine_env(
@@ -298,6 +376,8 @@ def prepare_wine_prefix(
             errors="replace",
             timeout=45,
         )
+        if wineboot_log_path is not None:
+            Path(wineboot_log_path).write_text(res.stdout or "", encoding="utf-8")
         if res.returncode != 0:
             raise RuntimeError(f"wineboot --init failed (exit {res.returncode}):\n{res.stdout}")
         if wineserver_path:
@@ -305,30 +385,13 @@ def prepare_wine_prefix(
 
     isolate_wine_documents(prefix)
 
-    system32 = prefix / "drive_c/windows/system32"
-    system32.mkdir(parents=True, exist_ok=True)
-    search_dirs = dll_search_dirs(original_wineprefix)
     dlls_to_stage = REQUIRED_DLLS if need_client_dlls else HEADLESS_RUNTIME_DLLS
-    missing = []
-    for dll in dlls_to_stage:
-        if find_case_insensitive(system32, dll) is not None:
-            continue
-        found = None
-        for d in search_dirs:
-            found = find_case_insensitive(d, dll)
-            if found is not None:
-                break
-        if found is None:
-            if need_client_dlls:
-                missing.append(dll)
-        else:
-            shutil.copy2(found, system32 / dll)
-    if missing:
-        searched = ", ".join(str(d) for d in search_dirs) or "(none)"
-        raise RuntimeError(
-            f"Missing required Dream Seeker DLLs: {', '.join(missing)}. "
-            f"Searched: {searched}. Set NAPTIME_WINE_DLL_DIR or NAPTIME_WINE_TEMPLATE_PREFIX."
-        )
+    return stage_runtime_dlls(
+        prefix,
+        original_wineprefix,
+        dlls_to_stage,
+        required=need_client_dlls,
+    )
 
 
 def start_xvfb(log_path, timeout=15):
@@ -368,7 +431,7 @@ def start_xvfb(log_path, timeout=15):
             xvfb_err = Path(log_path).read_text(encoding="utf-8", errors="replace")
             raise RuntimeError(f"Xvfb failed to start (display={display_text!r}):\n{xvfb_err}")
         return proc, f":{display_text}", log_file
-    except Exception:
+    except BaseException:
         if w_fd >= 0:
             os.close(w_fd)
         if proc is not None and proc.poll() is None:
@@ -417,20 +480,32 @@ def kill_wineserver(wineserver_path, prefix):
         pass
 
 
-def capture_x11_window(display, output_png, clear_xauthority=False):
-    """Attempt a bounded X11 window (or root fallback) capture before teardown."""
-    import_bin = shutil.which("import")
-    if not import_bin or not display:
-        return False
-    env = dict(os.environ, DISPLAY=display)
-    if clear_xauthority:
-        env.pop("XAUTHORITY", None)
-    target = "root"
+def wait_wineserver(wineserver_path, env, timeout=15):
+    if not wineserver_path:
+        return
+    try:
+        subprocess.run(
+            [wineserver_path, "-w"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _select_x11_target_window(env, title_hint=None):
+    """Select the visible Dream Seeker X11 window (preferring title_hint or largest visible)."""
     xdotool = shutil.which("xdotool")
-    if xdotool:
+    if not xdotool:
+        return "root"
+
+    def _search(pattern):
         try:
             res = subprocess.run(
-                [xdotool, "search", "--onlyvisible", "--name", "."],
+                [xdotool, "search", "--onlyvisible", "--name", pattern],
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -438,11 +513,51 @@ def capture_x11_window(display, output_png, clear_xauthority=False):
                 timeout=3,
                 check=False,
             )
-            wins = [w.strip() for w in res.stdout.splitlines() if w.strip().isdigit()]
-            if wins:
-                target = wins[-1]
+            return [w.strip() for w in res.stdout.splitlines() if w.strip().isdigit()]
         except (OSError, subprocess.SubprocessError):
-            pass
+            return []
+
+    def _area(wid):
+        try:
+            res = subprocess.run(
+                [xdotool, "getwindowgeometry", "--shell", wid],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            kv = {}
+            for line in res.stdout.splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    kv[k.strip()] = v.strip()
+            w = int(kv.get("WIDTH", "0"))
+            h = int(kv.get("HEIGHT", "0"))
+            return w * h
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 0
+
+    for pattern in ([title_hint] if title_hint else []) + ["Naptime", "BYOND", "."]:
+        wins = _search(pattern)
+        if not wins:
+            continue
+        scored = sorted((( _area(wid), wid ) for wid in wins), reverse=True)
+        if scored and scored[0][0] >= 64 * 64:
+            return scored[0][1]
+    return "root"
+
+
+def capture_x11_window(display, output_png, clear_xauthority=False, title_hint=None):
+    """Attempt a bounded X11 window (or root fallback) capture before teardown."""
+    import_bin = shutil.which("import")
+    if not import_bin or not display:
+        return False
+    env = dict(os.environ, DISPLAY=display)
+    if clear_xauthority:
+        env.pop("XAUTHORITY", None)
+    target = _select_x11_target_window(env, title_hint=title_hint)
     try:
         res = subprocess.run(
             [import_bin, "-window", target, str(output_png)],
@@ -510,7 +625,6 @@ def collect_daemon_output(suite_dir, suite, dd_stdout_path):
 
     parts = [primary_text] if primary_text else []
 
-    # Include 516.1665 file-backed naptime.log at most once (only if not already in primary).
     for extra_log in (naptime_log, parent_naptime_log):
         if extra_log.is_file() and extra_log.stat().st_size > 0:
             extra_text = extra_log.read_text(encoding="utf-8-sig", errors="replace")
@@ -518,7 +632,6 @@ def collect_daemon_output(suite_dir, suite, dd_stdout_path):
                 parts.append(extra_text)
             break
 
-    # Also capture any engine diagnostics emitted only to dd.stdout.log when -logself was used.
     if (
         self_log.is_file()
         and self_log.stat().st_size > 0
@@ -541,7 +654,7 @@ def collect_daemon_output(suite_dir, suite, dd_stdout_path):
 
 
 def evaluate_output(output_text, expected_build, list_only=False):
-    """Validate transcript structure, identity, diagnostics, summary counts, and verdict.
+    """Validate transcript structure, mode, identity, diagnostics, rows, summary, and verdict.
 
     Returns (exit_code, trimmed_transcript_or_None, error_message_if_malformed).
     Valid RESULT ERROR transcripts return (2, trimmed, "") so callers emit them on stdout.
@@ -594,42 +707,75 @@ def evaluate_output(output_text, expected_build, list_only=False):
     verdict = result_match.group(1)
 
     body_lines = trimmed_lines[1:-2]
-    full_summaries = [m for line in body_lines if (m := FULL_SUMMARY_RE.fullmatch(line))]
-    list_summaries = [m for line in body_lines if (m := LIST_SUMMARY_RE.fullmatch(line))]
-    if len(full_summaries) + len(list_summaries) != 1:
+    full_summary_hits = [
+        (i, m) for i, line in enumerate(body_lines) if (m := FULL_SUMMARY_RE.fullmatch(line))
+    ]
+    list_summary_hits = [
+        (i, m) for i, line in enumerate(body_lines) if (m := LIST_SUMMARY_RE.fullmatch(line))
+    ]
+    if len(full_summary_hits) + len(list_summary_hits) != 1:
         return (
             2,
             trimmed,
-            f"expected 1 summary line, found {len(full_summaries) + len(list_summaries)}",
+            f"expected 1 summary line, found {len(full_summary_hits) + len(list_summary_hits)}",
         )
 
-    if list_summaries:
-        if not list_only and "list=1" not in output_text:
-            # Allow list summary whenever a list run occurred (also supports unit tests calling
-            # evaluate_output(text, build) without list_only=True).
-            pass
-        case_count = int(list_summaries[0].group(1))
-        expected_verdict = "ERROR" if case_count == 0 else "PASS"
-        if verdict != expected_verdict:
-            return (
-                2,
-                trimmed,
-                f"verdict {verdict} does not match listing count {case_count} (expected {expected_verdict})",
-            )
-    else:
-        if list_only:
+    if list_only:
+        if not list_summary_hits:
             return 2, trimmed, "expected listing summary in --list mode"
-        passed, failed, errors, known, xpass, skipped, unsupported, unavailable = map(
-            int, full_summaries[0].groups()
+        sum_idx, sum_match = list_summary_hits[0]
+        if sum_idx != len(body_lines) - 1:
+            return 2, trimmed, "unexpected trailing lines after listing summary"
+        case_count = int(sum_match.group(1))
+        content_lines = [line for line in body_lines[:sum_idx] if line.strip()]
+        if case_count == 0:
+            if verdict != "ERROR":
+                return 2, trimmed, f"verdict {verdict} does not match 0-case listing (expected ERROR)"
+            if content_lines != ["ERROR selection  no cases"]:
+                return 2, trimmed, "0-case listing missing selection error row"
+        else:
+            if verdict != "PASS":
+                return 2, trimmed, f"verdict {verdict} does not match listing count {case_count} (expected PASS)"
+            seen_ids = set()
+            for row in content_lines:
+                m = LIST_ROW_RE.fullmatch(row)
+                if not m:
+                    return 2, trimmed, f"malformed listing row: {row}"
+                case_id = m.group(1)
+                if case_id in seen_ids:
+                    return 2, trimmed, f"duplicate listing ID: {case_id}"
+                seen_ids.add(case_id)
+            if len(seen_ids) != case_count:
+                return (
+                    2,
+                    trimmed,
+                    f"listing count {case_count} does not match {len(seen_ids)} listed IDs",
+                )
+    else:
+        if not full_summary_hits:
+            return 2, trimmed, "received listing summary when execution was requested"
+        sum_idx, sum_match = full_summary_hits[0]
+        trailing = body_lines[sum_idx + 1 :]
+        is_verbose_transcript = False
+        if len(trailing) == 1 and CHECKS_SUMMARY_RE.fullmatch(trailing[0]):
+            is_verbose_transcript = True
+        elif trailing:
+            return 2, trimmed, f"unexpected lines after summary: {trailing[0]}"
+
+        counts = dict(
+            zip(
+                ("PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP", "UNSUPPORTED", "UNAVAILABLE"),
+                map(int, sum_match.groups()),
+            )
         )
-        total = passed + failed + errors + known + xpass + skipped + unsupported + unavailable
+        total = sum(counts.values())
         if total == 0:
             return 2, trimmed, "summary reports zero cases"
-        if errors > 0:
+        if counts["ERROR"] > 0:
             expected_verdict = "ERROR"
-        elif failed > 0:
+        elif counts["FAIL"] > 0:
             expected_verdict = "FAIL"
-        elif xpass > 0 or skipped > 0 or (passed == 0 and known == 0):
+        elif counts["XPASS"] > 0 or counts["SKIP"] > 0 or (counts["PASS"] == 0 and counts["XFAIL"] == 0):
             expected_verdict = "NEUTRAL"
         else:
             expected_verdict = "PASS"
@@ -639,6 +785,55 @@ def evaluate_output(output_text, expected_build, list_only=False):
                 trimmed,
                 f"verdict {verdict} does not match summary counts (expected {expected_verdict})",
             )
+
+        observed = {k: 0 for k in counts}
+        grouped_skips = {"UNSUPPORTED": 0, "UNAVAILABLE": 0}
+        seen_case_ids = set()
+        for row in body_lines[:sum_idx]:
+            sm = STATUS_ROW_RE.fullmatch(row)
+            if not sm:
+                continue
+            status, token, _rest = sm.groups()
+            if status in grouped_skips and token.isdigit():
+                grouped_skips[status] += int(token)
+                continue
+            if token in seen_case_ids:
+                return 2, trimmed, f"duplicate result ID: {token}"
+            seen_case_ids.add(token)
+            observed[status] += 1
+
+        # Always-printed statuses must match summary counts exactly in both verbose and non-verbose runs.
+        for status in ("FAIL", "ERROR", "XPASS", "SKIP"):
+            if observed[status] != counts[status]:
+                return (
+                    2,
+                    trimmed,
+                    f"observed {observed[status]} {status} rows but summary reports {counts[status]}",
+                )
+        # No status row count may exceed its summary count.
+        for status, obs_n in observed.items():
+            if obs_n > counts[status]:
+                return (
+                    2,
+                    trimmed,
+                    f"observed {obs_n} {status} rows exceeding summary count {counts[status]}",
+                )
+        for status, grp_n in grouped_skips.items():
+            if grp_n > counts[status]:
+                return (
+                    2,
+                    trimmed,
+                    f"grouped {status} count {grp_n} exceeds summary count {counts[status]}",
+                )
+        # In verbose transcripts, every status must reconcile exactly with the summary.
+        if is_verbose_transcript:
+            for status, expected_n in counts.items():
+                if observed[status] != expected_n:
+                    return (
+                        2,
+                        trimmed,
+                        f"verbose transcript has {observed[status]} {status} rows but summary reports {expected_n}",
+                    )
 
     exit_map = {"PASS": 0, "FAIL": 1, "ERROR": 2, "NEUTRAL": 3}
     return exit_map[verdict], trimmed, ""
@@ -663,12 +858,11 @@ def analyze_failure_context(params, output_text, exit_code, runner_reason):
     first_problem_summary = None
 
     for idx, line in enumerate(lines):
-        m = re.match(
-            r"^(PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)(?:  (.*))?$",
-            line,
-        )
+        m = STATUS_ROW_RE.fullmatch(line)
         if m:
             status, case_id, inline_reason = m.groups()
+            if status in ("UNSUPPORTED", "UNAVAILABLE") and case_id.isdigit():
+                continue
             last_case = case_id
             detail = ""
             if idx + 1 < len(lines) and lines[idx + 1].startswith("  "):
@@ -748,15 +942,20 @@ def save_failure_artifacts(
     dest = artifacts_root / tag
     dest.mkdir(parents=True, exist_ok=True)
 
+    keep_empty = {"wineboot.log", "build.log", "dd.stdout.log", "dd.self.log", "dreamseeker.log", "xvfb.log"}
     copied_shots = []
     skin_snapshot = None
     for name, src in extra_files.items():
-        if src is not None and Path(src).is_file() and Path(src).stat().st_size > 0:
-            shutil.copy2(src, dest / name)
-            if name.lower().endswith(".png"):
-                copied_shots.append(name)
-            if name == "skin-state.txt":
-                skin_snapshot = name
+        if src is None or not Path(src).is_file():
+            continue
+        size = Path(src).stat().st_size
+        if size == 0 and name not in keep_empty:
+            continue
+        shutil.copy2(src, dest / name)
+        if size > 0 and name.lower().endswith(".png"):
+            copied_shots.append(name)
+        if size > 0 and name == "skin-state.txt":
+            skin_snapshot = name
 
     shots_dest = dest / "screenshots"
     shot_sources = []
@@ -838,7 +1037,18 @@ def run_dd_and_client(
     ds_proc = None
     ready_path = suite_dir / "client-ready.txt"
     failure_skin_path = suite_dir / "client-failure-skin.txt"
-    for stale in (ready_path, failure_skin_path):
+    failure_ack_path = suite_dir / "client-failure-capture-ack.txt"
+    quit_requested_path = suite_dir / "client-quit-requested.txt"
+    quit_failed_path = suite_dir / "client-quit-failed.txt"
+    quit_timeout_path = suite_dir / "client-quit-timeout.txt"
+    for stale in (
+        ready_path,
+        failure_skin_path,
+        failure_ack_path,
+        quit_requested_path,
+        quit_failed_path,
+        quit_timeout_path,
+    ):
         if stale.exists():
             stale.unlink()
 
@@ -912,23 +1122,30 @@ def run_dd_and_client(
             )
             run_deadline = time.monotonic() + run_timeout
             ds_exited_at = None
-            captured_failure_x11 = False
+            ds_exited_before_quit = None
             while time.monotonic() < run_deadline:
                 if (
-                    not captured_failure_x11
-                    and x11_failure_png is not None
+                    x11_failure_png is not None
                     and failure_skin_path.is_file()
+                    and not failure_ack_path.is_file()
                     and ds_proc.poll() is None
                 ):
-                    capture_x11_window(
-                        display, x11_failure_png, clear_xauthority=clear_xauthority
-                    )
-                    captured_failure_x11 = True
+                    try:
+                        snap_text = failure_skin_path.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        snap_text = ""
+                    if "---\n" in snap_text:
+                        capture_x11_window(
+                            display, x11_failure_png, clear_xauthority=clear_xauthority
+                        )
+                        failure_ack_path.write_text("1\n", encoding="ascii")
                 if dd_proc.poll() is not None:
                     break
                 if ds_proc.poll() is not None:
                     if ds_exited_at is None:
                         ds_exited_at = time.monotonic()
+                        if not quit_requested_path.is_file():
+                            ds_exited_before_quit = ds_proc.returncode
                     elif time.monotonic() - ds_exited_at >= 5.0:
                         failure_reason = (
                             f"dreamseeker.exe exited early (code {ds_proc.returncode}) "
@@ -960,6 +1177,21 @@ def run_dd_and_client(
                 if not failure_reason:
                     if dd_proc.returncode != 0:
                         failure_reason = f"dd.exe exited with code {dd_proc.returncode}"
+                    elif quit_failed_path.is_file():
+                        failure_reason = "failed to send .quit command to dreamseeker.exe"
+                    elif quit_timeout_path.is_file():
+                        failure_reason = "dreamseeker.exe did not disconnect after .quit"
+                    elif ds_exited_before_quit is not None:
+                        failure_reason = (
+                            f"dreamseeker.exe exited before requested shutdown "
+                            f"(code {ds_exited_before_quit})"
+                        )
+                    elif ds_proc is not None and not quit_requested_path.is_file():
+                        # Allow DM's own RESULT ERROR transcript (e.g. connect timeout or
+                        # recorded disconnect) to surface on stdout, otherwise fail closed.
+                        diag_out = collect_daemon_output(suite_dir, suite, dd_stdout_path)
+                        if "RESULT ERROR\nDONE\n" not in diag_out:
+                            failure_reason = "dreamseeker.exe exited without requested shutdown"
                     elif ds_proc is not None and ds_proc.returncode is not None and ds_proc.returncode < 0:
                         failure_reason = (
                             f"dreamseeker.exe terminated by signal {-ds_proc.returncode}"
@@ -1004,6 +1236,7 @@ def main(argv=None):
             workdir.mkdir()
             suite_dir = workdir / "client"
             prefix = tmp_path / "wineprefix"
+            wineboot_log_path = tmp_path / "wineboot.log"
             build_log_path = tmp_path / "build.log"
             dd_stdout_path = tmp_path / "dd.stdout.log"
             ds_log_path = tmp_path / "dreamseeker.log"
@@ -1030,12 +1263,13 @@ def main(argv=None):
 
                 copy_workspace(repo_root, workdir)
                 own_xvfb = False
-                if not args.list_only:
-                    if should_use_existing_display():
-                        display = os.environ["DISPLAY"]
-                    else:
-                        xvfb_proc, display, xvfb_log_file = start_xvfb(xvfb_log_path)
-                        own_xvfb = True
+                if should_use_existing_display():
+                    display = os.environ["DISPLAY"]
+                elif (not args.list_only) or shutil.which("Xvfb"):
+                    # Even in --list mode (no Dream Seeker), 515.1637 dd.exe imports USER32
+                    # and can exit 1 with nodrv_CreateWindow if Wine has no display driver.
+                    xvfb_proc, display, xvfb_log_file = start_xvfb(xvfb_log_path)
+                    own_xvfb = True
 
                 prepare_wine_prefix(
                     prefix,
@@ -1045,6 +1279,7 @@ def main(argv=None):
                     need_client_dlls=not args.list_only,
                     display=display,
                     clear_xauthority=own_xvfb,
+                    wineboot_log_path=wineboot_log_path,
                 )
 
                 default_overrides = os.environ.get(
@@ -1085,6 +1320,7 @@ def main(argv=None):
                 )
 
                 if args.list_only:
+                    wait_wineserver(wineserver_path, wine_env)
                     with open(dd_stdout_path, "wb") as df:
                         try:
                             run = subprocess.run(
@@ -1143,6 +1379,10 @@ def main(argv=None):
                         for stale in (
                             suite_dir / "client-ready.txt",
                             suite_dir / "client-failure-skin.txt",
+                            suite_dir / "client-failure-capture-ack.txt",
+                            suite_dir / "client-quit-requested.txt",
+                            suite_dir / "client-quit-failed.txt",
+                            suite_dir / "client-quit-timeout.txt",
                             suite_dir / f"{args.suite}.log",
                             suite_dir / "naptime.log",
                         ):
@@ -1192,6 +1432,7 @@ def main(argv=None):
                 if should_save:
                     try:
                         extra = {
+                            "wineboot.log": wineboot_log_path,
                             "build.log": build_log_path,
                             "dd.stdout.log": dd_stdout_path,
                             "dd.self.log": suite_dir / f"{args.suite}.log",

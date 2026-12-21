@@ -620,7 +620,7 @@ def verdict(states):
     return "PASS"
 
 
-def parse(text, platform):
+def parse(text, platform, require_daemon=False):
     lines = text.splitlines()
     header = HEADER.fullmatch(lines[0]) if lines else None
     diagnostics = [line for line in lines if line.startswith(("BUG:", "runtime error:"))]
@@ -629,6 +629,8 @@ def parse(text, platform):
             raise ValueError(f"Unexpected engine error  {diagnostics[0]}")
         raise ValueError("Incomplete run")
     version, daemon, system = header.groups()
+    if require_daemon and (not daemon or not system):
+        raise ValueError("Missing daemon or platform header")
     if daemon and daemon != version:
         raise ValueError("Compiler and daemon versions differ")
     if system and system != ("UNIX" if platform == "linux" else "MS Windows"):
@@ -720,13 +722,13 @@ def repository():
     return match[1] if match else "auxtools/naptime"
 
 
-def assemble(cases, logs, all_suites=False, requested=()):
+def assemble(cases, logs, all_suites=False, requested=(), require_daemon=False):
     runs = {key: {} for key in requested}
     names = set()
     observed = set()
     for platform, label, text in logs:
         try:
-            version, rows = parse(text, platform)
+            version, rows = parse(text, platform, require_daemon=require_daemon)
             target = runs.setdefault(platform, {}).setdefault(version, {})
             for name, row in rows.items():
                 if name not in cases:
@@ -916,9 +918,20 @@ def main():
             selected = set(args.client_suite)
             cases = {k: v for k, v in cases.items() if v["suite"] in selected}
         if args.mode == "run":
-            data, code = assemble(cases, execute(args, cases), True if args.client else args.all_suites, args.platform)
+            data, code = assemble(
+                cases,
+                execute(args, cases),
+                True if args.client else args.all_suites,
+                args.platform,
+                require_daemon=args.client,
+            )
         else:
-            data, _ = assemble(cases, saved(args), requested=("wine",) if args.client else ())
+            data, _ = assemble(
+                cases,
+                saved(args),
+                requested=("wine",) if args.client else (),
+                require_daemon=args.client,
+            )
             code = 0
         write_report(data, args.output)
         print(args.output)

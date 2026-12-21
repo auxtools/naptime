@@ -3,6 +3,7 @@
 #endif
 
 var/client/nt_client = null
+var/nt_client_ref = null
 var/nt_client_ready = 0
 var/nt_client_seen = 0
 var/nt_client_running = 0
@@ -11,6 +12,7 @@ var/nt_client_shutting_down = 0
 var/nt_client_disconnected = 0
 var/nt_client_extra = 0
 var/nt_client_seq = 0
+var/nt_client_failure_captured_case = null
 var/list/nt_temp_datums = list()
 var/list/nt_initial_movables = list()
 var/list/nt_open_browsers = list()
@@ -76,7 +78,11 @@ var/list/nt_open_browsers = list()
 /proc/nt_client_capture_failure_context(client/C, case_id)
 	if(!nt_client_is_active(C))
 		return
+	if(case_id && nt_client_failure_captured_case == case_id)
+		return
+	nt_client_failure_captured_case = case_id
 	try
+		fdel("client-failure-capture-ack.txt")
 		var/windows = winget(C, null, "windows")
 		var/focus = winget(C, null, "focus")
 		var/lines = "case_id=[case_id]\nwindows=[windows]\nfocus=[focus]\n"
@@ -88,10 +94,15 @@ var/list/nt_open_browsers = list()
 				var/state = winget(C, trimmed, "pos;size;is-visible;is-minimized;is-maximized;title")
 				lines += "window.[trimmed]=[state]\n"
 		lines += "---\n"
+		fdel("client-failure-skin.txt")
 		text2file(lines, "client-failure-skin.txt")
 		if(nt_client_is_active(C))
 			winset(C, null, list("command" = ".screenshot auto"))
 			nt_client_sync(C)
+		var/ack_ticks = 0
+		while(!fexists("client-failure-capture-ack.txt") && ack_ticks < 20 && nt_client_is_active(C))
+			sleep(1)
+			ack_ticks++
 	catch(var/exception/e)
 		// Never alter test assertions or crash teardown during failure capture.
 		e = e
@@ -239,6 +250,7 @@ var/list/nt_open_browsers = list()
 			continue
 		var/fails_before = nt_counts["FAIL"]
 		var/errors_before = nt_counts["ERROR"]
+		nt_client_failure_captured_case = null
 		nt_run(id, queue[id])
 		if((nt_counts["FAIL"] > fails_before || nt_counts["ERROR"] > errors_before) && nt_client_is_active(nt_client))
 			nt_client_capture_failure_context(nt_client, id)
@@ -247,23 +259,32 @@ var/list/nt_open_browsers = list()
 		if(nt_client_disconnected && !nt_client_shutting_down)
 			break
 	nt_clear_temp()
+	if(!nt_client_disconnected && !nt_client_extra)
+		var/final_ack = nt_client_is_active(nt_client) ? nt_client_sync(nt_client) : null
+		if(!istext(final_ack) || !length(final_ack) || !nt_client_is_active(nt_client))
+			if(!nt_client_disconnected)
+				nt_result("client/disconnect", "ERROR", "client lost before shutdown acknowledgement")
 	nt_client_finish_and_exit()
 
 /proc/nt_client_finish_and_exit()
 	if(nt_client_finished)
 		return
 	nt_client_finished = 1
-	nt_client_shutting_down = 1
 	nt_queue = null
 	finish()
 	var/client/C = nt_client
-	if(C)
+	if(C && !nt_client_disconnected)
+		fdel("client-quit-requested.txt")
+		text2file("1", "client-quit-requested.txt")
+		nt_client_shutting_down = 1
 		try
 			winset(C, null, "command=.quit")
 		catch(var/exception/e)
-			e = e
+			fdel("client-quit-failed.txt")
+			text2file(trimtext(e.name), "client-quit-failed.txt")
 		world.nt_client_schedule_shutdown()
 	else
+		nt_client_shutting_down = 1
 		world.nt_client_schedule_shutdown_now()
 
 /proc/nt_client_on_new(client/C)
@@ -292,18 +313,26 @@ var/list/nt_open_browsers = list()
 		return
 	nt_client_seen = 1
 	nt_client = C
+	nt_client_ref = "\ref[C]"
 	if(nt_client_ready)
 		world.nt_client_begin_dispatch()
 
 /proc/nt_client_on_del(client/C)
-	if(!C || C != nt_client)
+	if(!C)
+		return
+	if(C != nt_client && "\ref[C]" != nt_client_ref)
 		return
 	nt_client_disconnected = 1
 	nt_client = null
-	if(nt_active && !nt_client_shutting_down)
+	nt_client_ref = null
+	if(nt_client_shutting_down)
+		return
+	if(nt_active)
 		nt_exceptions++
 		nt_failures += "client disconnected"
 		nt_details += "client.Del  client disconnected"
+	else if(!nt_client_finished)
+		nt_result("client/disconnect", "ERROR", "client disconnected unexpectedly")
 
 /world/proc/nt_client_begin_dispatch()
 	spawn(0)
@@ -338,7 +367,14 @@ var/list/nt_open_browsers = list()
 			ticks++
 
 /world/proc/nt_client_schedule_shutdown()
-	spawn(2)
+	spawn(0)
+		var/wait_ticks = 0
+		while(!nt_client_disconnected && wait_ticks < 30)
+			sleep(1)
+			wait_ticks++
+		if(!nt_client_disconnected)
+			fdel("client-quit-timeout.txt")
+			text2file("1", "client-quit-timeout.txt")
 		del(world)
 
 /world/proc/nt_client_schedule_shutdown_now()
@@ -350,6 +386,7 @@ var/list/nt_open_browsers = list()
 	world.visibility = 0
 	world.sleep_offline = 0
 	nt_client = null
+	nt_client_ref = null
 	nt_client_ready = 0
 	nt_client_seen = 0
 	nt_client_running = 0
