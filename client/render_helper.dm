@@ -236,9 +236,12 @@ var/client/nt_render_ack_client = null
 
     var/end_t = deadline_time ? deadline_time : (world.time + 100)
     var/mode = nt_render_capture_mode(C)
-    var/phase = nt_render_next_phase()
     if(!nt_anchor_swatch || !nt_phase_swatch)
         nt_render_install_swatches(C)
+    var/prev_phase = nt_phase_swatch.color ? lowertext("[nt_phase_swatch.color]") : ""
+    if(!(prev_phase in nt_phase_palette))
+        prev_phase = ""
+    var/phase = nt_render_next_phase()
     nt_phase_swatch.color = phase
     C.screen |= nt_anchor_swatch
     C.screen |= nt_phase_swatch
@@ -298,6 +301,7 @@ var/client/nt_render_ack_client = null
             "mode" = mode,
             "anchor" = NT_RENDER_ANCHOR_HEX,
             "phase" = phase,
+            "prev_phase" = prev_phase,
             "title" = nt_render_window_title,
             "world_name" = world.name,
             "width" = "[NT_RENDER_VP_W]",
@@ -390,12 +394,14 @@ var/client/nt_render_ack_client = null
             req[k] = "[cmp_meta[k]]"
         if(cmp_meta["cmp_mode"])
             want_cmp = 1
+    if(!allow_no_frame && !want_cmp)
+        CRASH("save_artifact missing cmp_mode for [tag]")
     var/list/ack = nt_render_bridge_rpc(req, world.time + 40)
     if(ack["status"] != "ok" || ack["method"] != "save_artifact")
         CRASH("save_artifact failed for [tag]: [ack["status"]]:[ack["detail"]]")
     if(!allow_no_frame && ack["frame_present"] != "1")
         CRASH("save_artifact missing frame for [tag]: frame_present=[ack["frame_present"]]")
-    if(want_cmp && ack["cmp_present"] != "1")
+    if((!allow_no_frame || want_cmp) && ack["cmp_present"] != "1")
         CRASH("save_artifact missing comparison outputs for [tag]: cmp_present=[ack["cmp_present"]]")
 
 /proc/nt_regions_match(icon/I, x1, y1, x2, y2, w, h, list/diff_out)

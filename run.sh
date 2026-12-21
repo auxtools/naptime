@@ -129,7 +129,11 @@ if (( client_mode )); then
         route_status=0
         routed=$("${route_cmd[@]}" 2>"$route_err") || route_status=$?
         if (( route_status != 0 )); then
-            cat "$route_err" >&2
+            if [[ -s $route_err ]]; then
+                cat "$route_err" >&2
+            else
+                echo "Failed to resolve client suites for filter '$filter' (exit $route_status)" >&2
+            fi
             rm -f "$route_err"
             exit 2
         fi

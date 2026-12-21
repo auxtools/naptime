@@ -413,7 +413,7 @@ def _extract_directx_cab_dll(bin_dir, dll, extract_dir):
     if res.returncode != 0:
         return None
     extracted = find_case_insensitive(sub_dir, dll)
-    if extracted is None or extracted.stat().st_size == 0:
+    if extracted is None or _is_wine_stub_dll(extracted):
         return None
     with open(extracted, "rb") as fh:
         if fh.read(2) != b"MZ":

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -834,6 +835,29 @@ class ClientAuditTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("Late check  client/skin/round_trip", out.getvalue())
 
+            # Client audit rejects logs missing DD or MS Windows in header
+            for bad_header in ("naptime  DM 516.1693", "naptime  DM 516.1693  DD 516.1693"):
+                trunc_log = root / "trunc.log"
+                trunc_log.write_text(
+                    f"{bad_header}\n"
+                    f"CHECK client/skin/round_trip skin.dme:{by_owner['client/skin/round_trip'][0]} PASS\n"
+                    "PASS client/skin/round_trip\n"
+                    "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                    "1 checks  0 mismatches  0 exceptions\n"
+                    "RESULT PASS\n"
+                    "DONE\n",
+                    encoding="utf-8",
+                )
+                with (
+                    patch("ci.report.ROOT", root),
+                    patch("ci.report.client_catalog", return_value=cases),
+                ):
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        code = audit.audit([trunc_log], [], False, client=True)
+                    self.assertEqual(code, 1)
+                    self.assertIn("Missing daemon or platform header", out.getvalue())
+
 
 class ClientWorkflowAndCliTests(unittest.TestCase):
     def test_client_workflow_structure(self):
@@ -994,6 +1018,64 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(res_bad.returncode, 2, res_bad.stdout + res_bad.stderr)
+
+    def test_run_sh_client_filter_unmatched_and_catalog_errors(self):
+        run_sh = report.ROOT / "run.sh"
+        for argv in (
+            ["--client", "--filter", "client/rendering/absent"],
+            ["--client", "--filter", "client/rendering/absent", "--list"],
+            ["--client", "--filter", "client/rendering/absent", "--exact", "--verbose"],
+        ):
+            with self.subTest(argv=argv):
+                res = subprocess.run(
+                    ["bash", str(run_sh), *argv],
+                    cwd=report.ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("ERROR selection  no cases", res.stderr)
+
+        res_cli = subprocess.run(
+            [sys.executable, "-m", "ci.report", "client-suites", "--filter", "client/rendering/absent"],
+            cwd=report.ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(res_cli.returncode, 2, res_cli.stdout + res_cli.stderr)
+        self.assertIn("ERROR selection  no cases", res_cli.stderr)
+
+        # Genuine catalog errors during filter routing must surface their real diagnostic
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "client").mkdir()
+            (root / "report").mkdir()
+            shutil.copytree(report.ROOT / "ci", root / "ci", ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "client" / "wine_client.py").write_text("# stub\n", encoding="utf-8")
+            (root / "report" / "reports.tsv").write_text("2924046\tknown title\n", encoding="utf-8")
+            (root / "report" / "topics.tsv").write_text("headless/only\t#topic\n", encoding="utf-8")
+            (root / "client" / "skin.dme").write_text(
+                '/proc/nt_client_register()\n'
+                '    test("client/skin/round_trip", /proc/check_rt, list(9999999))\n'
+                "/proc/check_rt()\n    CHECK_EQ(1, 1)\n",
+                encoding="utf-8",
+            )
+            run_copy = root / "run.sh"
+            run_copy.write_text(run_sh.read_text(encoding="utf-8"), encoding="utf-8")
+            run_copy.chmod(0o755)
+
+            res_err = subprocess.run(
+                ["bash", str(run_copy), "--client", "--filter", "client/skin/round_trip"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_err.returncode, 2, res_err.stdout + res_err.stderr)
+            self.assertIn("Missing report titles", res_err.stderr)
+            self.assertNotIn("ERROR selection  no cases", res_err.stderr)
 
     def test_m2_helper_ownership_include_discovery_and_timeout_cleanup(self):
         with tempfile.TemporaryDirectory() as folder:

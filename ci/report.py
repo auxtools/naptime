@@ -944,6 +944,7 @@ def main():
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         if not matched:
+            print("ERROR selection  no cases", file=sys.stderr)
             return 2
         for suite in matched:
             print(suite)

@@ -597,12 +597,34 @@ def handle_auto(
     screenshots_dir: Path,
     artifact_dir: Path,
     frame_history: dict[str, dict],
+    seen_phases: set[tuple[int, int, int]] | None = None,
 ) -> dict[str, str]:
     seq = req["seq"]
     vp_w = int(req.get("width", "160"))
     vp_h = int(req.get("height", "160"))
     anchor = parse_hex_rgb(req["anchor"])
     phase = parse_hex_rgb(req["phase"])
+    allowed_stale: set[tuple[int, int, int]] = set()
+    has_explicit_stale = "prev_phase" in req or "valid_phases" in req
+    prev_hex = req.get("prev_phase", "").strip()
+    if prev_hex:
+        try:
+            allowed_stale.add(parse_hex_rgb(prev_hex))
+        except ValueError:
+            return {"seq": seq, "status": "error", "method": "auto", "detail": f"invalid_prev_phase:{prev_hex}"}
+    valid_hexes = req.get("valid_phases", "").strip()
+    if valid_hexes:
+        for item in valid_hexes.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            try:
+                allowed_stale.add(parse_hex_rgb(item))
+            except ValueError:
+                return {"seq": seq, "status": "error", "method": "auto", "detail": f"invalid_valid_phase:{item}"}
+    if not has_explicit_stale and seen_phases:
+        allowed_stale.update(seen_phases)
+    allowed_stale.discard(phase)
     out_path = safe_scratch_path(world_dir, req.get("out", ""))
     if out_path is None:
         return {"seq": seq, "status": "error", "method": "auto", "detail": "invalid_out_path"}
@@ -715,19 +737,32 @@ def handle_auto(
                 }
 
             if obs_phase != phase:
-                # Valid anchor, valid gutters, valid uniform older phase swatch -> stale generation.
-                if not remove_src():
+                obs_hex = f"#{obs_phase[0]:02x}{obs_phase[1]:02x}{obs_phase[2]:02x}"
+                if obs_phase in allowed_stale:
+                    # Valid anchor, valid gutters, known prior generation swatch -> stale generation.
+                    if not remove_src():
+                        return {
+                            "seq": seq,
+                            "status": "error",
+                            "method": "auto",
+                            "detail": "failed_remove_stale_auto_png",
+                        }
                     return {
                         "seq": seq,
-                        "status": "error",
+                        "status": "stale",
                         "method": "auto",
-                        "detail": "failed_remove_stale_auto_png",
+                        "detail": f"phase_mismatch obs_phase={obs_hex}",
                     }
+                artifact_dir.mkdir(parents=True, exist_ok=True)
+                bad_out = artifact_dir / f"auto_bad_phase_seq{seq}.png"
+                bad_out.write_bytes(data)
+                remove_src()
                 return {
                     "seq": seq,
-                    "status": "stale",
+                    "status": "bad_frame",
                     "method": "auto",
-                    "detail": f"phase_mismatch obs_phase=#{obs_phase[0]:02x}{obs_phase[1]:02x}{obs_phase[2]:02x}",
+                    "detail": f"invalid_phase obs_phase={obs_hex}",
+                    "raw_path": str(bad_out),
                 }
 
             if not remove_src():
@@ -738,6 +773,8 @@ def handle_auto(
                     "detail": "failed_remove_consumed_auto_png",
                 }
 
+            if seen_phases is not None:
+                seen_phases.add(phase)
             write_atomic(out_path, data)
             frame_history[seq] = {
                 "method": "auto",
@@ -937,6 +974,93 @@ def write_diff_images(
         saved.extend([str(exp_p), str(act_p), str(dif_p)])
         return saved
 
+    if cmp_mode == "rgb_band":
+        try:
+            r_lo = int(req["r_lo"])
+            r_hi = int(req["r_hi"])
+            g_lo = int(req["g_lo"])
+            g_hi = int(req["g_hi"])
+            b_lo = int(req["b_lo"])
+            b_hi = int(req["b_hi"])
+        except (KeyError, ValueError):
+            return saved
+        u1, v1 = dm_rect_to_topdown(x1, y1, w, h, img_h)
+        if u1 < 0 or v1 < 0 or u1 + w > img_w or v1 + h > img_h:
+            return saved
+        act_rgba = crop_rgba(rgba, img_w, u1, v1, w, h)
+        exp_c = ((r_lo + r_hi) // 2, (g_lo + g_hi) // 2, (b_lo + b_hi) // 2)
+        exp_rgb = bytes(exp_c) * (w * h)
+        diff_rgb = bytearray(w * h * 3)
+        for p in range(w * h):
+            ai = p * 4
+            oi = p * 3
+            r, g, b, a = act_rgba[ai], act_rgba[ai + 1], act_rgba[ai + 2], act_rgba[ai + 3]
+            if a == 255 and r_lo <= r <= r_hi and g_lo <= g <= g_hi and b_lo <= b <= b_hi:
+                diff_rgb[oi] = r // 3
+                diff_rgb[oi + 1] = g // 3
+                diff_rgb[oi + 2] = b // 3
+            else:
+                diff_rgb[oi] = 0
+                diff_rgb[oi + 1] = 255
+                diff_rgb[oi + 2] = 255
+        exp_p = artifact_dir / f"{tag}_expected.png"
+        act_p = artifact_dir / f"{tag}_actual.png"
+        dif_p = artifact_dir / f"{tag}_diff.png"
+        exp_p.write_bytes(encode_png_rgb(w, h, exp_rgb))
+        act_p.write_bytes(encode_png_rgb(w, h, rgba_to_rgb_lossy_vis(act_rgba)))
+        dif_p.write_bytes(encode_png_rgb(w, h, bytes(diff_rgb)))
+        saved.extend([str(exp_p), str(act_p), str(dif_p)])
+        return saved
+
+    if cmp_mode == "ring_solid":
+        exp_hex = req.get("expected_hex", "")
+        if not exp_hex:
+            return saved
+        try:
+            exp_c = parse_hex_rgb(exp_hex)
+            border = int(req.get("border", "1"))
+        except ValueError:
+            return saved
+        if border <= 0:
+            return saved
+        u1, v1 = dm_rect_to_topdown(x1, y1, w, h, img_h)
+        if u1 < 0 or v1 < 0 or u1 + w > img_w or v1 + h > img_h:
+            return saved
+        act_rgba = crop_rgba(rgba, img_w, u1, v1, w, h)
+        exp_rgb = bytearray(w * h * 3)
+        diff_rgb = bytearray(w * h * 3)
+        for py in range(h):
+            for px in range(w):
+                p = py * w + px
+                ai = p * 4
+                oi = p * 3
+                r, g, b, a = act_rgba[ai], act_rgba[ai + 1], act_rgba[ai + 2], act_rgba[ai + 3]
+                on_ring = px < border or px >= w - border or py < border or py >= h - border
+                if on_ring:
+                    exp_rgb[oi : oi + 3] = bytes(exp_c)
+                    same = a == 255 and (r, g, b) == exp_c
+                else:
+                    exp_rgb[oi] = r
+                    exp_rgb[oi + 1] = g
+                    exp_rgb[oi + 2] = b
+                    same = True
+                if same:
+                    diff_rgb[oi] = r // 3
+                    diff_rgb[oi + 1] = g // 3
+                    diff_rgb[oi + 2] = b // 3
+                else:
+                    diff_rgb[oi] = 0
+                    diff_rgb[oi + 1] = 255
+                    diff_rgb[oi + 2] = 255
+        exp_p = artifact_dir / f"{tag}_expected.png"
+        act_p = artifact_dir / f"{tag}_actual.png"
+        dif_p = artifact_dir / f"{tag}_diff.png"
+        exp_p.write_bytes(encode_png_rgb(w, h, bytes(exp_rgb)))
+        act_p.write_bytes(encode_png_rgb(w, h, rgba_to_rgb_lossy_vis(act_rgba)))
+        dif_p.write_bytes(encode_png_rgb(w, h, bytes(diff_rgb)))
+        saved.extend([str(exp_p), str(act_p), str(dif_p)])
+        return saved
+
     if cmp_mode in ("regions_match", "red_mask", "strip_tol"):
         try:
             x2 = int(req.get("x2", "0"))
@@ -1027,16 +1151,6 @@ def handle_save_artifact(
         dst_raw = artifact_dir / f"{tag}_raw.png"
         dst_raw.write_bytes(rec["raw_png"])
         saved.append(str(dst_raw))
-    elif fail_seq:
-        # Only fall back to scratch src when fail_seq was explicitly provided.
-        src_name = req.get("src", "")
-        src_path = safe_scratch_path(world_dir, src_name) if src_name else None
-        if src_path is not None and src_path.is_file():
-            frame_present = 1
-            crop_bytes = src_path.read_bytes()
-            dst = artifact_dir / f"{tag}_crop.png"
-            dst.write_bytes(crop_bytes)
-            saved.append(str(dst))
 
     if crop_bytes is not None and cmp_mode:
         diff_saved = write_diff_images(crop_bytes, req, artifact_dir, tag)
@@ -1049,6 +1163,8 @@ def handle_save_artifact(
         error_detail = f"missing_frame_for_seq:{fail_seq}"
     elif not fail_seq and not allow_no_frame:
         error_detail = "missing_fail_seq"
+    elif not allow_no_frame and not cmp_mode:
+        error_detail = "missing_cmp_mode"
     elif cmp_mode and not cmp_present:
         error_detail = f"missing_cmp_outputs:{cmp_mode}"
 
@@ -1119,6 +1235,7 @@ def main() -> int:
 
     last_seq_num = 0
     frame_history: dict[str, dict] = {}
+    seen_phases: set[tuple[int, int, int]] = set()
 
     while True:
         if args.stop_file and args.stop_file.exists():
@@ -1164,7 +1281,14 @@ def main() -> int:
                     },
                 )
             elif mode == "auto":
-                ack = handle_auto(req, args.world_dir, args.screenshots_dir, args.artifact_dir, frame_history)
+                ack = handle_auto(
+                    req,
+                    args.world_dir,
+                    args.screenshots_dir,
+                    args.artifact_dir,
+                    frame_history,
+                    seen_phases,
+                )
                 write_ack(args.world_dir, seq, ack)
             elif mode == "x11":
                 ack = handle_x11(req, args.world_dir, args.artifact_dir, frame_history)
