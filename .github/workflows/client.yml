@@ -68,7 +68,7 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            wine wine32:i386 xvfb xauth xdotool imagemagick cabextract osslsigncode ca-certificates
+            wine wine32:i386 xvfb xauth xdotool imagemagick cabextract openssl ca-certificates
       - name: Prepare Wine DLL runtime
         shell: bash
         run: |
@@ -82,41 +82,7 @@ jobs:
             curl --fail --silent --show-error --location --retry 3 --max-time 120 \
               --output "$redist" "https://aka.ms/vs/17/release/vc_redist.x86.exe"
           fi
-          sig_file="$RUNNER_TEMP/vcredist/osslsigncode.log"
-          if ! osslsigncode verify -in "$redist" \
-            -CAfile ci/microsoft-authenticode-roots.pem \
-            -TSA-CAfile ci/microsoft-authenticode-roots.pem > "$sig_file" 2>&1; then
-            cat "$sig_file" >&2
-            echo "VC++ redistributable Authenticode verification failed" >&2
-            exit 1
-          fi
-          cur_digest="$(sed -n 's/^Current message digest *: *//p' "$sig_file" | head -1)"
-          calc_digest="$(sed -n 's/^Calculated message digest *: *//p' "$sig_file" | head -1)"
-          if [[ -z "$cur_digest" || "$cur_digest" != "$calc_digest" ]]; then
-            cat "$sig_file" >&2
-            echo "VC++ redistributable Authenticode digest check failed" >&2
-            exit 1
-          fi
-          if ! grep -qx 'Timestamp Server Signature verification: ok' "$sig_file"; then
-            cat "$sig_file" >&2
-            echo "VC++ redistributable timestamp signature verification line missing" >&2
-            exit 1
-          fi
-          if ! grep -qx 'Signature verification: ok' "$sig_file"; then
-            cat "$sig_file" >&2
-            echo "VC++ redistributable signature verification line missing" >&2
-            exit 1
-          fi
-          signer_subject="$(awk '
-            /Signer #0:/ { in_signer = 1; next }
-            in_signer && /Subject:/ { print; exit }
-            in_signer && /^(Signer #|Number of|CAfile:|Timestamp|Signature verification:)/ { exit }
-          ' "$sig_file")"
-          if ! grep -qE 'Subject: (/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation|CN=Microsoft Corporation,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US)$' <<<"$signer_subject"; then
-            cat "$sig_file" >&2
-            echo "VC++ redistributable Signer #0 is not Microsoft Corporation" >&2
-            exit 1
-          fi
+          python3 -m ci.verify_vcredist "$redist" --ca-file ci/microsoft-authenticode-roots.pem
           WINEDLLOVERRIDES="mscoree=d;mshtml=d" wineboot --init
           wineserver -w
           install_status=0

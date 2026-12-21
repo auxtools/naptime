@@ -1,10 +1,12 @@
 import base64
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 import zipfile
 
-from ci import audit, matrix, report
+from ci import audit, matrix, report, verify_vcredist
 
 
 SAMPLE_SKIN_DME = """\
@@ -660,19 +662,13 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn("contents: read", text)
         self.assertIn("persist-credentials: false", text)
         self.assertIn("runs-on: ubuntu-24.04", text)
-        for pkg in ("wine", "wine32:i386", "xvfb", "xauth", "xdotool", "imagemagick", "cabextract", "osslsigncode"):
+        for pkg in ("wine", "wine32:i386", "xvfb", "xauth", "xdotool", "imagemagick", "cabextract", "openssl"):
             self.assertIn(pkg, text)
 
         # Deterministic VC++ runtime + d3dx9_43 extraction + display & artifact wiring
         self.assertIn("vc_redist.x86.exe", text)
-        self.assertIn("osslsigncode verify", text)
-        self.assertIn("-CAfile ci/microsoft-authenticode-roots.pem", text)
-        self.assertIn("-TSA-CAfile ci/microsoft-authenticode-roots.pem", text)
+        self.assertIn("python3 -m ci.verify_vcredist \"$redist\" --ca-file ci/microsoft-authenticode-roots.pem", text)
         self.assertNotIn("-CAfile /etc/ssl/certs/ca-certificates.crt", text)
-        self.assertIn("grep -qx 'Timestamp Server Signature verification: ok'", text)
-        self.assertIn("grep -qx 'Signature verification: ok'", text)
-        self.assertNotIn("Signature verification: ok|Succeeded", text)
-        self.assertIn("Signer #0:", text)
 
         roots_pem = (report.ROOT / "ci" / "microsoft-authenticode-roots.pem").read_text(encoding="utf-8")
         pem_blocks = re.findall(
@@ -925,6 +921,178 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         code, _, err = wc.evaluate_output(listing, "515.1637", list_only=False)
         self.assertEqual(code, 2)
         self.assertIn("listing summary", err)
+
+    def test_verify_vcredist_cryptographic_pass_and_tamper_rejection(self):
+        def der_len(n: int) -> bytes:
+            if n < 0x80:
+                return bytes([n])
+            b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+            return bytes([0x80 | len(b)]) + b
+
+        def der_tlv(tag: int, body: bytes) -> bytes:
+            return bytes([tag]) + der_len(len(body)) + body
+
+        def der_oid(oid: str) -> bytes:
+            parts = [int(x) for x in oid.split(".")]
+            out = bytearray([parts[0] * 40 + parts[1]])
+            for v in parts[2:]:
+                chunks = [v & 0x7F]
+                v >>= 7
+                while v:
+                    chunks.append((v & 0x7F) | 0x80)
+                    v >>= 7
+                out.extend(reversed(chunks))
+            return der_tlv(0x06, bytes(out))
+
+        def inject_authenticode_timestamp(cms_der: bytes, tst_der: bytes) -> bytes:
+            _, ci_cs, ci_ce, _ = verify_vcredist._read_tlv(cms_der, 0)
+            ci_parts = verify_vcredist._iter_children(cms_der, ci_cs, ci_ce)
+            _, sd_cs, sd_ce, _ = verify_vcredist._read_tlv(cms_der, ci_parts[1][1])
+            sd_parts = verify_vcredist._iter_children(cms_der, sd_cs, sd_ce)
+            eci_parts = verify_vcredist._iter_children(cms_der, sd_parts[2][1], sd_parts[2][2])
+            ec_tag, ec_cs, ec_ce, _ = verify_vcredist._read_tlv(cms_der, eci_parts[1][1])
+            self.assertEqual(ec_tag, 0x04)
+            new_eci = der_tlv(0x30, eci_parts[0][3] + der_tlv(0xA0, der_tlv(0x30, cms_der[ec_cs:ec_ce])))
+            si_list = verify_vcredist._iter_children(cms_der, sd_parts[-1][1], sd_parts[-1][2])
+            si_body = cms_der[si_list[0][1] : si_list[0][2]]
+            attr = der_tlv(0x30, der_oid(verify_vcredist.OID_MS_RFC3161_TIMESTAMP) + der_tlv(0x31, tst_der))
+            new_si = der_tlv(0x30, si_body + der_tlv(0xA1, attr))
+            new_sd = b"".join(p[3] for p in sd_parts[:2]) + new_eci + b"".join(p[3] for p in sd_parts[3:-1]) + der_tlv(0x31, new_si)
+            return der_tlv(0x30, ci_parts[0][3] + der_tlv(0xA0, der_tlv(0x30, new_sd)))
+
+        openssl = verify_vcredist._find_openssl()
+        with tempfile.TemporaryDirectory() as folder:
+            t = Path(folder)
+            for name, subj in (
+                ("ca", "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Test Root CA"),
+                ("wrong_ca", "/C=US/ST=Washington/L=Redmond/O=Other Corp/CN=Wrong Root CA"),
+            ):
+                subprocess.run(
+                    [
+                        openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", str(t / f"{name}.key"), "-out", str(t / f"{name}.pem"),
+                        "-days", "365", "-subj", subj, "-addext", "basicConstraints=critical,CA:TRUE",
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+            for name, subj, eku in (
+                ("signer", "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation", "codeSigning"),
+                ("tsa", "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Time-Stamp Service", "timeStamping"),
+            ):
+                subprocess.run(
+                    [
+                        openssl, "req", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", str(t / f"{name}.key"), "-out", str(t / f"{name}.csr"),
+                        "-subj", subj,
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                extf = t / f"{name}.ext"
+                extf.write_text(f"extendedKeyUsage=critical,{eku}\nkeyUsage=critical,digitalSignature\n", encoding="utf-8")
+                subprocess.run(
+                    [
+                        openssl, "x509", "-req", "-in", str(t / f"{name}.csr"),
+                        "-CA", str(t / "ca.pem"), "-CAkey", str(t / "ca.key"), "-CAcreateserial",
+                        "-out", str(t / f"{name}.pem"), "-days", "30", "-extfile", str(extf),
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+
+            pe = bytearray(0x200)
+            pe[0:2] = b"MZ"
+            struct.pack_into("<I", pe, 0x3C, 0x40)
+            pe[0x40:0x44] = b"PE\x00\x00"
+            struct.pack_into("<H", pe, 0x40 + 20, 224)
+            opt = 0x40 + 24
+            struct.pack_into("<H", pe, opt, 0x10B)
+            struct.pack_into("<I", pe, opt + 92, 16)
+            pe.extend(b"NAPTIME_TEST_PE_PAYLOAD" * 16)
+
+            checksum_off = opt + 64
+            cert_dir_off = opt + 96 + 4 * 8
+            pe_sha256 = hashlib.sha256(
+                pe[:checksum_off] + pe[checksum_off + 4 : cert_dir_off] + pe[cert_dir_off + 8 :]
+            ).digest()
+
+            spc_body = der_tlv(0x30, der_oid("1.3.6.1.4.1.311.2.1.15") + der_tlv(0x05, b"")) + der_tlv(
+                0x30, der_tlv(0x30, der_oid(verify_vcredist.OID_SHA256) + der_tlv(0x05, b"")) + der_tlv(0x04, pe_sha256)
+            )
+            (t / "spc.bin").write_bytes(spc_body)
+            subprocess.run(
+                [
+                    openssl, "cms", "-sign", "-binary", "-nodetach", "-nosmimecap", "-md", "sha256",
+                    "-econtent_type", verify_vcredist.OID_SPC_INDIRECT_DATA,
+                    "-in", str(t / "spc.bin"), "-signer", str(t / "signer.pem"), "-inkey", str(t / "signer.key"),
+                    "-outform", "DER", "-out", str(t / "sig_cms.der"),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            sig_cms_der = (t / "sig_cms.der").read_bytes()
+            _, ci_cs, ci_ce, _ = verify_vcredist._read_tlv(sig_cms_der, 0)
+            ci_parts = verify_vcredist._iter_children(sig_cms_der, ci_cs, ci_ce)
+            _, sd_cs, sd_ce, _ = verify_vcredist._read_tlv(sig_cms_der, ci_parts[1][1])
+            sd_parts = verify_vcredist._iter_children(sig_cms_der, sd_cs, sd_ce)
+            si_list = verify_vcredist._iter_children(sig_cms_der, sd_parts[-1][1], sd_parts[-1][2])
+            enc_digest = next(
+                sig_cms_der[cs:ce]
+                for tag, cs, ce, _ in verify_vcredist._iter_children(sig_cms_der, si_list[0][1], si_list[0][2])
+                if tag == 0x04
+            )
+            now_str = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%SZ").encode("ascii")
+            tstinfo = der_tlv(
+                0x30,
+                der_tlv(0x02, b"\x01")
+                + der_oid("1.3.6.1.4.1.311.10.3.28")
+                + der_tlv(0x30, der_tlv(0x30, der_oid(verify_vcredist.OID_SHA256) + der_tlv(0x05, b"")) + der_tlv(0x04, hashlib.sha256(enc_digest).digest()))
+                + der_tlv(0x02, b"\x01")
+                + der_tlv(0x18, now_str),
+            )
+            (t / "tstinfo.der").write_bytes(tstinfo)
+            subprocess.run(
+                [
+                    openssl, "cms", "-sign", "-binary", "-nodetach", "-nosmimecap", "-md", "sha256",
+                    "-econtent_type", "1.2.840.113549.1.9.16.1.4",
+                    "-in", str(t / "tstinfo.der"), "-signer", str(t / "tsa.pem"), "-inkey", str(t / "tsa.key"),
+                    "-outform", "DER", "-out", str(t / "tst.der"),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            pkcs7_auth = inject_authenticode_timestamp(sig_cms_der, (t / "tst.der").read_bytes())
+            win_cert = struct.pack("<IHH", 8 + len(pkcs7_auth), 0x0200, 0x0002) + pkcs7_auth
+            win_cert += b"\x00" * ((-len(win_cert)) % 8)
+            struct.pack_into("<II", pe, cert_dir_off, len(pe), len(win_cert))
+            pe.extend(win_cert)
+
+            valid_exe = t / "valid.exe"
+            valid_exe.write_bytes(pe)
+            verified = verify_vcredist.verify_executable(valid_exe, t / "ca.pem", openssl=openssl)
+            self.assertEqual(verified["pe_digest"], pe_sha256.hex())
+            self.assertIn("CN=Microsoft Corporation", verified["signer_subject"])
+
+            # 1-byte PE mutation rejected
+            bad_pe = bytearray(pe)
+            bad_pe[0x210] ^= 0x01
+            bad_pe_path = t / "bad_pe.exe"
+            bad_pe_path.write_bytes(bad_pe)
+            with self.assertRaisesRegex(verify_vcredist.VerificationError, "PE Authenticode digest mismatch"):
+                verify_vcredist.verify_executable(bad_pe_path, t / "ca.pem", openssl=openssl)
+
+            # 1-byte signature mutation rejected
+            bad_sig = bytearray(pe)
+            bad_sig[-24] ^= 0x01
+            bad_sig_path = t / "bad_sig.exe"
+            bad_sig_path.write_bytes(bad_sig)
+            with self.assertRaises(verify_vcredist.VerificationError):
+                verify_vcredist.verify_executable(bad_sig_path, t / "ca.pem", openssl=openssl)
+
+            # Wrong root CA rejected
+            with self.assertRaisesRegex(verify_vcredist.VerificationError, "openssl cms failed"):
+                verify_vcredist.verify_executable(valid_exe, t / "wrong_ca.pem", openssl=openssl)
 
 
 if __name__ == "__main__":
