@@ -129,6 +129,7 @@ case $world in
             params+="limited=1&"
         fi ;;
     isolated/var_ids) before_build 1689 || (cd isolated && bash var_ids.sh) ;;
+    isolated/late_member_vars) before_build 1689 || (cd isolated && bash late_member_vars.sh) ;;
     isolated/limits) before_build 1686 || (cd isolated && bash limits.sh) ;;
     isolated/macros) before_build 1688 || (cd isolated && bash macros.sh) ;;
     isolated/error_filename) (cd isolated && bash error_filename.sh) ;;
@@ -137,7 +138,7 @@ case $world in
 esac
 if (( ! compiled )); then compile_world "$world" 60; fi
 if [[ $world == isolated/limits ]] && grep -q "warning (unused_var)" build.log; then cat build.log; exit 1; fi
-if [[ $world == isolated/var_ids ]] && grep -q "error (unused_var)" build.log; then cat build.log; exit 1; fi
+if [[ $world == isolated/var_ids || $world == isolated/late_member_vars ]] && grep -q "error (unused_var)" build.log; then cat build.log; exit 1; fi
 timeout -k 2 60 "${daemon[@]}" "$world.dmb" -close -invisible -quiet -safe -ip 127.0.0.1 \
     -params "${params}filter=$filter" > run.log 2>&1 || { cat run.log; exit 2; }
 

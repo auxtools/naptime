@@ -15,6 +15,10 @@
             "step_to(m, goal, 0) expected 0 got 1",\
             "m.loc expected /turf/mode_floor(2,5,1) got /turf/mode_floor(3,5,1)",\
             "m.loc expected /turf/mode_floor(2,5,1) got /turf/mode_floor(5,5,1)")
+    if(id == "movement/path/dense_goal_approach" && DM_BUILD == 1645)
+        return list(\
+            "bounds_dist(m_free, free_t) < 0 expected 1 got 0",\
+            "free_t.loc in m_free.locs expected 1 got 0")
     return null
 
 /world/New()

@@ -56,7 +56,7 @@ Run an isolated suite with `./run.sh --suite NAME` or `./run.ps1 -Suite NAME`. A
 | `http` | HTTP and HTTPS on 127.0.0.1 |
 | `incremental` | Renamed resources across builds |
 | `insert` | List recovery after an allocation failure |
-| `limits`, `macros`, `resources`, `strings`, `var_ids` | Large inputs and internal ID limits |
+| `limits`, `macros`, `resources`, `strings`, `var_ids`, `late_member_vars` | Large inputs and internal ID limits |
 | `logging` | World output and runtime errors |
 | `peer` | Startup, requests, and file transfers between two worlds on 127.0.0.1 |
 | `pixel_mode`, `tile_mode`, `tiled_icons` | Movement modes and tiled icon operations |
@@ -65,9 +65,9 @@ Run an isolated suite with `./run.sh --suite NAME` or `./run.ps1 -Suite NAME`. A
 | `server` | Safe mode, world settings, tick rate, and shutdown |
 | `while` | A labeled loop that fails to compile on affected builds |
 
-On Windows, install Git for Windows to run suites that use shell setup (`diagnostics`, `progress`, `compiler_projects`, `peer`, `http`, `logging`, `limits`, `incremental`, `var_ids`, `macros`, `error_filename`, `map_c_65536_new`, `timezone`, `world_del`, and `while`).
+On Windows, install Git for Windows to run suites that use shell setup (`diagnostics`, `progress`, `compiler_projects`, `peer`, `http`, `logging`, `limits`, `incremental`, `var_ids`, `late_member_vars`, `macros`, `error_filename`, `map_c_65536_new`, `timezone`, `world_del`, and `while`).
 
-`http` runs a local Python 3 server, and `diagnostics`, `compiler_projects`, `error_filename`, and `map_c_65536_new` use Python 3 for generated fixtures and output checks. Set `PYTHON` to your Python 3 executable if `python3` is not available. For HTTPS, set `NAPTIME_TEST_CERT` and `NAPTIME_TEST_KEY` to absolute paths for a 127.0.0.1 test certificate and its key. Without them, the HTTPS check is unavailable.
+`http` runs a local Python 3 server, and `diagnostics` and `compiler_projects` use Python 3 for generated fixtures and output checks (`error_filename`, `map_c_65536_new`, and `late_member_vars` generate fixtures with `awk`). Set `PYTHON` to your Python 3 executable if `python3` is not available. For HTTPS, set `NAPTIME_TEST_CERT` and `NAPTIME_TEST_KEY` to absolute paths for a 127.0.0.1 test certificate and its key. Without them, the HTTPS check is unavailable.
 
 On Linux, `progress` uses `script` and `insert` uses `prlimit`. Both checks are unavailable on Wine and Windows.
 

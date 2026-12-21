@@ -7,6 +7,11 @@
     maxz = 1
 
 /proc/known_failures(id)
+    if(id == "world/c/unreferenced_appearance_vars" && DM_BUILD == 1660 && world.system_type == "MS Windows")
+        return list(\
+            "k_tr in m.vars expected 1 got 0",\
+            "k_co in m.vars expected 1 got 0",\
+            "k_al in m.vars expected 1 got 0")
     return null
 
 /world/New()

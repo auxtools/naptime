@@ -41,10 +41,16 @@
 
 /world/New()
     nt_start()
-    test("map/c/grow_vertical_blocker", /proc/check_mc_grow_vertical_blocker, 121504)
-    test("map/c/resize_turf_images", /proc/check_mc_resize_turf_images, 101163)
-    test("map/c/grow_east_two_tile", /proc/check_mc_grow_east_two_tile, 2777527)
-    test("map/c/grow_large_mover", /proc/check_mc_grow_large_mover, 2925542)
+    if(DM_BUILD == 1678 && world.system_type == "MS Windows")
+        skip("map/c/grow_vertical_blocker", "unsafe map resize on Windows 516.1678", 121504)
+        skip("map/c/resize_turf_images", "unsafe map resize on Windows 516.1678", 101163)
+        skip("map/c/grow_east_two_tile", "unsafe map resize on Windows 516.1678", 2777527)
+        skip("map/c/grow_large_mover", "unsafe map resize on Windows 516.1678", 2925542)
+    else
+        test("map/c/grow_vertical_blocker", /proc/check_mc_grow_vertical_blocker, 121504)
+        test("map/c/resize_turf_images", /proc/check_mc_resize_turf_images, 101163)
+        test("map/c/grow_east_two_tile", /proc/check_mc_grow_east_two_tile, 2777527)
+        test("map/c/grow_large_mover", /proc/check_mc_grow_large_mover, 2925542)
 #if DM_BUILD >= 1679
     test("map/c/shrink_axes", /proc/check_mc_shrink_axes, 1504806)
     test("map/c/shrink_animated_z", /proc/check_mc_shrink_animated_z, 1958991)

@@ -607,7 +607,7 @@
         if("compiler/initial/wrong_runtime_type")
             return list(\
                 "caught expected 1 got 0",\
-                "expected_err expected 1 got 0",\
+                "err_msg expected \"undefined variable /datum/var/only_on_one\" got \"\"",\
                 "got expected \"unset\" got null")
         if("compiler/macro/large_decimal_literal")
             if(DM_BUILD < 1644)
@@ -654,6 +654,11 @@
                 "decl_state expected \"\" got null",\
                 "decl_states.len expected 1 got 3")
         if("compiler/vars/global_vs_scoped_statics")
+            if(DM_BUILD == 1660 && world.system_type == "MS Windows")
+                return list(\
+                    "count_in_global expected 1 got 4",\
+                    "a.w6c_type_only_static expected \"type_only\" got \"via_gvars_type\"",\
+                    "w6c_proc_only_static_val() expected \"proc_only\" got \"via_gvars_proc\"")
             return list(\
                 "count_in_global expected 1 got 4",\
                 "\"w6c_type_only_static\" in global.vars expected 0 got 1",\
@@ -661,6 +666,8 @@
                 "a.w6c_type_only_static expected \"type_only\" got \"via_gvars_type\"",\
                 "w6c_proc_only_static_val() expected \"proc_only\" got \"via_gvars_proc\"")
         if("compiler/vars/param_leading_slash_var")
+            if(DM_BUILD == 1660 && world.system_type == "MS Windows")
+                return list("r expected 3 got null")
             return list(\
                 "r expected 3 got null",\
                 "\"w6a_leaked_2830750\" in global.vars expected 0 got 1")
@@ -1220,6 +1227,17 @@
         if("movement/path/obstacle")
             if(DM_BUILD == 1645)
                 return list("mover.loc == goal expected 1 got 0")
+        if("movement/path/occupied_then_empty")
+            if(DM_BUILD == 1645)
+                return list(\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)")
         if("movement/path/walk_obstacle")
             if(DM_BUILD == 1645)
                 return list("m.loc expected /turf(6,4,1) got /turf(5,4,1)")

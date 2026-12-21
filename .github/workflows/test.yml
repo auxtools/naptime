@@ -25,14 +25,14 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux, wine, windows]
-        part: ${{ fromJSON((github.event_name == 'push' || inputs.full) && '[0,1,2,3]' || '[0]') }}
+        part: ${{ fromJSON((github.event_name == 'push' || inputs.full) && '[0,1,2,3,4,5]' || '[0]') }}
     runs-on: ${{ matrix.platform == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
       NAPTIME_SEED: ${{ inputs.seed }}
       PART: ${{ matrix.part }}
       CACHE_RANGE: ${{ (github.event_name == 'push' || inputs.full) && format('full-{0}', matrix.part) || 'ends' }}
-      PARTS: ${{ (github.event_name == 'push' || inputs.full) && 4 || 1 }}
+      PARTS: ${{ (github.event_name == 'push' || inputs.full) && 6 || 1 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

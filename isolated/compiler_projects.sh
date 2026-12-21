@@ -18,7 +18,7 @@ check_w6b_map_removed_var() {
         return
     fi
     if [[ $status == 255 && ! -s $proj/main.dmb ]] &&
-       match_diagnostics_file "$proj/log" main '2 errors, 0 warnings' \
+       match_diagnostics_mapfail_file "$proj/log" main '2 errors, 0 warnings' \
            'm.dmm:1:error: invalid variable name: removed_var' \
            'm.dmm:1:error: expected )'; then
         record PASS
@@ -31,7 +31,7 @@ check_w6b_map_removed_var() {
 check_w6b_extra_space_tab() {
     local proj=w6b_extra_space_tab
     mkdir -p "$proj"
-    printf '/proc/p()\n\tvar/s = ""\n\ts += "A"\n \ts += "B"\n\ts += "C"\n\treturn s\n/world/New()\n\tworld.log << "W6B_SPACE_TAB s=[p()]"\n\tdel(world)\n' > "$proj/main.dme"
+    printf '/proc/p()\n\tvar/s = ""\n\ts += "A"\n \ts += "B"\n\ts += "C"\n\treturn s\n/world/New()\n\ttext2file("W6B_SPACE_TAB s=[p()]", "naptime.log")\n\tdel(world)\n' > "$proj/main.dme"
     (cd "$proj" && compile main.dme && printf '%s' "$status" > rc) || true
     status=$(cat "$proj/rc" 2>/dev/null || echo 2)
     if (( status == 124 || status >= 128 && status != 255 )); then
@@ -66,7 +66,7 @@ check_w6b_slashed_block_close() {
 /world/New()
     /*
     // */
-    world.log << "W6B_AFTER_OK"
+    text2file("W6B_AFTER_OK", "naptime.log")
     del(world)
 EOF
     (cd "$proj" && compile main.dme && printf '%s' "$status" > rc) || true
@@ -84,14 +84,14 @@ EOF
     if [[ $status == 0 && -s $proj/main.dmb ]] && match_diagnostics_file "$proj/log" main '0 errors, 0 warnings'; then
         run_project_daemon "$proj/main.dmb" 30
         local rc=0
-        check_daemon_marker '^W6B_AFTER_OK$' || rc=$?
+        check_daemon_marker '^W6B_AFTER_OK' || rc=$?
         if (( rc == 2 )); then
             record ERROR "$dd_err"
             cat dd.out
             return
         fi
-        if (( rc != 0 )); then
-            record FAIL "${dd_err:-expected W6B_AFTER_OK after closing block comment}"
+        if (( rc != 0 )) || [[ $dd_marker != 'W6B_AFTER_OK' ]]; then
+            record FAIL "${dd_err:-expected W6B_AFTER_OK after closing block comment, got '$dd_marker'}"
             cat dd.out
             return
         fi
@@ -110,7 +110,7 @@ check_w6b_nonexistent_type_vars() {
     var/nonexistent_type_xyz/x = "ok"
 /world/New()
     var/datum/d/o = new
-    world.log << "W6B_1844695 V=[o.vars["x"]] C=[o:vars["x"]]"
+    text2file("W6B_1844695 V=[o.vars["x"]] C=[o:vars["x"]]", "naptime.log")
     del(o)
     del(world)
 EOF
@@ -121,11 +121,7 @@ EOF
         return
     fi
     if [[ $status == 255 && ! -s $proj/main.dmb ]] &&
-       ! grep -aEq '^(BUG:|runtime error:)' "$proj/log" &&
-       [[ $(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$proj/log" || true) == 1 ]] &&
-       [[ $(grep -aEc '^main\.dmb - 1 error, 0 warnings \([^()]*[0-9]:[0-9][^()]*\)$' "$proj/log" || true) == 1 ]] &&
-       [[ $(grep -aEc '^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:|: cannot find file$|unable to open ' "$proj/log" || true) == 1 ]] &&
-       grep -aEq '^main\.dme:2:error: .*undefined type: /nonexistent_type_xyz$' "$proj/log"; then
+       match_diagnostics_re_file "$proj/log" main '1 error, 0 warnings' '^main\.dme:2:error: .*undefined type: /nonexistent_type_xyz$'; then
         record XPASS
         return
     fi
@@ -224,15 +220,14 @@ EOF
         cat "$proj/daemon.log"
         return
     fi
-    local ready_val
-    ready_val=$(tr -d '\r\n' < "$proj/ready")
-    if [[ $ready_val != "32" ]]; then
+    if ! check_single_line_file "$proj/ready" "32"; then
         touch "$proj/finished"
         wait "$pid" || true
-        record ERROR "unexpected ready value '$ready_val' (expected 32)"
+        record ERROR "unexpected ready value (expected single-line 32)"
         cat "$proj/daemon.log"
         return
     fi
+    cp "$proj/main.dmb" "$proj/init.dmb"
     cat >> "$proj/main.dme" <<'EOF'
 
 /obj/pie
@@ -242,6 +237,10 @@ EOF
     local locked_status
     locked_status=$(cat "$proj/rc" 2>/dev/null || echo 2)
     cp "$proj/log" "$proj/locked.log"
+    local locked_dmb_unchanged=0
+    if [[ ! -s $proj/main.dmb ]] || cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
+        locked_dmb_unchanged=1
+    fi
     touch "$proj/finished"
     local drc=0
     wait "$pid" || drc=$?
@@ -256,9 +255,10 @@ EOF
         cat "$proj/locked.log"
         return
     fi
-    if [[ $locked_status != 255 ]] ||
+    if [[ $locked_status != 255 ]] || (( locked_dmb_unchanged != 1 )) ||
+       grep -aFq 'saving main.dmb' "$proj/locked.log" ||
        ! match_diagnostics_locked_file "$proj/locked.log" main '1 error, 0 warnings' main.rsc "main.dme:14:error: 'pie.dmi': cannot find file"; then
-        record FAIL "expected locked rsc diagnostic for new dmi"
+        record FAIL "expected locked rsc diagnostic for new dmi without replacing main.dmb"
         cat "$proj/locked.log"
         return
     fi
@@ -338,15 +338,14 @@ EOF
         cat "$proj/daemon.log"
         return
     fi
-    local ready_val
-    ready_val=$(tr -d '\r\n' < "$proj/ready")
-    if [[ $ready_val != "ok" ]]; then
+    if ! check_single_line_file "$proj/ready" "ok"; then
         touch "$proj/finished"
         wait "$pid" || true
-        record ERROR "unexpected ready value '$ready_val' (expected ok)"
+        record ERROR "unexpected ready value (expected single-line ok)"
         cat "$proj/daemon.log"
         return
     fi
+    cp "$proj/main.dmb" "$proj/init.dmb"
     cat > "$proj/skin.dmf" <<'EOF'
 macro "macro"
 window "default"
@@ -360,6 +359,12 @@ EOF
     local locked_status
     locked_status=$(cat "$proj/rc" 2>/dev/null || echo 2)
     cp "$proj/log" "$proj/locked.log"
+    local locked_dmb_changed=0 locked_dmb_unchanged=0
+    if [[ -s $proj/main.dmb ]] && ! cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
+        locked_dmb_changed=1
+    elif [[ ! -s $proj/main.dmb ]] || cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
+        locked_dmb_unchanged=1
+    fi
     touch "$proj/finished"
     local drc=0
     wait "$pid" || drc=$?
@@ -384,19 +389,15 @@ EOF
         cat "$proj/log"
         return
     fi
-    if [[ $locked_status == 0 ]] &&
+    if [[ $locked_status == 0 ]] && (( locked_dmb_changed == 1 )) &&
        match_diagnostics_locked_file "$proj/locked.log" main '0 errors, 0 warnings' main.rsc 'skin.dmf: cannot find file' &&
        grep -aFxq 'saving main.dmb' "$proj/locked.log"; then
         record XFAIL "locked skin.dmf reported cannot find file with 0 errors, 0 warnings"
         return
     fi
-    if [[ $locked_status == 255 ]] &&
-       [[ $(grep -aEc '^(BUG:|runtime error:)' "$proj/locked.log" || true) == 1 ]] &&
-       [[ $(grep -aEc '^BUG: The file .*main\.rsc is locked up!$' "$proj/locked.log" || true) == 1 ]] &&
-       [[ $(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$proj/locked.log" || true) == 1 ]] &&
-       [[ $(grep -aEc '^main\.dmb - [1-9][0-9]* errors?, 0 warnings \([^()]*[0-9]:[0-9][^()]*\)$' "$proj/locked.log" || true) == 1 ]] &&
-       grep -aFq 'skin.dmf: cannot find file' "$proj/locked.log" &&
-       ! grep -aFq 'saving main.dmb' "$proj/locked.log"; then
+    if [[ $locked_status == 255 ]] && (( locked_dmb_unchanged == 1 )) &&
+       ! grep -aFq 'saving main.dmb' "$proj/locked.log" &&
+       match_diagnostics_locked_re_file "$proj/locked.log" main '1 error, 0 warnings' main.rsc '^(skin\.dmf: cannot find file|main\.dme:1:error:.*skin\.dmf.*)$'; then
         record XPASS
         return
     fi
@@ -509,10 +510,11 @@ DM
         return
     fi
     local msg= rc=0
-    msg=$("$PY" - "$d/log" <<'PY'
+    msg=$("$PY" - "$d/log" xml_suite <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 
 text = open(sys.argv[1], "rb").read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+fixture = sys.argv[2]
 if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
     print("unexpected compiler notice")
     sys.exit(1)
@@ -521,9 +523,10 @@ dm_start = text.find("<dm>")
 if start < 0 or dm_start < 0 or dm_start < start:
     print("missing XML declaration or <dm> root")
     sys.exit(1)
+head_re = re.compile(rf"(DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:\n]*{re.escape(fixture)}\.dme)")
 for line in text[:start].splitlines():
     s = line.strip()
-    if s and not re.fullmatch(r"(DM compiler version [0-9.]+|loading [^\n]+)", s):
+    if s and not head_re.fullmatch(s):
         print(f"unexpected text before XML: {s}")
         sys.exit(1)
 decl_end = text.find("?>", start)
@@ -546,21 +549,33 @@ if root.tag != "dm":
 def node_name(el):
     return (el.text or "").strip()
 
-def find_child(parent, tag, name):
-    for el in parent:
-        if el.tag == tag and node_name(el) == name:
-            return el
-    return None
+def find_unique(parent, tag, name):
+    if parent is None:
+        return None
+    matches = [el for el in parent if el.tag == tag and node_name(el) == name]
+    return matches[0] if len(matches) == 1 else None
 
-datum = find_child(root, "object", "datum")
-x_parent = find_child(datum, "object", "x_parent") if datum is not None else None
+def unique_val(var_el):
+    if var_el is None or len(var_el) != 1 or var_el[0].tag != "val" or (var_el[0].tail or "").strip():
+        return None
+    return var_el[0]
+
+def unique_list(var_el):
+    val = unique_val(var_el)
+    if val is None or (val.text or "").strip() != "" or len(val) != 1 or val[0].tag != "list" or (val[0].tail or "").strip():
+        return None
+    lst = val[0]
+    if (lst.text or "").strip() != "list":
+        return None
+    if any(c.tag != "item" or (c.tail or "").strip() for c in lst):
+        return None
+    return lst
+
+datum = find_unique(root, "object", "datum")
+x_parent = find_unique(datum, "object", "x_parent")
 if x_parent is None:
-    print("missing datum/x_parent object node")
+    print("missing or duplicate datum/x_parent object node")
     sys.exit(1)
-
-def var_val_el(obj, name):
-    v = find_child(obj, "var", name)
-    return v.find("val") if v is not None else None
 
 expected_strings = {
     "txt_amp": '"a & b"',
@@ -570,31 +585,37 @@ expected_strings = {
     "txt_slash": '"a\\\\b"',
 }
 for name, want in expected_strings.items():
-    el = var_val_el(x_parent, name)
-    got = None if el is None else (el.text or "").strip()
+    el = unique_val(find_unique(x_parent, "var", name))
+    if el is None or len(el) != 0:
+        print(f"{name} missing or malformed <val>")
+        sys.exit(1)
+    got = (el.text or "").strip()
     if got != want:
         print(f"{name} mismatch: expected {want!r} got {got!r}")
         sys.exit(1)
 
-ord_val = var_val_el(x_parent, "ordered")
-ord_list = ord_val.find("list") if ord_val is not None else None
-if ord_list is None or ord_list.findall("var"):
-    print("parent ordered list missing or has spurious <var> tags")
+ord_list = unique_list(find_unique(x_parent, "var", "ordered"))
+if ord_list is None:
+    print("parent ordered list missing or malformed")
     sys.exit(1)
-ord_items = [node_name(it) for it in ord_list.findall("item")]
+if any(len(it) != 0 for it in ord_list):
+    print("parent ordered item has unexpected child elements")
+    sys.exit(1)
+ord_items = [node_name(it) for it in ord_list]
 if ord_items != ['"first"', '"second"']:
     print(f"parent ordered items mismatch: {ord_items!r}")
     sys.exit(1)
 
-assoc_val = var_val_el(x_parent, "assoc")
-assoc_list = assoc_val.find("list") if assoc_val is not None else None
-if assoc_list is None or assoc_list.findall("var"):
-    print("parent assoc list missing or has spurious <var> tags")
+assoc_list = unique_list(find_unique(x_parent, "var", "assoc"))
+if assoc_list is None:
+    print("parent assoc list missing or malformed")
     sys.exit(1)
-assoc_pairs = [
-    (node_name(it), (it.find("val").text or "").strip() if it.find("val") is not None else None)
-    for it in assoc_list.findall("item")
-]
+assoc_pairs = []
+for it in assoc_list:
+    if len(it) != 1 or it[0].tag != "val" or len(it[0]) != 0 or (it[0].tail or "").strip():
+        print("parent assoc item has malformed <val>")
+        sys.exit(1)
+    assoc_pairs.append((node_name(it), (it[0].text or "").strip()))
 if assoc_pairs != [('"k1"', '"v1"'), ('"k2"', '"v2"')]:
     print(f"parent assoc pairs mismatch: {assoc_pairs!r}")
     sys.exit(1)
@@ -628,10 +649,11 @@ DM
         return
     fi
     local msg= rc=0
-    msg=$("$PY" - "$d/log" <<'PY'
+    msg=$("$PY" - "$d/log" xml_ovr <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 
 text = open(sys.argv[1], "rb").read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+fixture = sys.argv[2]
 if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
     print("FAIL unexpected compiler notice")
     sys.exit(1)
@@ -640,9 +662,10 @@ dm_start = text.find("<dm>")
 if start < 0 or dm_start < 0 or dm_start < start:
     print("FAIL missing XML declaration or <dm> root")
     sys.exit(1)
+head_re = re.compile(rf"(DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:\n]*{re.escape(fixture)}\.dme)")
 for line in text[:start].splitlines():
     s = line.strip()
-    if s and not re.fullmatch(r"(DM compiler version [0-9.]+|loading [^\n]+)", s):
+    if s and not head_re.fullmatch(s):
         print(f"FAIL unexpected text before XML: {s}")
         sys.exit(1)
 decl_end = text.find("?>", start)
@@ -662,37 +685,56 @@ if root.tag != "dm":
     print(f"FAIL unexpected root tag {root.tag}")
     sys.exit(1)
 def node_name(el): return (el.text or "").strip()
-def find_child(parent, tag, name):
-    for el in parent:
-        if el.tag == tag and node_name(el) == name:
-            return el
-    return None
-datum = find_child(root, "object", "datum")
-x_parent = find_child(datum, "object", "x_parent") if datum is not None else None
-x_child = find_child(x_parent, "object", "child") if x_parent is not None else None
+def find_unique(parent, tag, name):
+    if parent is None:
+        return None
+    matches = [el for el in parent if el.tag == tag and node_name(el) == name]
+    return matches[0] if len(matches) == 1 else None
+def unique_val(var_el):
+    if var_el is None or len(var_el) != 1 or var_el[0].tag != "val" or (var_el[0].tail or "").strip():
+        return None
+    return var_el[0]
+def unique_list(var_el):
+    val = unique_val(var_el)
+    if val is None or (val.text or "").strip() != "" or len(val) != 1 or val[0].tag != "list" or (val[0].tail or "").strip():
+        return None
+    lst = val[0]
+    if (lst.text or "").strip() != "list":
+        return None
+    if any(c.tag != "item" or (c.tail or "").strip() for c in lst):
+        return None
+    return lst
+datum = find_unique(root, "object", "datum")
+x_parent = find_unique(datum, "object", "x_parent")
+x_child = find_unique(x_parent, "object", "child")
 if x_parent is None or x_child is None:
-    print("FAIL missing x_parent or child node")
+    print("FAIL missing or duplicate x_parent or child node")
     sys.exit(1)
-p_val = find_child(x_parent, "var", "ordered").find("val")
-p_list = p_val.find("list") if p_val is not None else None
-p_items = [node_name(it) for it in p_list.findall("item")] if p_list is not None else []
+p_list = unique_list(find_unique(x_parent, "var", "ordered"))
+if p_list is None or any(len(it) != 0 for it in p_list):
+    print("FAIL parent ordered list missing or malformed")
+    sys.exit(1)
+p_items = [node_name(it) for it in p_list]
 if p_items != ['"first"', '"second"']:
     print(f"FAIL parent ordered items mismatch: {p_items!r}")
     sys.exit(1)
-c_val = find_child(x_child, "var", "ordered").find("val")
-c_list = c_val.find("list") if c_val is not None else None
+c_var = find_unique(x_child, "var", "ordered")
+c_list = unique_list(c_var)
 if c_list is not None:
-    c_items = [node_name(it) for it in c_list.findall("item")]
+    if any(len(it) != 0 for it in c_list):
+        print("FAIL child list item has unexpected child elements")
+        sys.exit(1)
+    c_items = [node_name(it) for it in c_list]
     if c_items == ['"override_one"', '"override_two"']:
         print("XPASS")
         sys.exit(0)
     print(f"FAIL unexpected child list items: {c_items!r}")
     sys.exit(1)
-raw_txt = (c_val.text or "").strip() if c_val is not None else ""
-if raw_txt == '"override_one""override_two"':
+c_val = unique_val(c_var)
+if c_val is not None and len(c_val) == 0 and (c_val.text or "").strip() == '"override_one""override_two"':
     print('XFAIL child list override omits <list>/<item>: "override_one""override_two"')
     sys.exit(0)
-print(f"FAIL unexpected child val: {raw_txt!r}")
+print(f"FAIL unexpected child val: {None if c_val is None else (c_val.text or '').strip()!r}")
 sys.exit(1)
 PY
     ) || rc=$?
@@ -728,7 +770,7 @@ DMF
     visibility = 0
 /world/New()
     var/turf/t = locate(1, 1, 1)
-    world.log << "OUT=MDME_OK:[t.type]"
+    text2file("OUT=MDME_OK:[t.type]", "naptime.log")
     del(world)
 DM
 )
@@ -736,16 +778,38 @@ DM
     printf '%s\n' "$src" > "$d/proj.m.dme"
     printf '#include "missing_skin.dmf"\n' > "$d/missing_skin.dme"
 
-    local f rc=0
-    for f in proj.mdme proj.m.dme; do
-        w6c_run_expect "$d" "$f" "OUT=MDME_OK:/turf/w6c_mdme_mark" || rc=$?
-        if (( rc == 2 )); then record ERROR "$f: $w6c_err"; return; fi
-        if (( rc != 0 )); then record FAIL "$f: $w6c_err"; return; fi
-        if ! grep -Fq 'm.dmm' "$d/log" || ! grep -Fq 'skin_ok.dmf' "$d/log"; then
-            record FAIL "$f: missing m.dmm or skin_ok.dmf load line in log"
-            return
-        fi
-    done
+    local rc=0
+    cd "$d"
+    compile proj.mdme
+    if (( status == 124 || status >= 128 && status != 255 )); then
+        cd "$PROJ_HOME"; record ERROR "proj.mdme: compiler exited $status"; return
+    fi
+    sed -E '/^([A-Za-z]:)?[^:]*skin_ok\.dmf: invalid file$/d' log > log.clean
+    if [[ $status != 0 || ! -s proj.mdme.dmb ]] || ! match_diagnostics_file log.clean proj.mdme '0 errors, 0 warnings'; then
+        cd "$PROJ_HOME"; record FAIL "proj.mdme: compile failed (status $status)"; return
+    fi
+    run_project_daemon proj.mdme.dmb 30
+    rc=0; check_daemon_marker '^OUT=' || rc=$?
+    cd "$PROJ_HOME"
+    if (( rc == 2 )); then record ERROR "proj.mdme: $dd_err"; return; fi
+    if (( rc != 0 )); then record FAIL "proj.mdme: $dd_err"; return; fi
+    if [[ $dd_marker != "OUT=MDME_OK:/turf/w6c_mdme_mark" ]]; then
+        record FAIL "proj.mdme: expected 'OUT=MDME_OK:/turf/w6c_mdme_mark' got '${dd_marker:-<missing>}'"
+        return
+    fi
+    if ! grep -Fq 'm.dmm' "$d/log" || ! grep -Fq 'skin_ok.dmf' "$d/log"; then
+        record FAIL "proj.mdme: missing m.dmm or skin_ok.dmf load line in log"
+        return
+    fi
+
+    rc=0
+    w6c_run_expect "$d" proj.m.dme "OUT=MDME_OK:/turf/w6c_mdme_mark" || rc=$?
+    if (( rc == 2 )); then record ERROR "proj.m.dme: $w6c_err"; return; fi
+    if (( rc != 0 )); then record FAIL "proj.m.dme: $w6c_err"; return; fi
+    if ! grep -Fq 'm.dmm' "$d/log" || ! grep -Fq 'skin_ok.dmf' "$d/log"; then
+        record FAIL "proj.m.dme: missing m.dmm or skin_ok.dmf load line in log"
+        return
+    fi
 
     cd "$d"
     compile missing_skin.dme
@@ -797,7 +861,7 @@ check_const_mixed_add() {
         v_err = trimtext(e2.name)
     var/ok_s = "three" + "four"
     var/ok_n = 20 + 7
-    world.log << "OUT=[c_val]|[v_val]|[c_err != "" && c_err == v_err]|[ok_s]|[ok_n]"
+    text2file("OUT=[c_val]|[v_val]|[c_err != "" && c_err == v_err]|[ok_s]|[ok_n]", "naptime.log")
     del(world)
 DM
         local rc=0
@@ -838,7 +902,7 @@ check_subproject_icon_collision() {
 /world/New()
     var/obj/apple/a = new
     var/icon/I = icon(a.icon)
-    world.log << "OUT=child=[I.GetPixel(1, 1)]"
+    text2file("OUT=child=[I.GetPixel(1, 1)]", "naptime.log")
     del(world)
 DM
             rc=0; w6c_run_expect "$d/$mode/child" c.dme "OUT=child=#ff0000" || rc=$?
@@ -863,7 +927,7 @@ $hdr
     var/obj/child_apple/c = new
     var/icon/Ip = icon(p.icon)
     var/icon/Ic = icon(c.icon)
-    world.log << "OUT=parent=[Ip.GetPixel(1, 1)]|child=[Ic.GetPixel(1, 1)]"
+    text2file("OUT=parent=[Ip.GetPixel(1, 1)]|child=[Ic.GetPixel(1, 1)]", "naptime.log")
     del(world)
 DM
             rc=0; w6c_run_expect "$d/$mode" p.dme "OUT=parent=#00ff00|child=#ff0000" || rc=$?
@@ -889,7 +953,7 @@ $hdr
     var/obj/child_apple/c = new
     var/icon/Ip = icon(p.icon)
     var/icon/Ic = icon(c.icon)
-    world.log << "OUT=parent=[Ip.GetPixel(1, 1)]|child=[Ic.GetPixel(1, 1)]"
+    text2file("OUT=parent=[Ip.GetPixel(1, 1)]|child=[Ic.GetPixel(1, 1)]", "naptime.log")
     del(world)
 DM
             if [[ $mode == swapped ]]; then
@@ -954,7 +1018,7 @@ DM
 /world
     visibility = 0
 /world/New()
-    world.log << "OUT=[lib_px()]"
+    text2file("OUT=[lib_px()]", "naptime.log")
     del(world)
 DM
     cp "$d/lib_src/lib.rsc" "$d/use_direct/lib.rsc"
@@ -964,7 +1028,7 @@ DM
     visibility = 0
 /world/New()
     var/icon/I = icon('two.dmi')
-    world.log << "OUT=[I.Width()]x[I.Height()]:[I.GetPixel(1, 1)]:[I.GetPixel(2, 1)]"
+    text2file("OUT=[I.Width()]x[I.Height()]:[I.GetPixel(1, 1)]:[I.GetPixel(2, 1)]", "naptime.log")
     del(world)
 DM
     # 3. Absent archive control must fail compilation cleanly
@@ -1046,7 +1110,7 @@ check_unicode_include_paths() {
     visibility = 0
 /world/New()
     var/icon/I = icon('red.dmi')
-    world.log << "OUT=[w6c_a()]|[w6c_b()]|[I.GetPixel(1, 1)]|[file2text("sentinel.txt")]"
+    text2file("OUT=[w6c_a()]|[w6c_b()]|[I.GetPixel(1, 1)]|[file2text("sentinel.txt")]", "naptime.log")
     del(world)
 DM
             rc=0; w6c_run_expect "$sub" proj.dme "OUT=A|B|#ff0000|S_OK" || rc=$?
@@ -1073,7 +1137,7 @@ check_linux_dir_resource_collision() {
     visibility = 0
 /world/New()
     var/icon/I = icon('mob.dmi')
-    world.log << "OUT=[I.GetPixel(1, 1)]"
+    text2file("OUT=[I.GetPixel(1, 1)]", "naptime.log")
     del(world)
 DM
         rc=0; w6c_run_expect "$d/$kind" p.dme "OUT=#ff0000" || rc=$?
@@ -1091,7 +1155,7 @@ import sys
 open(sys.argv[1], "wb").write(
     b'/world\n\tvisibility = 0\n/world/New()\n'
     b'\tvar/s_a9 = "\xa9"\n\tvar/u_a9 = "\xc2\xa9"\n'
-    b'\tworld.log << "OUT=[text2ascii_char(s_a9,1)]|[s_a9==u_a9]"\n'
+    b'\ttext2file("OUT=[text2ascii_char(s_a9,1)]|[s_a9==u_a9]", "naptime.log")\n'
     b'\tdel(world)\n'
 )
 PY
@@ -1123,7 +1187,7 @@ import sys
 open(sys.argv[1], "wb").write(
     b'/world\n\tvisibility = 0\n/world/New()\n'
     b'\tvar/s_e9 = "\xe9"\n\tvar/u_e9 = "\xc3\xa9"\n'
-    b'\tworld.log << "OUT=[text2ascii_char(s_e9,1)]|[s_e9==u_e9]"\n'
+    b'\ttext2file("OUT=[text2ascii_char(s_e9,1)]|[s_e9==u_e9]", "naptime.log")\n'
     b'\tdel(world)\n'
 )
 PY
@@ -1151,7 +1215,7 @@ check_override_before_def_paired() {
     visibility = 0
 /world/New()
     var/datum/ovr/b = new
-    world.log << "OUT=[b.f()]"
+    text2file("OUT=[b.f()]", "naptime.log")
     del(world)
 DM
     cat > "$d/with/p.dme" <<'DM'
@@ -1166,7 +1230,7 @@ DM
     visibility = 0
 /world/New()
     var/datum/ovr/b = new
-    world.log << "OUT=[b.f()]"
+    text2file("OUT=[b.f()]", "naptime.log")
     del(world)
 DM
     local w_without w_with out_without out_with rc=0
@@ -1227,7 +1291,7 @@ check_nested_raw_bracket_runtime() {
     visibility = 0
 /world/New()
     var/s = "["]"]"
-    world.log << "OUT=[length(s)]:[text2ascii(s,1)]"
+    text2file("OUT=[length(s)]:[text2ascii(s,1)]", "naptime.log")
     del(world)
 DM
     cd "$d"
@@ -1276,7 +1340,7 @@ check_comparison_controls() {
     visibility = 0
 /world/New()
     var/datum/t/x = new
-    world.log << "OUT=[x.f()]"
+    text2file("OUT=[x.f()]", "naptime.log")
     del(world)
 DM
     cat > "$d/c98056_ren/p.dme" <<'DM'
@@ -1290,7 +1354,7 @@ DM
     visibility = 0
 /world/New()
     var/datum/t/x = new
-    world.log << "OUT=[x.f()]"
+    text2file("OUT=[x.f()]", "naptime.log")
     del(world)
 DM
     cat > "$d/c2552825_plain/p.dme" <<'DM'
@@ -1298,7 +1362,7 @@ DM
     visibility = 0
 /world/New()
     var/s = "]"
-    world.log << "OUT=[length(s)]:[text2ascii(s,1)]"
+    text2file("OUT=[length(s)]:[text2ascii(s,1)]", "naptime.log")
     del(world)
 DM
     cat > "$d/c2552825_esc/p.dme" <<'DM'
@@ -1306,7 +1370,7 @@ DM
     visibility = 0
 /world/New()
     var/s = "\]"
-    world.log << "OUT=[length(s)]:[text2ascii(s,1)]"
+    text2file("OUT=[length(s)]:[text2ascii(s,1)]", "naptime.log")
     del(world)
 DM
     cat > "$d/c2552825_nested/p.dme" <<'DM'
@@ -1314,7 +1378,7 @@ DM
     visibility = 0
 /world/New()
     var/s = "["\]"]"
-    world.log << "OUT=[length(s)]:[text2ascii(s,1)]"
+    text2file("OUT=[length(s)]:[text2ascii(s,1)]", "naptime.log")
     del(world)
 DM
     local pair sub want rc=0
@@ -1344,7 +1408,7 @@ check_keyword_type_path_controls() {
 /world/New()
     var/obj/a = new /obj/$kw
     var/obj/b = new /obj/$kw
-    world.log << "OUT=[a.type]|[b.type]|[a.name]|[a != b]|[a.base_ref() == a]|[b.base_ref() == b]|[a.base_ref() != b]"
+    text2file("OUT=[a.type]|[b.type]|[a.name]|[a != b]|[a.base_ref() == a]|[b.base_ref() == b]|[a.base_ref() != b]", "naptime.log")
     del(world)
 DM
         rc=0; w6c_run_expect "$d/${kw}_inh" p.dme "OUT=/obj/$kw|/obj/$kw|$kw|1|1|1|1" || rc=$?
@@ -1360,7 +1424,7 @@ DM
 /world/New()
     var/obj/a = new /obj/without_proc_override/$kw
     var/obj/b = new /obj/without_proc_override/$kw
-    world.log << "OUT=[a.type]|[b.type]|[a != b]|[a.base_ref() == a]|[b.base_ref() == b]|[a.base_ref() != b]"
+    text2file("OUT=[a.type]|[b.type]|[a != b]|[a.base_ref() == a]|[b.base_ref() == b]|[a.base_ref() != b]", "naptime.log")
     del(world)
 DM
         rc=0; w6c_run_expect "$d/${kw}_mid" p.dme "OUT=/obj/without_proc_override/$kw|/obj/without_proc_override/$kw|1|1|1|1" || rc=$?
@@ -1383,7 +1447,7 @@ DM
 /world/New()
     var/obj/a = new /obj/$kw
     var/obj/b = new /obj/$kw/sub
-    world.log << "OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]"
+    text2file("OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]", "naptime.log")
     del(world)
 DM
             rc=0; w6c_run_expect "$d/${kw}_ovr" p.dme "OUT=1|1|1" || rc=$?
@@ -1402,7 +1466,7 @@ DM
 /world/New()
     var/obj/a = new /obj/$kw/sub
     var/obj/b = new /obj/$kw/sub
-    world.log << "OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]"
+    text2file("OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]", "naptime.log")
     del(world)
 DM
             rc=0; w6c_run_expect "$d/${kw}_subinh" p.dme "OUT=1|1|1" || rc=$?
@@ -1418,7 +1482,7 @@ DM
 /world/New()
     var/obj/$kw/a = new
     var/obj/b = new /obj/$kw
-    world.log << "OUT=[a.mine() == a]|[b:mine() == b]|[a.mine() != b]"
+    text2file("OUT=[a.mine() == a]|[b:mine() == b]|[a.mine() != b]", "naptime.log")
     del(world)
 DM
             rc=0; w6c_run_expect "$d/${kw}_new" p.dme "OUT=1|1|1" || rc=$?
@@ -1446,7 +1510,7 @@ check_keyword_type_path_unsafe_calls() {
 /world/New()
     var/obj/a = new /obj/$kw
     var/obj/b = new /obj/$kw
-    world.log << "OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]"
+    text2file("OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]", "naptime.log")
     del(world)
 DM
         cat > "$d/${kw}_subinh/p.dme" <<DM
@@ -1461,7 +1525,7 @@ DM
 /world/New()
     var/obj/a = new /obj/$kw/sub
     var/obj/b = new /obj/$kw/sub
-    world.log << "OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]"
+    text2file("OUT=[a.self_ref() == a]|[b.self_ref() == b]|[a.self_ref() != b]", "naptime.log")
     del(world)
 DM
         cat > "$d/${kw}_newdyn/p.dme" <<DM
@@ -1473,7 +1537,7 @@ DM
 /world/New()
     var/obj/a = new /obj/$kw
     var/obj/b = new /obj/$kw
-    world.log << "OUT=[a:mine() == a]|[b:mine() == b]|[a:mine() != b]"
+    text2file("OUT=[a:mine() == a]|[b:mine() == b]|[a:mine() != b]", "naptime.log")
     del(world)
 DM
         for shape in ovr subinh newdyn; do
@@ -1489,12 +1553,9 @@ DM
                 compiled=$((compiled+1))
                 compiled_dirs+=("${kw}_${shape}")
             elif [[ $status == 255 && ! -s p.dmb ]] &&
-               ! grep -aEq '^(BUG:|runtime error:)' log &&
-               [[ $(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' log || true) == 1 ]] &&
-               [[ $(grep -aEc '^p\.dmb - [1-9][0-9]* errors?, 0 warnings \([^()]*[0-9]:[0-9][^()]*\)$' log || true) == 1 ]] &&
-               ! grep -aEq '^(.+:[0-9]+:)?warning( \([^)]*\))?:' log &&
-               ! grep -aFq 'missing expression' log &&
-               grep -aEq "^p\.dme:${decl_line}:error: .*(${kw}|reserved|invalid type|invalid path)" log; then
+               match_diagnostics_re p '1 error, 0 warnings' "^p\\.dme:${decl_line}:error: ((/obj/)?${kw}(/|: )|.*(reserved word|invalid type|invalid path))" &&
+               ! grep -aFq 'undefined var' log &&
+               ! grep -aFq 'missing expression' log; then
                 rejected=$((rejected+1))
             else
                 cd "$PROJ_HOME"; record FAIL "${kw}_${shape}: unexpected compile outcome (status $status)"; return
@@ -1551,7 +1612,7 @@ last_p = procs - 1
 lines.append(
     f'/world\n\tvisibility = 0\n/world/New()\n'
     f'\tvar/v_a = 11\n\tvar/v_b = 22\n'
-    f'\tworld.log << "OUT=[str_p0()]|[str_p{last_p}()]|[v_a + v_b]"\n'
+    f'\ttext2file("OUT=[str_p0()]|[str_p{last_p}()]|[v_a + v_b]", "naptime.log")\n'
     f'\tdel(world)\n'
 )
 open(out_path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
@@ -1570,6 +1631,10 @@ PY
 }
 
 check_list_initializers_limit() {
+    if [[ $platform == windows ]] && (( number <= 1693 )); then
+        record SKIP "compiler crashes above 65535 list initializers on Windows 515.1637 through 516.1693"
+        return
+    fi
     local d="$PROJ_ROOT/list_initializers_limit"
     local twin per_datum rc=0
     for twin in below_notail below_tail above_notail above_tail; do
@@ -1587,10 +1652,10 @@ for g in range(1000):
 lines.append('/datum/gl_parent\n\tvar/val = "parent"')
 if with_tail:
     lines.append('/datum/gl_parent/child\n\tval = "child"\n\tvar/list/tail = list(99)')
-    check_line = '\tworld.log << "OUT=[c.val]|[c.tail[1]]|[last.l0[1]]|[last.l' + str(per_datum - 1) + '[1]]"'
+    check_line = '\ttext2file("OUT=[c.val]|[c.tail[1]]|[last.l0[1]]|[last.l' + str(per_datum - 1) + '[1]]", "naptime.log")'
 else:
     lines.append('/datum/gl_parent/child\n\tval = "child"')
-    check_line = '\tworld.log << "OUT=[c.val]|none|[last.l0[1]]|[last.l' + str(per_datum - 1) + '[1]]"'
+    check_line = '\ttext2file("OUT=[c.val]|none|[last.l0[1]]|[last.l' + str(per_datum - 1) + '[1]]", "naptime.log")'
 lines.append('/world\n\tvisibility = 0\n/world/New()\n\tvar/datum/gl_parent/child/c = new\n\tvar/datum/g999/last = new\n' + check_line + '\n\tdel(world)\n')
 open(out_path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
@@ -1601,7 +1666,7 @@ PY
             above_notail) want="OUT=child|none|65934|65999" ;;
             above_tail)   want="OUT=child|99|65934|65999" ;;
         esac
-        rc=0; w6c_run_expect "$d/$twin" p.dme "$want" 45 || rc=$?
+        rc=0; COMPILE_TIMEOUT=90 w6c_run_expect "$d/$twin" p.dme "$want" 45 || rc=$?
         if (( rc == 2 )); then record ERROR "$twin: $w6c_err"; return; fi
         if (( rc != 0 )); then record FAIL "$twin: $w6c_err"; return; fi
     done
@@ -1649,7 +1714,7 @@ with open(os.path.join(d, "p.dme"), "w", encoding="utf-8") as f:
         f'\tvar/turf/t1 = locate(1,{y_max},1)\n'
         f'\tvar/turf/t2 = locate({bx},{by},{bz})\n'
         f'\tvar/turf/t3 = locate(1,1,{z_max})\n'
-        '\tworld.log << "OUT=[t1.type]|[t2.type]|[t3.type]"\n'
+        '\ttext2file("OUT=[t1.type]|[t2.type]|[t3.type]", "naptime.log")\n'
         '\tdel(world)\n'
     )
 PY

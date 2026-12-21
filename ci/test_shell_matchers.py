@@ -1,0 +1,747 @@
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BASH = shutil.which("bash")
+
+
+def _write_exec(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _make_stub_compiler(path: Path, spec_path: Path) -> None:
+    _write_exec(
+        path,
+        f"""#!{sys.executable}
+import json, os, pathlib, sys
+spec = json.loads(pathlib.Path({str(spec_path)!r}).read_text(encoding="utf-8"))
+args = sys.argv[1:]
+target = args[-1] if args else ""
+stem = target[:-4] if target.endswith(".dme") else target
+if target.endswith("control.dme"):
+    pathlib.Path(target[:-4] + ".dmb").write_bytes(b"DMB")
+    print(f"DM compiler version {{spec.get('control_version', '516.1693')}}")
+    print(f"loading {{target}}")
+    print(f"saving {{target[:-4]}}.dmb")
+    print(f"{{target[:-4]}}.dmb - 0 errors, 0 warnings (0:01)")
+    sys.exit(0)
+counter_file = pathlib.Path({str(spec_path)!r} + ".count")
+seq = int(counter_file.read_text()) if counter_file.exists() else 0
+counter_file.write_text(str(seq + 1))
+steps = spec.get("steps")
+entry = steps[seq] if steps and seq < len(steps) else spec.get(target, spec.get("default", {{}}))
+out = entry.get("out", "")
+if out:
+    sys.stdout.write(out)
+    if not out.endswith("\\n"):
+        sys.stdout.write("\\n")
+for fname, data in entry.get("write_files", {{}}).items():
+    pathlib.Path(fname).write_bytes(data.encode("latin1") if isinstance(data, str) else bytes(data))
+for fname in entry.get("remove_files", []):
+    p = pathlib.Path(fname)
+    if p.exists():
+        p.unlink()
+sys.exit(entry.get("rc", 0))
+""",
+    )
+
+
+def _make_stub_daemon(path: Path, spec_path: Path) -> None:
+    _write_exec(
+        path,
+        f"""#!{sys.executable}
+import json, pathlib, sys, time
+spec = json.loads(pathlib.Path({str(spec_path)!r}).read_text(encoding="utf-8"))
+if spec.get("wait_finished"):
+    ready_file = spec.get("ready_file", "ready")
+    ready_bytes = spec.get("ready_bytes", "32").encode("latin1")
+    pathlib.Path(ready_file).write_bytes(ready_bytes)
+    for _ in range(150):
+        if pathlib.Path("finished").exists():
+            break
+        time.sleep(0.02)
+if "stdout_bytes" in spec:
+    sys.stdout.buffer.write(spec["stdout_bytes"].encode("latin1"))
+    sys.stdout.buffer.flush()
+for fname, data in spec.get("write_files", {{}}).items():
+    pathlib.Path(fname).write_bytes(data.encode("latin1"))
+sys.exit(spec.get("rc", 0))
+""",
+    )
+
+
+@unittest.skipIf(sys.platform == "win32" or BASH is None, "requires POSIX bash")
+class ShellMatcherTests(unittest.TestCase):
+    def _run_suite(self, suite: str, case_filter: str, dm_spec: dict, dd_spec: dict | None = None, build: str = "516.1693"):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "work"
+            shutil.copytree(ROOT / "isolated", work / "isolated")
+            dm_json = Path(td) / "dm.json"
+            dd_json = Path(td) / "dd.json"
+            dm_spec = dict(dm_spec)
+            dm_spec.setdefault("control_version", build)
+            dm_json.write_text(json.dumps(dm_spec), encoding="utf-8")
+            dd_json.write_text(json.dumps(dd_spec or {}), encoding="utf-8")
+            stub_dm = Path(td) / "stub_dm"
+            stub_dd = Path(td) / "stub_dd"
+            _make_stub_compiler(stub_dm, dm_json)
+            _make_stub_daemon(stub_dd, dd_json)
+            driver = Path(td) / "driver.sh"
+            driver.write_text(
+                f"""set -eu
+platform=linux
+launcher=()
+compiler=({str(stub_dm)!r})
+daemon=({str(stub_dd)!r})
+build={build!r}
+filter={case_filter!r}
+params="verbose=1&exact=1&"
+PYTHON={sys.executable!r}
+compile_world() {{
+    timeout -k 2 "$2" "${{compiler[@]}}" "$1.dme" > build.log 2>&1 && [[ -s $1.dmb ]] || {{ cat build.log; exit 2; }}
+}}
+source isolated/{suite}.sh
+""",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [BASH, str(driver)],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            return proc.returncode, proc.stdout, proc.stderr
+
+    def _case_status(self, stdout: str, case_id: str) -> str:
+        for line in stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == case_id:
+                return parts[0]
+        return f"MISSING({stdout!r})"
+
+    def test_whole_log_rejects_unexpected_lines(self):
+        # 1. diagnostics.sh: stray "other.dme does not exist." must FAIL
+        dm_spec = {
+            "w6a_empty_file_literal.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "other.dme does not exist.\n"
+                    "loading w6a_empty_file_literal.dme\n"
+                    "w6a_empty_file_literal.dme:1:error: '': invalid file\n"
+                    "w6a_empty_file_literal.dmb - 1 error, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, _ = self._run_suite("diagnostics", "compiler/diagnostic/w6a_empty_file_literal", dm_spec)
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_empty_file_literal"), "FAIL")
+
+        # 2. w6a_full_paths_indent: stray line must FAIL
+        dm_spec_fp = {
+            "w6a_full_paths_indent.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "other.dme does not exist.\n"
+                    "loading w6a_full_paths_indent.dme\n"
+                    "/tmp/x/w6a_full_paths_sub/bad_indent.dm:3:error: inconsistent indentation\n"
+                    "/tmp/x/w6a_full_paths_sub/bad_indent.dm:4:error: inconsistent indentation\n"
+                    "w6a_full_paths_indent.dmb - 2 errors, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, _ = self._run_suite("diagnostics", "compiler/diagnostic/w6a_full_paths_indent", dm_spec_fp)
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_full_paths_indent"), "FAIL")
+
+        # 3. compiler_projects.sh w6b_map_removed_var: stray line before Failed to load map file must FAIL
+        dm_map_bad = {
+            "main.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "other.dme does not exist.\n"
+                    "loading main.dme\n"
+                    "m.dmm:1:error: invalid variable name: removed_var\n"
+                    "m.dmm:1:error: expected )\n"
+                    "Failed to load map file rawjunk.\n"
+                    "main.dmb - 2 errors, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, err = self._run_suite("compiler_projects", "compiler/projects/w6b_map_removed_var", dm_map_bad)
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_map_removed_var"), "FAIL")
+
+        # 4. compiler_projects.sh w6b_map_removed_var: legitimate Failed to load map file block PASSES with zero stderr
+        dm_map_ok = {
+            "main.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "loading main.dme\n"
+                    "m.dmm:1:error: invalid variable name: removed_var\n"
+                    "m.dmm:1:error: expected )\n"
+                    "Failed to load map file raw\nmultiline junk.\n"
+                    "main.dmb - 2 errors, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, err = self._run_suite("compiler_projects", "compiler/projects/w6b_map_removed_var", dm_map_ok)
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_map_removed_var"), "PASS")
+
+        # 5. check_compiler_log_lines with allow_map_fail=1: zero awk warnings and rejects mainXdmb summary prefix
+        dm_map_xdmb = {
+            "main.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "loading main.dme\n"
+                    "m.dmm:1:error: invalid variable name: removed_var\n"
+                    "m.dmm:1:error: expected )\n"
+                    "Failed to load map file rawjunk.\n"
+                    "mainXdmb - 2 errors, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, err = self._run_suite("compiler_projects", "compiler/projects/w6b_map_removed_var", dm_map_xdmb)
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_map_removed_var"), "FAIL")
+
+        with tempfile.TemporaryDirectory() as td:
+            bad_log = Path(td) / "bad.log"
+            bad_log.write_text(dm_map_xdmb["main.dme"]["out"], encoding="utf-8")
+            good_log = Path(td) / "good.log"
+            good_log.write_text(dm_map_ok["main.dme"]["out"], encoding="utf-8")
+            p_bad = subprocess.run(
+                [BASH, "-c", f'source {str(ROOT / "isolated/checks.sh")!r}; check_compiler_log_lines {str(bad_log)!r} main "" 1'],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(p_bad.stderr, "")
+            self.assertNotEqual(p_bad.returncode, 0)
+            p_good = subprocess.run(
+                [BASH, "-c", f'source {str(ROOT / "isolated/checks.sh")!r}; check_compiler_log_lines {str(good_log)!r} main "" 1'],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(p_good.stderr, "")
+            self.assertEqual(p_good.returncode, 0)
+
+            # Non-UTF-8 bytes in map-failure excerpt under a UTF-8 locale must emit zero awk stderr
+            utf8_env = dict(os.environ)
+            utf8_env["LC_ALL"] = "C.UTF-8"
+            raw_good = Path(td) / "raw_good.log"
+            raw_good.write_bytes(
+                b"DM compiler version 516.1693\n"
+                b"loading main.dme\n"
+                b"m.dmm:1:error: invalid variable name: removed_var\n"
+                b"m.dmm:1:error: expected )\n"
+                b"Failed to load map file \xff\xfe\x80.\n"
+                b"main.dmb - 2 errors, 0 warnings (0:01)\n"
+            )
+            raw_bad = Path(td) / "raw_bad.log"
+            raw_bad.write_bytes(
+                b"DM compiler version 516.1693\n"
+                b"loading main.dme\n"
+                b"m.dmm:1:error: invalid variable name: removed_var\n"
+                b"m.dmm:1:error: expected )\n"
+                b"Failed to load map file \xff\xfe\x80.\n"
+                b"mainXdmb - 2 errors, 0 warnings (0:01)\n"
+            )
+            p_raw_good = subprocess.run(
+                [BASH, "-c", f'source {str(ROOT / "isolated/checks.sh")!r}; check_compiler_log_lines {str(raw_good)!r} main "" 1'],
+                env=utf8_env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(p_raw_good.stderr, "")
+            self.assertEqual(p_raw_good.returncode, 0)
+            p_raw_bad = subprocess.run(
+                [BASH, "-c", f'source {str(ROOT / "isolated/checks.sh")!r}; check_compiler_log_lines {str(raw_bad)!r} main "" 1'],
+                env=utf8_env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(p_raw_bad.stderr, "")
+            self.assertNotEqual(p_raw_bad.returncode, 0)
+
+    def test_recovery_branches_reject_extra_warning_prefix_count_and_unrelated_error(self):
+        # w6a_lentext_zero_args: extra unrelated warning, prefixed count, extra error -> FAIL; valid -> XPASS
+        cases = [
+            (
+                "w6a_lentext_zero_args",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_lentext_zero_args.dme:2:error: lentext: expected 1 argument\n"
+                    "w6a_lentext_zero_args.dme:2:warning (unused_var): x: unused\n"
+                    "w6a_lentext_zero_args.dmb - 1 error, 1 warning (0:01)\n"
+                ),
+                "FAIL",
+            ),
+            (
+                "w6a_lentext_zero_args",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_lentext_zero_args.dme:2:error: lentext: expected 1 argument\n"
+                    "w6a_lentext_zero_args.dmb - 11 errors, 0 warnings (0:01)\n"
+                ),
+                "FAIL",
+            ),
+            (
+                "w6a_lentext_zero_args",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_lentext_zero_args.dme:2:error: lentext: expected 1 argument\n"
+                    "error: unrelated\n"
+                    "w6a_lentext_zero_args.dmb - 2 errors, 0 warnings (0:01)\n"
+                ),
+                "FAIL",
+            ),
+            (
+                "w6a_lentext_zero_args",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_lentext_zero_args.dme:2:error: lentext: expected 1 argument\n"
+                    "w6a_lentext_zero_args.dme:2:warning (new_name): lentext: lentext is being phased out; replace with length\n"
+                    "w6a_lentext_zero_args.dmb - 1 error, 1 warning (0:01)\n"
+                ),
+                "XPASS",
+            ),
+            (
+                "w6a_set_indented_mid_proc",
+                0,
+                {"w6a_set_indented_mid_proc.dmb": "DMB"},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_set_indented_mid_proc.dme:3:warning (set): misplaced set\n"
+                    "w6a_set_indented_mid_proc.dme:4:warning (unused_var): extra\n"
+                    "saving w6a_set_indented_mid_proc.dmb\n"
+                    "w6a_set_indented_mid_proc.dmb - 0 errors, 2 warnings (0:01)\n"
+                ),
+                "FAIL",
+            ),
+            (
+                "w6a_set_indented_mid_proc",
+                0,
+                {"w6a_set_indented_mid_proc.dmb": "DMB"},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_set_indented_mid_proc.dme:3:warning (set): misplaced set\n"
+                    "saving w6a_set_indented_mid_proc.dmb\n"
+                    "w6a_set_indented_mid_proc.dmb - 0 errors, 1 warning (0:01)\n"
+                ),
+                "XPASS",
+            ),
+            (
+                "w6a_abs_label_proc_style",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_abs_label_proc_style.dme:4:error: bad label\n"
+                    "w6a_abs_label_proc_style.dme:5:warning (no_effect): extra\n"
+                    "w6a_abs_label_proc_style.dmb - 1 error, 1 warning (0:01)\n"
+                ),
+                "FAIL",
+            ),
+            (
+                "w6a_abs_label_proc_style",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_abs_label_proc_style.dme:4:error: bad label\n"
+                    "w6a_abs_label_proc_style.dme:2:warning (unused_var): v: variable defined but not used\n"
+                    "w6a_abs_label_proc_style.dmb - 1 error, 1 warning (0:01)\n"
+                ),
+                "XPASS",
+            ),
+            (
+                "w6a_goto_typepath",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_goto_typepath.dme:2:error: invalid goto\n"
+                    "error: unrelated\n"
+                    "w6a_goto_typepath.dmb - 2 errors, 0 warnings (0:01)\n"
+                ),
+                "FAIL",
+            ),
+            (
+                "w6a_goto_typepath",
+                255,
+                {},
+                (
+                    "DM compiler version 516.1693\n"
+                    "w6a_goto_typepath.dme:2:error: invalid goto\n"
+                    "w6a_goto_typepath.dmb - 1 error, 0 warnings (0:01)\n"
+                ),
+                "XPASS",
+            ),
+        ]
+        for fixture, rc, files, out_txt, expected in cases:
+            with self.subTest(fixture=fixture, expected=expected):
+                dm_spec = {f"{fixture}.dme": {"rc": rc, "write_files": files, "out": out_txt}}
+                _, out, _ = self._run_suite("diagnostics", f"compiler/diagnostic/{fixture}", dm_spec)
+                self.assertEqual(self._case_status(out, f"compiler/diagnostic/{fixture}"), expected)
+
+    def test_keyword_type_path_rejection_strictness(self):
+        # 1. Extra unrelated error with 2 errors summary -> FAIL
+        bad_two = {
+            "p.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "p.dme:3:error: /obj/global: invalid type\n"
+                    "p.dme:99:error: unrelated\n"
+                    "p.dmb - 2 errors, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/keyword_type_path_unsafe_calls", bad_two)
+        self.assertEqual(self._case_status(out, "compiler/projects/keyword_type_path_unsafe_calls"), "FAIL")
+
+        # 2. Two error lines with 1 error summary -> FAIL
+        bad_mismatch = {
+            "p.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "p.dme:3:error: /obj/global: invalid type\n"
+                    "p.dme:99:error: unrelated\n"
+                    "p.dmb - 1 error, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/keyword_type_path_unsafe_calls", bad_mismatch)
+        self.assertEqual(self._case_status(out, "compiler/projects/keyword_type_path_unsafe_calls"), "FAIL")
+
+        # 3. 11 errors summary -> FAIL
+        bad_eleven = {
+            "p.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "p.dme:3:error: /obj/global: invalid type\n"
+                    "p.dmb - 11 errors, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/keyword_type_path_unsafe_calls", bad_eleven)
+        self.assertEqual(self._case_status(out, "compiler/projects/keyword_type_path_unsafe_calls"), "FAIL")
+
+        # 4. global_counter: undefined var -> FAIL
+        bad_undef = {
+            "p.dme": {
+                "rc": 255,
+                "out": (
+                    "DM compiler version 516.1693\n"
+                    "p.dme:3:error: global_counter: undefined var\n"
+                    "p.dmb - 1 error, 0 warnings (0:01)\n"
+                ),
+            }
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/keyword_type_path_unsafe_calls", bad_undef)
+        self.assertEqual(self._case_status(out, "compiler/projects/keyword_type_path_unsafe_calls"), "FAIL")
+
+        # 5. Valid 1-error keyword rejection on all 6 shapes -> PASS
+        steps = [
+            {"rc": 255, "out": "DM compiler version 516.1693\np.dme:3:error: /obj/global: invalid type\np.dmb - 1 error, 0 warnings (0:01)\n"},
+            {"rc": 255, "out": "DM compiler version 516.1693\np.dme:3:error: /obj/global: invalid type\np.dmb - 1 error, 0 warnings (0:01)\n"},
+            {"rc": 255, "out": "DM compiler version 516.1693\np.dme:1:error: /obj/global: invalid type\np.dmb - 1 error, 0 warnings (0:01)\n"},
+            {"rc": 255, "out": "DM compiler version 516.1693\np.dme:3:error: /obj/static: invalid type\np.dmb - 1 error, 0 warnings (0:01)\n"},
+            {"rc": 255, "out": "DM compiler version 516.1693\np.dme:3:error: /obj/static: invalid type\np.dmb - 1 error, 0 warnings (0:01)\n"},
+            {"rc": 255, "out": "DM compiler version 516.1693\np.dme:1:error: /obj/static: invalid type\np.dmb - 1 error, 0 warnings (0:01)\n"},
+        ]
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/keyword_type_path_unsafe_calls", {"steps": steps})
+        self.assertEqual(self._case_status(out, "compiler/projects/keyword_type_path_unsafe_calls"), "PASS")
+
+    def test_xml_strict_structure_and_guards(self):
+        valid_w6a_xml = (
+            "loading w6a_xml_list_override.dme\n"
+            '<?xml version="1.0" encoding="utf-8" ?>\n'
+            "<dm><object>datum"
+            "<object>xl_fresh<var>items<val><list>list"
+            '<item>/atom</item><item>/atom/movable</item><item>"honk"<val>2</val></item><item>list</item>'
+            "</list></val></var></object>"
+            "<object>xl_base<var>items<val><list>list</list></val></var>"
+            '<object>sub<var>items<val>/atom/atom/movable"honk"2</val></var></object>'
+            "</object></object></dm>\n"
+        )
+        # Valid control -> XFAIL
+        _, out, err = self._run_suite(
+            "diagnostics",
+            "compiler/diagnostic/w6a_xml_list_override",
+            {"w6a_xml_list_override.dme": {"rc": 0, "out": valid_w6a_xml}},
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_xml_list_override"), "XFAIL")
+
+        # Empty <dm/> and <dm></dm> -> clean FAIL without traceback
+        for empty_xml in ("loading w6a_xml_list_override.dme\n<dm/>\n", "loading w6a_xml_list_override.dme\n<dm></dm>\n"):
+            _, out, err = self._run_suite(
+                "diagnostics",
+                "compiler/diagnostic/w6a_xml_list_override",
+                {"w6a_xml_list_override.dme": {"rc": 0, "out": empty_xml}},
+            )
+            self.assertEqual(err, "")
+            self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_xml_list_override"), "FAIL")
+
+        # Duplicate <val>wrong</val>, malformed loading line, <item>BAD<list/></item> -> FAIL
+        mutants = [
+            valid_w6a_xml.replace('</val></var></object></object></object>', '</val><val>wrong</val></var></object></object></object>'),
+            "loading foo.dme:99:error: unrelated\n" + valid_w6a_xml,
+            valid_w6a_xml.replace("<item>list</item>", "<item>BAD<list/></item>"),
+        ]
+        for bad_xml in mutants:
+            _, out, err = self._run_suite(
+                "diagnostics",
+                "compiler/diagnostic/w6a_xml_list_override",
+                {"w6a_xml_list_override.dme": {"rc": 0, "out": bad_xml}},
+            )
+            self.assertEqual(err, "")
+            self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_xml_list_override"), "FAIL")
+
+        # xml_list_override: <val>"override_one""override_two"<junk/></val>, duplicate <val>, bad loading -> FAIL
+        valid_ovr = (
+            "loading xml_ovr.dme\n"
+            '<?xml version="1.0" encoding="utf-8" ?>\n'
+            "<dm><object>datum<object>x_parent"
+            '<var>ordered<val><list>list<item>"first"</item><item>"second"</item></list></val></var>'
+            '<object>child<var>ordered<val>"override_one""override_two"</val></var></object>'
+            "</object></object></dm>\n"
+        )
+        _, out, _ = self._run_suite(
+            "compiler_projects",
+            "compiler/projects/xml_list_override",
+            {"xml_ovr.dme": {"rc": 0, "out": valid_ovr}},
+        )
+        self.assertEqual(self._case_status(out, "compiler/projects/xml_list_override"), "XFAIL")
+
+        for bad_ovr in (
+            valid_ovr.replace('"override_one""override_two"', '"override_one""override_two"<junk/>'),
+            valid_ovr.replace('"override_one""override_two"</val>', '"override_one""override_two"</val><val>wrong</val>'),
+            "loading foo.dme:99:error: unrelated\n" + valid_ovr,
+            "loading xml_ovr.dme\n<dm></dm>\n",
+        ):
+            _, out, err = self._run_suite(
+                "compiler_projects",
+                "compiler/projects/xml_list_override",
+                {"xml_ovr.dme": {"rc": 0, "out": bad_ovr}},
+            )
+            self.assertEqual(err, "")
+            self.assertEqual(self._case_status(out, "compiler/projects/xml_list_override"), "FAIL")
+
+    def test_log_merge_newline_boundary_and_slashed_comment_marker(self):
+        # 1. Missing trailing newline before naptime.log BUG:/runtime error:/OUT=wrong must FAIL
+        dm_clean = {
+            "main.dme": {
+                "rc": 0,
+                "write_files": {"main.dmb": "DMB"},
+                "out": "DM compiler version 516.1693\nloading main.dme\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n",
+            }
+        }
+        for log_payload in ("BUG: hidden\n", "runtime error: hidden\n", "W6B_SPACE_TAB s=WRONG\n"):
+            dd_spec = {
+                "rc": 0,
+                "stdout_bytes": "W6B_SPACE_TAB s=ABC",  # no trailing newline!
+                "write_files": {"naptime.log": log_payload},
+            }
+            _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_extra_space_tab", dm_clean, dd_spec)
+            self.assertEqual(self._case_status(out, "compiler/projects/w6b_extra_space_tab"), "FAIL")
+
+        # 2. Valid control without trailing newline -> PASS
+        dd_ok = {"rc": 0, "stdout_bytes": "W6B_SPACE_TAB s=ABC"}
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_extra_space_tab", dm_clean, dd_ok)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_extra_space_tab"), "PASS")
+
+        # 3. Slashed-comment recovery: extra "W6B_AFTER_OK wrong" must FAIL; exact single line -> XPASS
+        dd_dup = {"rc": 0, "stdout_bytes": "W6B_AFTER_OK\nW6B_AFTER_OK wrong\n"}
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_slashed_block_close", dm_clean, dd_dup)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_slashed_block_close"), "FAIL")
+
+        dd_exact = {"rc": 0, "stdout_bytes": "W6B_AFTER_OK\n"}
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_slashed_block_close", dm_clean, dd_exact)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_slashed_block_close"), "XPASS")
+
+        # 4. Timezone log merge newline boundary: BUG:/runtime error: on line 1 of naptime.log must abort with exit 2
+        dm_tz = {
+            "isolated/timezone.dme": {
+                "rc": 0,
+                "write_files": {"isolated/timezone.dmb": "DMB"},
+                "out": "DM compiler version 516.1693\n",
+            }
+        }
+        for tz_diag in ("BUG: hidden tz error\n", "runtime error: hidden tz error\n"):
+            dd_tz = {
+                "rc": 0,
+                "stdout_bytes": "no-newline-banner",
+                "write_files": {"naptime.log": tz_diag, "tz_probe_out.txt": "0\n"},
+            }
+            rc, _, err = self._run_suite("timezone", "", dm_tz, dd_tz)
+            self.assertEqual(rc, 2)
+            self.assertIn("unexpected daemon diagnostic", err)
+
+        # 5. Timezone raw output file validation: embedded NUL or multiline junk must abort with exit 2
+        for bad_raw, want_err in (
+            ("0\x00\n", "embedded NUL byte"),
+            ("0\n1\n", "multiple lines"),
+            ("0\njunk\n", "multiple lines"),
+            ("0\n1", "trailing text after newline"),
+        ):
+            dd_tz_bad = {
+                "rc": 0,
+                "stdout_bytes": "ok\n",
+                "write_files": {"tz_probe_out.txt": bad_raw},
+            }
+            rc, _, err = self._run_suite("timezone", "", dm_tz, dd_tz_bad)
+            self.assertEqual(rc, 2)
+            self.assertIn(want_err, err)
+
+    def test_lock_tests_filename_artifact_readiness_and_skin_recovery(self):
+        # 1. w6b_locked_new_dmi: notmain.rsc -> FAIL
+        dm_dmi_notmain = {
+            "steps": [
+                {"rc": 0, "write_files": {"main.dmb": "INIT_DMB", "main.rsc": "base.dmi"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 255, "out": "DM compiler version 516.1693\nBUG: The file notmain.rsc is locked up!\nmain.dme:14:error: 'pie.dmi': cannot find file\nmain.dmb - 1 error, 0 warnings (0:01)\n"},
+            ]
+        }
+        dd_dmi = {"rc": 0, "wait_finished": True, "ready_bytes": "32\n"}
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_new_dmi", dm_dmi_notmain, dd_dmi)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_new_dmi"), "FAIL")
+
+        # 2. w6b_locked_new_dmi: readiness "3\n2" -> ERROR
+        dd_dmi_nl = {"rc": 0, "wait_finished": True, "ready_bytes": "3\n2\n"}
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_new_dmi", dm_dmi_notmain, dd_dmi_nl)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_new_dmi"), "ERROR")
+
+        # 3. w6b_locked_new_dmi: locked step overwrites main.dmb -> FAIL
+        dm_dmi_overwrite = {
+            "steps": [
+                {"rc": 0, "write_files": {"main.dmb": "INIT_DMB", "main.rsc": "base.dmi"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 255, "write_files": {"main.dmb": "REPLACED_DMB"}, "out": "DM compiler version 516.1693\nBUG: The file main.rsc is locked up!\nmain.dme:14:error: 'pie.dmi': cannot find file\nmain.dmb - 1 error, 0 warnings (0:01)\n"},
+            ]
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_new_dmi", dm_dmi_overwrite, dd_dmi)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_new_dmi"), "FAIL")
+
+        # 4. w6b_locked_new_dmi: valid control -> PASS
+        dm_dmi_ok = {
+            "steps": [
+                {"rc": 0, "write_files": {"main.dmb": "INIT_DMB", "main.rsc": "base.dmi"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 255, "out": "DM compiler version 516.1693\nBUG: The file main.rsc is locked up!\nmain.dme:14:error: 'pie.dmi': cannot find file\nmain.dmb - 1 error, 0 warnings (0:01)\n"},
+                {"rc": 0, "write_files": {"main.dmb": "NEW_DMB", "main.rsc": "base.dmi pie.dmi"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 255, "out": "DM compiler version 516.1693\nctrl.dme:2:error: 'missing_pie.dmi': cannot find file\nctrl.dmb - 1 error, 0 warnings (0:01)\n"},
+            ]
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_new_dmi", dm_dmi_ok, dd_dmi)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_new_dmi"), "PASS")
+
+        # 5. w6b_locked_skin: claiming saving main.dmb without replacing main.dmb -> FAIL
+        dd_skin = {"rc": 0, "wait_finished": True, "ready_bytes": "ok\n"}
+        dm_skin_no_replace = {
+            "steps": [
+                {"rc": 0, "write_files": {"main.dmb": "INIT_DMB", "main.rsc": "640x480"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 0, "out": "DM compiler version 516.1693\nBUG: The file main.rsc is locked up!\nskin.dmf: cannot find file\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 0, "write_files": {"main.dmb": "NEW_DMB", "main.rsc": "800x600"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+            ]
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_skin", dm_skin_no_replace, dd_skin)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_skin"), "FAIL")
+
+        # 6. w6b_locked_skin: recovery with extra unrelated error -> FAIL
+        dm_skin_extra_err = {
+            "steps": [
+                {"rc": 0, "write_files": {"main.dmb": "INIT_DMB", "main.rsc": "640x480"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 255, "out": "DM compiler version 516.1693\nBUG: The file main.rsc is locked up!\nskin.dmf: cannot find file\nerror: unrelated\nmain.dmb - 2 errors, 0 warnings (0:01)\n"},
+                {"rc": 0, "write_files": {"main.dmb": "NEW_DMB", "main.rsc": "800x600"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+            ]
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_skin", dm_skin_extra_err, dd_skin)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_skin"), "FAIL")
+
+        # 7. w6b_locked_skin: valid XFAIL (replaced DMB) and valid XPASS (unchanged DMB, single error)
+        dm_skin_xfail = {
+            "steps": [
+                {"rc": 0, "write_files": {"main.dmb": "INIT_DMB", "main.rsc": "640x480"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 0, "write_files": {"main.dmb": "LOCKED_DMB"}, "out": "DM compiler version 516.1693\nBUG: The file main.rsc is locked up!\nskin.dmf: cannot find file\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 0, "write_files": {"main.dmb": "NEW_DMB", "main.rsc": "800x600"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+            ]
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_skin", dm_skin_xfail, dd_skin)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_skin"), "XFAIL")
+
+        dm_skin_xpass = {
+            "steps": [
+                {"rc": 0, "write_files": {"main.dmb": "INIT_DMB", "main.rsc": "640x480"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+                {"rc": 255, "out": "DM compiler version 516.1693\nBUG: The file main.rsc is locked up!\nskin.dmf: cannot find file\nmain.dmb - 1 error, 0 warnings (0:01)\n"},
+                {"rc": 0, "write_files": {"main.dmb": "NEW_DMB", "main.rsc": "800x600"}, "out": "DM compiler version 516.1693\nsaving main.dmb\nmain.dmb - 0 errors, 0 warnings (0:01)\n"},
+            ]
+        }
+        _, out, _ = self._run_suite("compiler_projects", "compiler/projects/w6b_locked_skin", dm_skin_xpass, dd_skin)
+        self.assertEqual(self._case_status(out, "compiler/projects/w6b_locked_skin"), "XPASS")
+
+    def test_mixed_eol_new_empty_parent_scoped_to_1638(self):
+        warn_1638 = (
+            "DM compiler version 515.1638\n"
+            "loading w6a_mixed_eol_new.dme\n"
+            "w6a_mixed_eol_new.dme:7:warning (empty_parent): ..: ..() calls an empty parent proc\n"
+            "saving w6a_mixed_eol_new.dmb\n"
+            "w6a_mixed_eol_new.dmb - 0 errors, 1 warning (0:01)\n"
+        )
+        _, out, err = self._run_suite(
+            "diagnostics",
+            "compiler/diagnostic/w6a_mixed_eol_new",
+            {"w6a_mixed_eol_new.dme": {"rc": 0, "write_files": {"w6a_mixed_eol_new.dmb": "DMB"}, "out": warn_1638}},
+            build="515.1638",
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_mixed_eol_new"), "PASS")
+
+        # Same empty_parent warning must FAIL on non-1638 builds
+        _, out, err = self._run_suite(
+            "diagnostics",
+            "compiler/diagnostic/w6a_mixed_eol_new",
+            {"w6a_mixed_eol_new.dme": {"rc": 0, "write_files": {"w6a_mixed_eol_new.dmb": "DMB"}, "out": warn_1638.replace("515.1638", "516.1693")}},
+            build="516.1693",
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_mixed_eol_new"), "FAIL")
+
+        # Unrelated warning on 515.1638 must also FAIL
+        other_warn = warn_1638.replace("warning (empty_parent): ..: ..() calls an empty parent proc", "warning (unused_var): x: unused")
+        _, out, err = self._run_suite(
+            "diagnostics",
+            "compiler/diagnostic/w6a_mixed_eol_new",
+            {"w6a_mixed_eol_new.dme": {"rc": 0, "write_files": {"w6a_mixed_eol_new.dmb": "DMB"}, "out": other_warn}},
+            build="515.1638",
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/w6a_mixed_eol_new"), "FAIL")
+
+
+if __name__ == "__main__":
+    unittest.main()

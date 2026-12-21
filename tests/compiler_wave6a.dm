@@ -416,9 +416,8 @@ var/const/w6a_rep_z = 15
     catch(var/exception/e)
         caught = 1
         err_msg = trimtext(e.name)
-    var/expected_err = findtext(err_msg, "undefined variable") > 0 && findtext(err_msg, "only_on_one") > 0
     CHECK_EQ(caught, 1)
-    CHECK_EQ(expected_err, 1)
+    CHECK_EQ(err_msg, "undefined variable /datum/var/only_on_one")
     CHECK_EQ(got, "unset")
     var/datum/w6a_one_field/valid = /datum/w6a_one_field
     CHECK_EQ(initial(valid.only_on_one), 1)

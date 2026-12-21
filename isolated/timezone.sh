@@ -56,9 +56,11 @@ if [[ $params != *list=1* ]]; then
             fi
             cp tz_probe.log tz_probe.merged
             if [[ -s naptime.log ]]; then
+                printf '\n' >> tz_probe.merged
                 cat naptime.log >> tz_probe.merged
             fi
             if [[ -s isolated/naptime.log ]] && { [[ ! -e naptime.log ]] || [[ ! naptime.log -ef isolated/naptime.log ]]; }; then
+                printf '\n' >> tz_probe.merged
                 cat isolated/naptime.log >> tz_probe.merged
             fi
             tr -d '\r' < tz_probe.merged | sed -E '/^The BYOND hub reports that port [0-9]+ is not reachable\.$/d' > tz_probe.out
