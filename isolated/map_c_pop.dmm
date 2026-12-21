@@ -1,0 +1,9 @@
+"a" = (/obj/mc_pop_item{testvar = "mapped_a"},/turf/mc_pop_turf,/area)
+"b" = (/obj/mc_pop_item{testvar = "mapped_b"},/turf/mc_pop_turf,/area)
+"c" = (/obj/mc_pop_item{testvar = "mapped_c"},/turf/mc_pop_turf,/area)
+
+(1,1,1) = {"
+aba
+bcb
+cab
+"}

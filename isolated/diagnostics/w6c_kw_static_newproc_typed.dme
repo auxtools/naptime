@@ -1,0 +1,7 @@
+/obj/static
+	proc/mine()
+		return src
+/proc/w6c_call_kw_s()
+	var/obj/static/a = new
+	var/obj/static/b = new
+	return "[a.mine() == a]|[b.mine() == b]|[a.mine() != b]"

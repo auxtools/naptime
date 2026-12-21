@@ -1,0 +1,9 @@
+"a" = (/turf/mc_iso_lower{pixel_z = 32},/turf/mc_iso_top{pixel_z = 8},/area)
+"b" = (/turf/mc_iso_lower{pixel_z = 32},/area)
+"c" = (/turf/mc_iso_lower,/turf/mc_iso_top{pixel_z = 16},/area)
+"d" = (/turf/mc_iso_lower{pixel_z = 4},/turf/mc_iso_top{pixel_z = 16},/area)
+"e" = (/turf/mc_iso_lower{pixel_z = 4},/area)
+
+(1,1,1) = {"
+abcde
+"}

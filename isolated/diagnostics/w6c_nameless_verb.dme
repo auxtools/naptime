@@ -1,0 +1,4 @@
+/client/verb(test as text)
+	return 1
+/client/verb/named_v()
+	return 2

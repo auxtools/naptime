@@ -1,0 +1,4 @@
+/mob/verb/check_set_flat()
+	var/flag = 1
+	set name = "late_flat"
+	return flag

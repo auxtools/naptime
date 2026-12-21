@@ -1,0 +1,8 @@
+/obj/proc/self_ref()
+	return null
+/obj/global
+	self_ref()
+		return src
+/obj/global/sub
+	self_ref()
+		return src

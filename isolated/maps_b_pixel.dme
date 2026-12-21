@@ -1,0 +1,746 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 10
+    maxy = 8
+    maxz = 2
+    turf = /turf/mode_floor
+    movement_mode = PIXEL_MOVEMENT_MODE
+
+/proc/known_failures(id)
+    if(id == "modes/pixel/enclosed_goal_stays")
+        return list(\
+            "get_step_to(m, goal, 0) expected null got /turf/mode_floor(3,5,1)",\
+            "step_to(m, goal, 0) expected 0 got 1",\
+            "m.loc expected /turf/mode_floor(2,5,1) got /turf/mode_floor(3,5,1)",\
+            "m.loc expected /turf/mode_floor(2,5,1) got /turf/mode_floor(5,5,1)")
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/pixel/fractional_long_move", /proc/test_mbp_fractional_long_move, 2392537)
+    test("modes/pixel/arglist_move_forward", /proc/test_mbp_arglist_move_forward, 2244866)
+    test("modes/pixel/large_move_delegate", /proc/test_mbp_large_move_delegate, 1774978)
+    test("modes/pixel/override_explicit_parent", /proc/test_mbp_override_explicit_parent, 2185731)
+    test("modes/pixel/narrow_diagonal_gap", /proc/test_mbp_narrow_diagonal_gap, 2382531)
+    test("modes/pixel/inset_bounds_96", /proc/test_mbp_inset_bounds_96, 1960294)
+    test("modes/pixel/custom_bounds_vertical", /proc/test_mbp_custom_bounds_vertical, 118019)
+    test("modes/pixel/gate_96_uncross_exit", /proc/test_mbp_gate_96_uncross_exit, 1425668)
+    test("modes/pixel/push_ball_goal_events", /proc/test_mbp_push_ball_goal_events, 1386433)
+    test("modes/pixel/bump_relocate_persist", /proc/test_mbp_bump_relocate_persist, 118170)
+    test("modes/pixel/custom_step_path_start", /proc/test_mbp_custom_step_path_start, 118285)
+    test("modes/pixel/enclosed_goal_stays", /proc/test_mbp_enclosed_goal_stays, 1288063)
+    test("movement/path/dense_goal_approach", /proc/test_mbp_dense_goal_approach, 120101)
+    finish()
+    del(world)
+
+/obj/mbp_arglist_mover
+    density = 1
+
+    Move(atom/newloc, dir = 0, step_x = 0, step_y = 0)
+        var/list/saved = args.Copy()
+        return ..(arglist(saved))
+
+/obj/mbp_explicit_mover
+    density = 1
+
+    Move(atom/newloc, dir = 0, step_x = 0, step_y = 0)
+        return ..(newloc, dir, step_x, step_y)
+
+/obj/mbp_delegate_mover
+    density = 1
+    var/atom/last_newloc
+    var/last_sx = 0
+    var/last_sy = 0
+    var/last_req_dx = 0
+    var/last_req_dy = 0
+    var/move_calls = 0
+
+    Move(atom/newloc, dir = 0, step_x = 0, step_y = 0)
+        move_calls++
+        last_newloc = newloc
+        last_sx = step_x
+        last_sy = step_y
+        if(isturf(loc) && isturf(newloc))
+            last_req_dx = ((newloc.x - 1) * 32 + step_x) - ((x - 1) * 32 + src.step_x)
+            last_req_dy = ((newloc.y - 1) * 32 + step_y) - ((y - 1) * 32 + src.step_y)
+        return ..()
+
+/obj/mbp_override_explicit
+    Move(gx, gy, gz = 1, ndir = 0)
+        if(isnum(gx) && isnum(gy))
+            var/turf/target = locate(round(gx / 32) + 1, round(gy / 32) + 1, gz)
+            var/sx = gx % 32
+            var/sy = gy % 32
+            return ..(target, ndir, sx, sy)
+        return ..()
+
+/obj/mbp_override_reassign
+    Move(gx, gy, gz = 1, ndir = 0)
+        if(isnum(gx) && isnum(gy))
+            var/turf/target = locate(round(gx / 32) + 1, round(gy / 32) + 1, gz)
+            var/sx = gx % 32
+            var/sy = gy % 32
+            gx = target
+            gy = ndir
+            gz = sx
+            ndir = sy
+            return ..()
+        return ..()
+
+/obj/mbp_inset96
+    density = 1
+
+    New(loc)
+        var/icon/ic = icon('grid.gif')
+        ic.Scale(96, 96)
+        icon = ic
+        bounds = "25,25 to 72,72"
+        ..()
+
+/obj/mbp_event_gate
+    density = 0
+    var/allow_uncross = 1
+    var/cross_cnt = 0
+    var/crossed_cnt = 0
+    var/uncross_cnt = 0
+    var/uncrossed_cnt = 0
+    var/list/entrants
+
+    Cross(atom/movable/o)
+        cross_cnt++
+        return 1
+
+    Crossed(atom/movable/o)
+        crossed_cnt++
+        if(entrants)
+            entrants += "in:[o.tag]"
+        ..()
+
+    Uncross(atom/movable/o)
+        uncross_cnt++
+        return allow_uncross
+
+    Uncrossed(atom/movable/o)
+        uncrossed_cnt++
+        if(entrants)
+            entrants += "out:[o.tag]"
+        ..()
+
+/mob/mbp_pusher
+    density = 1
+    bound_x = 8
+    bound_y = 8
+    bound_width = 16
+    bound_height = 16
+    var/push_step = 2
+
+    Bump(atom/obstacle)
+        if(istype(obstacle, /obj/mbp_ball))
+            step(obstacle, EAST, push_step)
+        ..()
+
+/obj/mbp_ball
+    density = 1
+    bound_x = 8
+    bound_y = 8
+    bound_width = 16
+    bound_height = 16
+
+/obj/mbp_teleport_bumper
+    density = 1
+    var/do_teleport = 1
+    var/atom/hit
+
+    Bump(atom/obstacle)
+        hit = obstacle
+        if(do_teleport)
+            loc = locate(1, 1, 1)
+            step_x = 0
+            step_y = 0
+        ..()
+
+/proc/test_mbp_fractional_long_move()
+    var/obj/o = new(locate(2, 2, 1))
+    o.bound_width = 8
+    o.bound_height = 8
+    o.step_size = 4
+    try
+        var/expect_x = 32
+        var/expect_y = 32
+        for(var/i in 1 to 5)
+            expect_x += 9.5
+            expect_y += 4.25
+            CHECK_EQ(!!o.Move(o.loc, NORTHEAST, o.step_x + 9.5, o.step_y + 4.25), 1)
+            CHECK_EQ((o.x - 1) * 32 + o.step_x, expect_x)
+            CHECK_EQ((o.y - 1) * 32 + o.step_y, expect_y)
+        for(var/i in 1 to 5)
+            expect_x -= 9.5
+            expect_y -= 4.25
+            CHECK_EQ(!!o.Move(o.loc, SOUTHWEST, o.step_x - 9.5, o.step_y - 4.25), 1)
+            CHECK_EQ((o.x - 1) * 32 + o.step_x, expect_x)
+            CHECK_EQ((o.y - 1) * 32 + o.step_y, expect_y)
+    catch(var/e)
+        del o
+        throw e
+    del o
+
+/proc/test_mbp_arglist_move_forward()
+    var/obj/mbp_arglist_mover/a = new(locate(2, 2, 1))
+    var/obj/mbp_explicit_mover/b = new(locate(2, 4, 1))
+    a.step_size = 10
+    b.step_size = 10
+    try
+        CHECK_EQ(!!step(a, EAST, 10), 1)
+        CHECK_EQ(!!step(b, EAST, 10), 1)
+        CHECK_EQ(a.loc, locate(2, 2, 1))
+        CHECK_EQ(b.loc, locate(2, 4, 1))
+        CHECK_EQ(a.step_x, 10)
+        CHECK_EQ(b.step_x, 10)
+        CHECK_EQ(a.step_y, 0)
+        CHECK_EQ(b.step_y, 0)
+        a.bound_width = 64
+        b.bound_width = 64
+        CHECK_EQ(!!step(a, EAST, 24), 1)
+        CHECK_EQ(!!step(b, EAST, 24), 1)
+        CHECK_EQ(a.loc, locate(3, 2, 1))
+        CHECK_EQ(b.loc, locate(3, 4, 1))
+        CHECK_EQ(a.step_x, 2)
+        CHECK_EQ(b.step_x, 2)
+        CHECK_EQ(a.step_y, 0)
+        CHECK_EQ(b.step_y, 0)
+        CHECK_EQ(a.locs.len, b.locs.len)
+    catch(var/e)
+        del a
+        del b
+        throw e
+    del a
+    del b
+
+/proc/test_mbp_large_move_delegate()
+    var/obj/mbp_delegate_mover/big = new(locate(2, 3, 1))
+    var/obj/mbp_delegate_mover/norm = new(locate(2, 5, 1))
+    big.bound_width = 64
+    big.bound_height = 64
+    try
+        var/x0 = 32 * (big.x - 1) + big.step_x
+        var/y0 = 32 * (big.y - 1) + big.step_y
+        CHECK_EQ(step(big, EAST, 32), 1)
+        CHECK_EQ(big.move_calls, 1)
+        CHECK_EQ(isturf(big.last_newloc), 1)
+        CHECK_EQ((big.last_newloc.x - 1) * 32 + big.last_sx - x0, 32)
+        CHECK_EQ((big.last_newloc.y - 1) * 32 + big.last_sy - y0, 0)
+        CHECK_EQ(big.last_req_dx, 32)
+        CHECK_EQ(big.last_req_dy, 0)
+        CHECK_EQ(32 * (big.x - 1) + big.step_x - x0, 32)
+        CHECK_EQ(32 * (big.y - 1) + big.step_y - y0, 0)
+
+        // 1px step and 32x32 control
+        CHECK_EQ(step(big, EAST, 1), 1)
+        CHECK_EQ(big.move_calls, 2)
+        CHECK_EQ(big.last_req_dx, 1)
+        CHECK_EQ(big.last_req_dy, 0)
+        CHECK_EQ(32 * (big.x - 1) + big.step_x - x0, 33)
+        CHECK_EQ(32 * (big.y - 1) + big.step_y - y0, 0)
+
+        var/nx0 = 32 * (norm.x - 1) + norm.step_x
+        var/ny0 = 32 * (norm.y - 1) + norm.step_y
+        CHECK_EQ(step(norm, EAST, 32), 1)
+        CHECK_EQ(norm.move_calls, 1)
+        CHECK_EQ(norm.last_req_dx, 32)
+        CHECK_EQ(norm.last_req_dy, 0)
+        CHECK_EQ(32 * (norm.x - 1) + norm.step_x - nx0, 32)
+        CHECK_EQ(32 * (norm.y - 1) + norm.step_y - ny0, 0)
+    catch(var/e)
+        del big
+        del norm
+        throw e
+    del big
+    del norm
+
+/proc/test_mbp_override_explicit_parent()
+    var/obj/mbp_override_explicit/a = new(locate(3, 3, 1))
+    var/obj/mbp_override_reassign/b = new(locate(3, 5, 1))
+    try
+        // Supply numeric pixel coordinates (turf 4,3 + (5,7) and turf 4,5 + (5,7))
+        var/ra = a.Move(3 * 32 + 5, 2 * 32 + 7, 1, EAST)
+        var/rb = b.Move(3 * 32 + 5, 4 * 32 + 7, 1, EAST)
+        CHECK_EQ(!!ra, 1)
+        CHECK_EQ(!!rb, 1)
+        CHECK_EQ(a.loc, locate(4, 3, 1))
+        CHECK_EQ(b.loc, locate(4, 5, 1))
+        CHECK_EQ(a.dir, EAST)
+        CHECK_EQ(b.dir, EAST)
+        CHECK_EQ(a.step_x, 5)
+        CHECK_EQ(b.step_x, 5)
+        CHECK_EQ(a.step_y, 7)
+        CHECK_EQ(b.step_y, 7)
+    catch(var/e)
+        del a
+        del b
+        throw e
+    del a
+    del b
+
+/proc/test_mbp_narrow_diagonal_gap()
+    // Mover 16x16 approaching southwest into a 15px vertical gap between two dense obstacles
+    // Target (4,4) step=(16,16) is directly reachable by a 16px SOUTHWEST diagonal when the gap opens.
+    var/turf/mode_floor/t_dest = locate(4, 4, 1)
+    var/list/t_events = list()
+    var/obj/mode_mover/m = new(locate(5, 5, 1))
+    m.bound_width = 16
+    m.bound_height = 16
+    m.bumps = list()
+    var/obj/top_obs = new(locate(4, 5, 1))
+    top_obs.density = 1
+    top_obs.bound_width = 16
+    top_obs.bound_height = 16
+    top_obs.step_x = 16
+    top_obs.step_y = 0
+    var/obj/bot_obs = new(locate(4, 4, 1))
+    bot_obs.density = 1
+    bot_obs.bound_width = 16
+    bot_obs.bound_height = 16
+    bot_obs.step_x = 16
+    bot_obs.step_y = 1 // 15px gap between y=17..32
+    var/obj/mbp_event_gate/beyond = new(t_dest)
+    beyond.bound_width = 16
+    beyond.bound_height = 16
+    beyond.step_x = 16
+    beyond.step_y = 16
+    try
+        mode_reset_turf(t_dest)
+        t_dest.events = t_events
+        t_events.Cut()
+        var/r_narrow = m.Move(m.loc, SOUTHWEST, m.step_x - 16, m.step_y - 16)
+        CHECK_EQ(!!r_narrow, 0)
+        CHECK_EQ(m.loc, locate(5, 5, 1))
+        CHECK_EQ(m.step_x, 0)
+        CHECK_EQ(m.step_y, 0)
+        CHECK_EQ(bounds_dist(m, top_obs) >= 0, 1)
+        CHECK_EQ(bounds_dist(m, bot_obs) >= 0, 1)
+        CHECK_EQ(m.bumps.len, 1)
+        CHECK_EQ(m.bumps.len >= 1 ? m.bumps[1] : null, top_obs)
+        CHECK_EQ(beyond.cross_cnt, 1)
+        CHECK_EQ(beyond.crossed_cnt, 0)
+        var/narrow_enters = 0
+        for(var/ev in t_events)
+            if(ev == "turf_enter:4,4")
+                narrow_enters++
+        CHECK_EQ(narrow_enters, 1)
+
+        // Open gap to 16px (bot_obs.step_y = 0) and repeat the exact same diagonal move
+        m.loc = locate(5, 5, 1)
+        m.step_x = 0
+        m.step_y = 0
+        m.bumps = list()
+        bot_obs.step_y = 0
+        beyond.cross_cnt = 0
+        beyond.crossed_cnt = 0
+        t_events.Cut()
+        var/r_open = m.Move(m.loc, SOUTHWEST, m.step_x - 16, m.step_y - 16)
+        CHECK_EQ(!!r_open, 1)
+        CHECK_EQ(m.loc, t_dest)
+        CHECK_EQ(m.step_x, 16)
+        CHECK_EQ(m.step_y, 16)
+        CHECK_EQ(bounds_dist(m, top_obs), 0)
+        CHECK_EQ(bounds_dist(m, bot_obs), 0)
+        CHECK_EQ(m.bumps.len, 0)
+        CHECK_EQ(beyond.cross_cnt, 1)
+        CHECK_EQ(beyond.crossed_cnt, 1)
+        var/open_enters = 0
+        for(var/ev in t_events)
+            if(ev == "turf_enter:4,4")
+                open_enters++
+        CHECK_EQ(open_enters, 1)
+    catch(var/e)
+        mode_reset_turf(t_dest)
+        del m
+        del top_obs
+        del bot_obs
+        del beyond
+        throw e
+    mode_reset_turf(t_dest)
+    del m
+    del top_obs
+    del bot_obs
+    del beyond
+
+/proc/test_mbp_inset_bounds_96()
+    var/obj/mbp_inset96/b = new(locate(3, 3, 1))
+    var/obj/mode_mover/m = new(locate(3, 4, 1))
+    m.bound_width = 8
+    m.bound_height = 8
+    try
+        var/icon/check_ic = icon(b.icon)
+        CHECK_EQ(check_ic.Width(), 96)
+        CHECK_EQ(check_ic.Height(), 96)
+        CHECK_EQ(b.bound_x, 24)
+        CHECK_EQ(b.bound_y, 24)
+        CHECK_EQ(b.bound_width, 48)
+        CHECK_EQ(b.bound_height, 48)
+
+        var/turf/center_t = locate(4, 4, 1)
+        var/found = 0
+        for(var/obj/mbp_inset96/x in center_t)
+            if(x == b)
+                found++
+        CHECK_EQ(found, 1)
+
+        // Just west of inset left edge (abs x=24 relative to (3,3)), aligned with inset y
+        m.loc = locate(3, 4, 1)
+        m.step_x = 16
+        m.step_y = 4
+        CHECK_EQ(step(m, EAST, 1), 0)
+        CHECK_EQ(m.loc, locate(3, 4, 1))
+        CHECK_EQ(m.step_x, 16)
+        CHECK_EQ(m.step_y, 4)
+
+        // Clear margin below inset bottom edge (y=0..23 relative to (3,3))
+        m.loc = locate(3, 3, 1)
+        m.step_x = 16
+        m.step_y = 4
+        CHECK_EQ(step(m, EAST, 1), 1)
+        CHECK_EQ(m.loc, locate(3, 3, 1))
+        CHECK_EQ(m.step_x, 17)
+        CHECK_EQ(m.step_y, 4)
+    catch(var/e)
+        del b
+        del m
+        throw e
+    del b
+    del m
+
+/proc/test_mbp_custom_bounds_vertical()
+    var/obj/a = new(locate(4, 4, 1))
+    var/obj/b = new(locate(4, 5, 1))
+    a.density = 1
+    b.density = 1
+    try
+        // 16x24 vs 16x24 touching vertically
+        a.bound_width = 16
+        a.bound_height = 24
+        b.bound_width = 16
+        b.bound_height = 24
+        b.loc = locate(4, 4, 1)
+        b.step_x = 0
+        b.step_y = 24
+        CHECK_EQ(step(a, NORTH, 4), 0)
+        CHECK_EQ(a.loc, locate(4, 4, 1))
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(a.step_y, 0)
+        CHECK_EQ(step(b, SOUTH, 4), 0)
+        CHECK_EQ(b.loc, locate(4, 4, 1))
+        CHECK_EQ(b.step_x, 0)
+        CHECK_EQ(b.step_y, 24)
+
+        // Mixed-size pair: 40x40 above 16x24 with 4px horizontal overlap (x=[12..16))
+        b.bound_width = 40
+        b.bound_height = 40
+        b.step_x = 12
+        b.step_y = 24
+        // 40x40 moving south into 16x24
+        CHECK_EQ(step(b, SOUTH, 4), 0)
+        CHECK_EQ(b.loc, locate(4, 4, 1))
+        CHECK_EQ(b.step_x, 12)
+        CHECK_EQ(b.step_y, 24)
+        // 16x24 moving north into 40x40
+        CHECK_EQ(step(a, NORTH, 4), 0)
+        CHECK_EQ(a.loc, locate(4, 4, 1))
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(a.step_y, 0)
+
+        // Clear control on both sides
+        a.density = 0
+        CHECK_EQ(step(b, SOUTH, 4), 1)
+        CHECK_EQ(b.loc, locate(4, 4, 1))
+        CHECK_EQ(b.step_x, 12)
+        CHECK_EQ(b.step_y, 20)
+
+        b.step_y = 24
+        a.density = 1
+        b.density = 0
+        CHECK_EQ(step(a, NORTH, 4), 1)
+        CHECK_EQ(a.loc, locate(4, 4, 1))
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(a.step_y, 4)
+    catch(var/e)
+        del a
+        del b
+        throw e
+    del a
+    del b
+
+/proc/test_mbp_gate_96_uncross_exit()
+    var/obj/mbp_event_gate/gate = new(locate(3, 3, 1))
+    gate.bound_width = 96
+    gate.bound_height = 96
+    var/mob/m = new(locate(2, 4, 1))
+    m.density = 1
+    try
+        // Enter (3,4)
+        CHECK_EQ(step(m, EAST, 32), 1)
+        CHECK_EQ(gate.uncross_cnt, 0)
+        CHECK_EQ(gate.uncrossed_cnt, 0)
+        // Step through middle (4,4) and (5,4) - still overlapping
+        gate.uncross_cnt = 0
+        gate.uncrossed_cnt = 0
+        CHECK_EQ(step(m, EAST, 32), 1)
+        CHECK_EQ(gate.uncross_cnt, 0)
+        CHECK_EQ(gate.uncrossed_cnt, 0)
+        CHECK_EQ(step(m, EAST, 32), 1)
+        CHECK_EQ(gate.uncross_cnt, 0)
+        CHECK_EQ(gate.uncrossed_cnt, 0)
+        // Exit to (6,4) - exactly one Uncross and one Uncrossed
+        CHECK_EQ(step(m, EAST, 32), 1)
+        CHECK_EQ(gate.uncross_cnt, 1)
+        CHECK_EQ(gate.uncrossed_cnt, 1)
+
+        // Second pass: refuse final exit step
+        m.loc = locate(5, 4, 1)
+        gate.uncross_cnt = 0
+        gate.uncrossed_cnt = 0
+        gate.allow_uncross = 0
+        CHECK_EQ(step(m, EAST, 32), 0)
+        CHECK_EQ(m.loc, locate(5, 4, 1))
+        CHECK_EQ(gate.uncross_cnt, 1)
+        CHECK_EQ(gate.uncrossed_cnt, 0)
+    catch(var/e)
+        del m
+        del gate
+        throw e
+    del m
+    del gate
+
+/proc/test_mbp_push_ball_goal_events()
+    for(var/ps in list(2, 4))
+        var/obj/mbp_event_gate/goal = new(locate(5, 4, 1))
+        goal.bound_x = 8
+        goal.bound_y = 8
+        goal.bound_width = 16
+        goal.bound_height = 16
+        goal.entrants = list()
+        var/obj/mbp_ball/ball = new(locate(4, 4, 1))
+        ball.tag = "mbp_ball"
+        var/mob/mbp_pusher/mob_p = new(locate(3, 4, 1))
+        mob_p.tag = "mbp_pusher"
+        mob_p.push_step = ps
+        try
+            for(var/i in 1 to 50)
+                step(mob_p, EAST, 4)
+            var/ball_in = 0
+            var/ball_out = 0
+            var/mob_in = 0
+            var/mob_out = 0
+            for(var/ev in goal.entrants)
+                if(ev == "in:mbp_ball")
+                    ball_in++
+                if(ev == "out:mbp_ball")
+                    ball_out++
+                if(ev == "in:mbp_pusher")
+                    mob_in++
+                if(ev == "out:mbp_pusher")
+                    mob_out++
+            CHECK_EQ(ball_in, 1)
+            CHECK_EQ(ball_out, 1)
+            CHECK_EQ(mob_in, 1)
+            CHECK_EQ(mob_out, 1)
+        catch(var/e)
+            del mob_p
+            del ball
+            del goal
+            throw e
+        del mob_p
+        del ball
+        del goal
+
+/proc/test_mbp_bump_relocate_persist()
+    var/obj/wall = new(locate(5, 5, 1))
+    wall.density = 1
+    var/obj/mbp_teleport_bumper/m = new(locate(3, 5, 1))
+    m.step_size = 4
+    try
+        for(var/d in list(EAST, WEST, NORTH, SOUTH))
+            if(d == EAST)
+                m.loc = locate(3, 5, 1)
+                m.step_x = 28
+                m.step_y = 0
+            else if(d == WEST)
+                m.loc = locate(6, 5, 1)
+                m.step_x = 4
+                m.step_y = 0
+            else if(d == NORTH)
+                m.loc = locate(5, 3, 1)
+                m.step_x = 0
+                m.step_y = 28
+            else
+                m.loc = locate(5, 6, 1)
+                m.step_x = 0
+                m.step_y = 4
+            m.do_teleport = 1
+            m.hit = null
+            step(m, d, 8)
+            CHECK_EQ(m.hit, wall)
+            CHECK_EQ(m.loc, locate(1, 1, 1))
+            CHECK_EQ(m.step_x, 0)
+            CHECK_EQ(m.step_y, 0)
+            CHECK_EQ(step(m, NORTH, 4), 1)
+            CHECK_EQ(m.step_y, 4)
+
+        // Control without teleport stops flush beside wall at (4,5,1)
+        m.do_teleport = 0
+        m.loc = locate(3, 5, 1)
+        m.step_x = 28
+        m.step_y = 0
+        step(m, EAST, 8)
+        CHECK_EQ(m.loc, locate(4, 5, 1))
+        CHECK_EQ(m.step_x, 0)
+    catch(var/e)
+        del m
+        del wall
+        throw e
+    del m
+    del wall
+
+/proc/test_mbp_custom_step_path_start()
+    var/obj/m = new(locate(3, 4, 1))
+    m.bound_x = 8
+    m.bound_y = 8
+    m.bound_width = 9
+    m.bound_height = 11
+    m.step_x = 5
+    m.step_y = 12
+    m.step_size = 6
+    var/obj/target = new(locate(4, 4, 1))
+    target.bound_x = 8
+    target.bound_y = 8
+    target.bound_width = 16
+    target.bound_height = 16
+    target.step_size = 32
+    try
+        var/d0 = bounds_dist(m, target)
+        CHECK_EQ(step_to(m, target, 0), 1)
+        CHECK_EQ(bounds_dist(m, target) < d0, 1)
+
+        // Bounded walk_to variant
+        m.loc = locate(3, 4, 1)
+        m.step_x = 5
+        m.step_y = 12
+        var/dw0 = bounds_dist(m, target)
+        walk_to(m, target, 0, 1)
+        sleep(3)
+        walk(m, 0)
+        CHECK_EQ(bounds_dist(m, target) < dw0, 1)
+    catch(var/e)
+        walk(m, 0)
+        del m
+        del target
+        throw e
+    del m
+    del target
+
+/proc/test_mbp_enclosed_goal_stays()
+    var/turf/goal = locate(7, 5, 1)
+    var/turf/start = locate(2, 5, 1)
+    var/list/walls = list()
+    var/obj/mode_mover/m = new(start)
+    try
+        for(var/turf/n in orange(1, goal))
+            var/obj/w = new(n)
+            w.density = 1
+            walls += w
+        CHECK_EQ(get_step_to(m, goal, 0), null)
+        CHECK_EQ(step_to(m, goal, 0), 0)
+        CHECK_EQ(m.loc, start)
+        CHECK_EQ(m.step_x, 0)
+        CHECK_EQ(m.step_y, 0)
+        walk_to(m, goal, 0, 1)
+        sleep(3)
+        walk(m, 0)
+        CHECK_EQ(m.loc, start)
+        CHECK_EQ(m.step_x, 0)
+        CHECK_EQ(m.step_y, 0)
+
+        var/obj/west_w = locate(/obj) in locate(6, 5, 1)
+        walls -= west_w
+        del west_w
+        CHECK_EQ(!!get_step_to(m, goal, 0), 1)
+        CHECK_EQ(step_to(m, goal, 0), 1)
+        CHECK_EQ(m.loc != start || m.step_x > 0, 1)
+    catch(var/e)
+        walk(m, 0)
+        for(var/obj/w in walls)
+            del w
+        del m
+        throw e
+    for(var/obj/w in walls)
+        del w
+    del m
+
+/proc/test_mbp_dense_goal_approach()
+    CHECK_EQ(world.movement_mode, PIXEL_MOVEMENT_MODE)
+    var/obj/m_step = new(locate(2, 5, 1))
+    var/obj/m_walk = new(locate(2, 6, 1))
+    var/obj/target = new(locate(5, 5, 1))
+    var/obj/target_w = new(locate(5, 6, 1))
+    var/obj/free_t = new(locate(5, 7, 1))
+    var/obj/m_free = new(locate(2, 7, 1))
+    m_step.density = 1
+    m_step.step_size = 8
+    m_walk.density = 1
+    m_walk.step_size = 8
+    m_free.density = 1
+    m_free.step_size = 8
+    target.density = 1
+    target_w.density = 1
+    free_t.density = 0
+    try
+        // step_to with sub-tile step_size = 8 reaches exact contact without overlap
+        var/d0 = bounds_dist(m_step, target)
+        CHECK_EQ(d0, 64)
+        CHECK_EQ(step_to(m_step, target, 0), 1)
+        CHECK_EQ(bounds_dist(m_step, target), 56)
+        for(var/i in 1 to 12)
+            step_to(m_step, target, 0)
+        CHECK_EQ(bounds_dist(m_step, target), 0)
+        CHECK_EQ(m_step.loc, locate(4, 5, 1))
+        CHECK_EQ(m_step.step_x, 0)
+        CHECK_EQ(m_step.step_y, 0)
+        CHECK_EQ(m_step.loc != target.loc, 1)
+
+        // walk_to with sub-tile step_size = 8 reaches exact contact without overlap
+        var/dw0 = bounds_dist(m_walk, target_w)
+        CHECK_EQ(dw0, 64)
+        walk_to(m_walk, target_w, 0, 1)
+        var/ticks = 0
+        while(ticks < 20 && bounds_dist(m_walk, target_w) > 0)
+            sleep(1)
+            ticks++
+        walk(m_walk, 0)
+        CHECK_EQ(bounds_dist(m_walk, target_w), 0)
+        CHECK_EQ(m_walk.loc, locate(4, 6, 1))
+        CHECK_EQ(m_walk.step_x, 0)
+        CHECK_EQ(m_walk.step_y, 0)
+        CHECK_EQ(m_walk.loc != target_w.loc, 1)
+
+        // Free target control reaches/enters target turf
+        for(var/i in 1 to 16)
+            step_to(m_free, free_t, 0)
+        CHECK_EQ(bounds_dist(m_free, free_t) < 0, 1)
+        CHECK_EQ(free_t.loc in m_free.locs, 1)
+    catch(var/e)
+        walk(m_walk, 0)
+        del m_step
+        del m_walk
+        del target
+        del target_w
+        del free_t
+        del m_free
+        throw e
+    del m_step
+    del m_walk
+    del target
+    del target_w
+    del free_t
+    del m_free

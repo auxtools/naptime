@@ -1,0 +1,78 @@
+#include "../framework/runner.dm"
+#include "map_c_icon64.dmm"
+
+/world
+    visibility = 0
+    icon_size = 64
+
+/proc/known_failures(id)
+    return null
+
+/turf/mc64_default
+/turf/mc64_override
+    maptext_width = 96
+    maptext_height = 48
+
+/area/mc64_default
+/area/mc64_override
+    maptext_width = 80
+    maptext_height = 40
+
+/mob/mc64_mover
+
+/world/New()
+    nt_start()
+    test("map/c/icon64_maptext_defaults", /proc/check_mc_icon64_maptext_defaults, 2446497)
+    test("map/c/icon64_mover_bounds", /proc/check_mc_icon64_mover_bounds, 118072)
+    finish()
+    del(world)
+
+/proc/check_mc_icon64_maptext_defaults()
+    var/turf/mc64_default/td = locate(1, 1, 1)
+    var/area/mc64_default/ad = td.loc
+    CHECK_EQ(td.maptext_width, 64)
+    CHECK_EQ(td.maptext_height, 64)
+    CHECK_EQ(initial(td.maptext_width), 64)
+    CHECK_EQ(initial(td.maptext_height), 64)
+    CHECK_EQ(ad.maptext_width, 64)
+    CHECK_EQ(ad.maptext_height, 64)
+    CHECK_EQ(initial(ad.maptext_width), 64)
+    CHECK_EQ(initial(ad.maptext_height), 64)
+
+    var/turf/mc64_override/to_ = locate(2, 1, 1)
+    var/area/mc64_override/ao = to_.loc
+    CHECK_EQ(to_.maptext_width, 96)
+    CHECK_EQ(to_.maptext_height, 48)
+    CHECK_EQ(ao.maptext_width, 80)
+    CHECK_EQ(ao.maptext_height, 40)
+
+/proc/check_mc_icon64_mover_bounds()
+    var/mob/mc64_mover/placed = locate(/mob/mc64_mover) in locate(2, 1, 1)
+    var/mob/mc64_mover/dyn = new(locate(1, 2, 1))
+    CHECK_EQ(istype(placed, /mob/mc64_mover), 1)
+    CHECK_EQ(placed.bound_width, 64)
+    CHECK_EQ(placed.bound_height, 64)
+    CHECK_EQ(placed.step_size, 64)
+    CHECK_EQ(dyn.bound_width, 64)
+    CHECK_EQ(dyn.bound_height, 64)
+    CHECK_EQ(dyn.step_size, 64)
+
+    // Measure an unobstructed cardinal step on the 64px map
+    var/px0 = placed.x
+    var/psx0 = placed.step_x
+    CHECK_EQ(step(placed, EAST), 1)
+    CHECK_EQ((placed.x - px0) * 64 + (placed.step_x - psx0), 64)
+    CHECK_EQ(placed.x, 3)
+    CHECK_EQ(placed.y, 1)
+    CHECK_EQ(placed.step_x, 0)
+    CHECK_EQ(placed.step_y, 0)
+
+    var/dx0 = dyn.x
+    var/dsx0 = dyn.step_x
+    CHECK_EQ(step(dyn, EAST), 1)
+    CHECK_EQ((dyn.x - dx0) * 64 + (dyn.step_x - dsx0), 64)
+    CHECK_EQ(dyn.x, 2)
+    CHECK_EQ(dyn.y, 2)
+    CHECK_EQ(dyn.step_x, 0)
+    CHECK_EQ(dyn.step_y, 0)
+    del dyn

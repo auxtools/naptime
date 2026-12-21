@@ -1,0 +1,34 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 45
+    maxy = 5
+    maxz = 1
+    view = 32
+    turf = /turf/mode_floor
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/view32/step_to_at_32", /proc/test_mt_step_to_at_32, 65457)
+    finish()
+    del(world)
+
+/proc/test_mt_step_to_at_32()
+    var/turf/start = locate(2, 3, 1)
+    var/turf/next_t = locate(3, 3, 1)
+    var/turf/near_goal = locate(30, 3, 1)
+    var/obj/m = new(start)
+    m.density = 1
+
+    CHECK_EQ(world.view, 32)
+    CHECK_EQ(get_dist(m, near_goal), 28)
+    CHECK_EQ(get_step_to(m, near_goal), next_t)
+    CHECK_EQ(step_to(m, near_goal), 1)
+    CHECK_EQ(m.loc, next_t)
+    CHECK_EQ(get_dist(m, near_goal), 27)
+
+    del m

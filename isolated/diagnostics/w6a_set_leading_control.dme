@@ -1,0 +1,3 @@
+/mob/verb/check_set_lead()
+	set name = "lead_ok"
+	return 1

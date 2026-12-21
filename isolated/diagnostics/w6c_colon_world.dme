@@ -1,0 +1,5 @@
+/turf/w6c_grass
+/mob/w6c_player
+/world
+	turf = :w6c_grass
+	mob = :w6c_player

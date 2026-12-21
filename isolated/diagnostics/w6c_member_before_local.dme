@@ -1,0 +1,6 @@
+/datum/w6c_mbl
+	var/val = 10
+	proc/f()
+		var/early = val
+		var/val = 20
+		return "[early],[val],[src.val]"

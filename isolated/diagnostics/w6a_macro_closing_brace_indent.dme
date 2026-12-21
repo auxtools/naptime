@@ -1,0 +1,9 @@
+#define FOR_T(o, w) for(var/##o in w) {
+#define END_FOR_T }
+/proc/check_brace_macro()
+	var/list/items = list(1)
+	var/sum = 0
+	FOR_T(x, items)
+		sum += x
+	END_FOR_T
+	return sum

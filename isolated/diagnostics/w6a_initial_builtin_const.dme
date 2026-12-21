@@ -1,0 +1,8 @@
+/datum/b_holder
+	var/n = 4
+/datum/b_holder/sub
+	var/m = 5
+/proc/check_init_builtin()
+	var/datum/y = /datum/b_holder/sub
+	var/datum/b_holder/sub/x = new
+	return "[initial(y.type)]|[initial(y.parent_type)]|[initial(x.type)]|[initial(x.parent_type)]"

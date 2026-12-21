@@ -1,0 +1,8 @@
+#define DEFINE #define
+#define DEFINE_NESTED_SEMI(NAME, VALUE) \
+	var/w6a_stmt_t = 4; \
+	DEFINE NAME VALUE
+DEFINE W6A_DIR_A 1
+DEFINE_NESTED_SEMI(W6A_CONT_D, 4)
+/proc/check_nested_def_ok()
+	return W6A_DIR_A + W6A_CONT_D + w6a_stmt_t

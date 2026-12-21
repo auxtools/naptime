@@ -1,0 +1,7 @@
+/datum/wf_base
+	proc/do_work()
+		set waitfor = FALSE
+		return 1
+/datum/wf_base/child/do_work()
+	set waitfor = TRUE
+	return 2

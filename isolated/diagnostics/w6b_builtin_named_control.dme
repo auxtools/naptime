@@ -1,0 +1,6 @@
+/world/New()
+    world.log << copytext("abc", 1)
+    world.log << copytext("abc", 1, 2)
+    world.log << roll(1, 3)
+    world.log << findtext("abc", "b")
+    del(world)

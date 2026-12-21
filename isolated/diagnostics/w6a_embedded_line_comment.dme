@@ -1,0 +1,2 @@
+/proc/check_embed_out()
+	world << "foo [//]"

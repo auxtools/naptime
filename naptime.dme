@@ -15,6 +15,8 @@
 #include "tests/operators.dm"
 #include "tests/appearance.dm"
 #include "tests/compiler.dm"
+#include "tests/compiler_wave6a.dm"
+#include "tests/compiler_wave6c.dm"
 #include "tests/collections.dm"
 #include "tests/filters.dm"
 #include "tests/lifetime.dm"
@@ -38,6 +40,10 @@
 #include "tests/preventive_wave2.dm"
 #include "tests/lifetime_wave4.dm"
 #include "tests/preventive_wave3.dm"
+#include "tests/compiler_wave6b.dm"
+#include "tests/preventive_dynamic_call.dm"
+#include "tests/preventive_regex_throw.dm"
+#include "tests/preventive_constfold.dm"
 
 /world/New()
     nt_start()
@@ -62,6 +68,8 @@
     register_operators()
     register_appearance()
     register_compiler()
+    register_compiler_wave6a()
+    register_compiler_wave6c()
     register_collections()
     register_filters()
     register_lifetime()
@@ -85,6 +93,10 @@
     register_preventive_wave2()
     register_lifetime_wave4()
     register_preventive_wave3()
+    register_compiler_wave6b()
+    register_preventive_dynamic_call()
+    register_preventive_regex_throw()
+    register_preventive_constfold()
     if(nt_queue)
         for(var/i = nt_queue.len, i > 1, i--)
             seed = (109 * seed + 1021) % 32768

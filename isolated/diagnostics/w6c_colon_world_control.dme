@@ -1,0 +1,5 @@
+/world
+	turf = /turf/w6c_grass
+	mob = /mob/w6c_player
+/turf/w6c_grass
+/mob/w6c_player

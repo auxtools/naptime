@@ -1,0 +1,2 @@
+/atom/proc/Cross(atom/movable/o)
+	return 1

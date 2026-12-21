@@ -1,0 +1,4 @@
+#define DEFINE #define
+ DEFINE W6A_INDENT_C 3
+/proc/check_nested_def()
+	return W6A_INDENT_C

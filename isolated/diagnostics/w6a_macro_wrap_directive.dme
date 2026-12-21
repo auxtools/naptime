@@ -1,0 +1,3 @@
+#define EMIT_ERR #error
+#define WRAP(a) EMIT_ERR a
+WRAP(help)

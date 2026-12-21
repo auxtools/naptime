@@ -1,0 +1,344 @@
+#include "../framework/runner.dm"
+
+/world
+    visibility = 0
+    maxx = 8
+    maxy = 8
+    maxz = 2
+
+/proc/known_failures(id)
+    if(id == "map/c/resize_turf_images")
+        return list(\
+            "im1.loc == locate(2, 2, 1) expected 1 got 0",\
+            "im2.loc == locate(5, 6, 1) expected 1 got 0")
+    if(id == "map/c/grow_east_two_tile")
+        if(DM_BUILD < 1642)
+            return list(\
+                "grown_east_contents expected 1 got 0",\
+                "grown_east_direct expected 1 got 0",\
+                "reassigned_east_contents expected 1 got 0",\
+                "reassigned_east_direct expected 1 got 0",\
+                "fresh_east_contents expected 1 got 0",\
+                "fresh_east_direct expected 1 got 0")
+        return list(\
+            "grown_east_contents expected 1 got 0",\
+            "grown_east_direct expected 1 got 0")
+    if(id == "map/c/grow_large_mover")
+        if(DM_BUILD < 1642)
+            return list(\
+                "grown_in_contents expected 4 got 1",\
+                "grown_contents_hits expected 4 got 1",\
+                "grown_direct_in expected 4 got 1",\
+                "restored_in_contents expected 4 got 1",\
+                "restored_direct_in expected 4 got 1",\
+                "moved_in_contents expected 4 got 1",\
+                "moved_direct_in expected 4 got 1")
+        return list(\
+            "grown_in_contents expected 4 got 1",\
+            "grown_contents_hits expected 4 got 1",\
+            "grown_direct_in expected 4 got 1")
+    return null
+
+/world/New()
+    nt_start()
+    test("map/c/grow_vertical_blocker", /proc/check_mc_grow_vertical_blocker, 121504)
+    test("map/c/resize_turf_images", /proc/check_mc_resize_turf_images, 101163)
+    test("map/c/grow_east_two_tile", /proc/check_mc_grow_east_two_tile, 2777527)
+    test("map/c/grow_large_mover", /proc/check_mc_grow_large_mover, 2925542)
+#if DM_BUILD >= 1679
+    test("map/c/shrink_axes", /proc/check_mc_shrink_axes, 1504806)
+    test("map/c/shrink_animated_z", /proc/check_mc_shrink_animated_z, 1958991)
+#else
+    skip("map/c/shrink_axes", "unsafe map shrink before 516.1679", 1504806)
+    skip("map/c/shrink_animated_z", "unsafe map shrink before 516.1679", 1958991)
+#endif
+    finish()
+    del(world)
+
+/obj/mc_wide_blocker
+    density = 1
+    bound_width = 64
+    bound_height = 32
+
+/obj/mc_mover
+    density = 1
+
+/obj/mc_wide_two
+    bound_width = 64
+    bound_height = 32
+
+/obj/mc_wide_2x2
+    bound_width = 64
+    bound_height = 64
+
+/proc/check_mc_grow_vertical_blocker()
+    // Blocker at (4,4,1) overhangs into (5,4,1); mover at (5,3,1) steps NORTH into the overhang.
+    var/obj/mc_wide_blocker/wall = new(locate(4, 4, 1))
+    var/obj/mc_mover/m = new(locate(5, 3, 1))
+    var/turf/overhang = locate(5, 4, 1)
+    CHECK_EQ(overhang in wall.locs, 1)
+    CHECK_EQ(step(m, NORTH), 0)
+    CHECK_EQ(m.x, 5)
+    CHECK_EQ(m.y, 3)
+
+    var/z_before = world.maxz
+    world.maxz = z_before + 1
+    CHECK_EQ(world.maxz, z_before + 1)
+    CHECK_EQ(step(m, NORTH), 0)
+    CHECK_EQ(m.x, 5)
+    CHECK_EQ(m.y, 3)
+
+    var/y_before = world.maxy
+    world.maxy = y_before + 2
+    CHECK_EQ(world.maxy, y_before + 2)
+    CHECK_EQ(step(m, NORTH), 0)
+    CHECK_EQ(m.x, 5)
+    CHECK_EQ(m.y, 3)
+
+    // Remove blocker to prove the overhang route is otherwise passable
+    del wall
+    CHECK_EQ(step(m, NORTH), 1)
+    CHECK_EQ(m.x, 5)
+    CHECK_EQ(m.y, 4)
+    del m
+
+/proc/check_mc_resize_turf_images()
+    var/turf/t1 = locate(2, 2, 1)
+    var/turf/t2 = locate(5, 6, 1)
+    var/image/im1 = image(icon = null, loc = t1, icon_state = "im1")
+    var/image/im2 = image(icon = null, loc = t2, icon_state = "im2")
+    CHECK_EQ(im1.loc == t1, 1)
+    CHECK_EQ(im2.loc == t2, 1)
+
+    world.maxx += 2
+    world.maxy += 2
+    CHECK_EQ(im1.loc == locate(2, 2, 1), 1)
+    CHECK_EQ(im2.loc == locate(5, 6, 1), 1)
+    del im1
+    del im2
+
+/proc/check_mc_grow_east_two_tile()
+    var/edge_x = world.maxx
+    var/obj/mc_wide_two/w = new(locate(edge_x, 4, 1))
+    var/turf/t_pre = locate(edge_x, 4, 1)
+    CHECK_EQ(t_pre in w.locs, 1)
+
+    world.maxx = edge_x + 2
+    var/turf/t_home = locate(edge_x, 4, 1)
+    var/turf/t_east = locate(edge_x + 1, 4, 1)
+
+    // Phase 1: untouched immediately after east growth
+    var/grown_home_contents = (w in t_home.contents)
+    var/grown_east_contents = (w in t_east.contents)
+    var/grown_east_in_locs = (t_east in w.locs)
+    var/grown_east_direct = (w in t_east)
+    CHECK_EQ(grown_home_contents, 1)
+    CHECK_EQ(grown_east_contents, 1)
+    CHECK_EQ(grown_east_in_locs, 1)
+    CHECK_EQ(grown_east_direct, 1)
+
+    // Phase 2: after self-assignment (loc = loc)
+    w.loc = w.loc
+    var/reassigned_east_contents = (w in t_east.contents)
+    var/reassigned_east_direct = (w in t_east)
+    CHECK_EQ(reassigned_east_contents, 1)
+    CHECK_EQ(reassigned_east_direct, 1)
+
+    // Phase 3: fresh post-growth placement control
+    var/obj/mc_wide_two/ctrl = new(locate(edge_x, 6, 1))
+    var/turf/t_ctrl1 = locate(edge_x, 6, 1)
+    var/turf/t_ctrl2 = locate(edge_x + 1, 6, 1)
+    var/fresh_home_contents = (ctrl in t_ctrl1.contents)
+    var/fresh_east_contents = (ctrl in t_ctrl2.contents)
+    var/fresh_east_direct = (ctrl in t_ctrl2)
+    CHECK_EQ(fresh_home_contents, 1)
+    CHECK_EQ(fresh_east_contents, 1)
+    CHECK_EQ(fresh_east_direct, 1)
+    del w
+    del ctrl
+
+/proc/check_mc_grow_large_mover()
+    var/edge_x = world.maxx
+    var/edge_y = world.maxy
+    var/obj/mc_wide_2x2/big = new(locate(edge_x, edge_y, 1))
+    world.maxx = edge_x + 2
+    world.maxy = edge_y + 2
+
+    var/turf/t00 = locate(edge_x, edge_y, 1)
+    var/list/expected = list(\
+        t00,\
+        locate(edge_x + 1, edge_y, 1),\
+        locate(edge_x, edge_y + 1, 1),\
+        locate(edge_x + 1, edge_y + 1, 1))
+
+    // Phase 1: untouched immediately after growth (before any loc reassignment)
+    CHECK_EQ(big.locs.len, 4)
+    var/grown_in_locs = 0
+    var/grown_in_contents = 0
+    var/grown_contents_hits = 0
+    var/grown_direct_in = 0
+    for(var/turf/t in expected)
+        if(t in big.locs)
+            grown_in_locs++
+        if(big in t.contents)
+            grown_in_contents++
+        for(var/atom/a in t.contents)
+            if(a == big)
+                grown_contents_hits++
+        if(big in t)
+            grown_direct_in++
+    CHECK_EQ(t00 in big.locs, 1)
+    CHECK_EQ(big in t00.contents, 1)
+    CHECK_EQ(big in t00, 1)
+    CHECK_EQ(grown_in_locs, 4)
+    CHECK_EQ(grown_in_contents, 4)
+    CHECK_EQ(grown_contents_hits, 4)
+    CHECK_EQ(grown_direct_in, 4)
+
+    // Phase 2: after clearing and restoring loc
+    big.loc = null
+    sleep(world.tick_lag)
+    big.loc = t00
+    CHECK_EQ(big.locs.len, 4)
+    var/restored_in_locs = 0
+    var/restored_in_contents = 0
+    var/restored_contents_hits = 0
+    var/restored_direct_in = 0
+    for(var/turf/tr in expected)
+        if(tr in big.locs)
+            restored_in_locs++
+        if(big in tr.contents)
+            restored_in_contents++
+        for(var/atom/a in tr.contents)
+            if(a == big)
+                restored_contents_hits++
+        if(big in tr)
+            restored_direct_in++
+    CHECK_EQ(restored_in_locs, 4)
+    CHECK_EQ(restored_in_contents, 4)
+    CHECK_EQ(restored_contents_hits, 4)
+    CHECK_EQ(restored_direct_in, 4)
+
+    // Phase 3: after Move(), checking new turfs and vacated turfs
+    var/dest_x = edge_x - 2
+    var/dest_y = edge_y - 2
+    big.Move(locate(dest_x, dest_y, 1))
+    var/list/after = list(\
+        locate(dest_x, dest_y, 1),\
+        locate(dest_x + 1, dest_y, 1),\
+        locate(dest_x, dest_y + 1, 1),\
+        locate(dest_x + 1, dest_y + 1, 1))
+    CHECK_EQ(big.locs.len, 4)
+    var/moved_in_locs = 0
+    var/moved_in_contents = 0
+    var/moved_contents_hits = 0
+    var/moved_direct_in = 0
+    for(var/turf/t2 in after)
+        if(t2 in big.locs)
+            moved_in_locs++
+        if(big in t2.contents)
+            moved_in_contents++
+        for(var/atom/a in t2.contents)
+            if(a == big)
+                moved_contents_hits++
+        if(big in t2)
+            moved_direct_in++
+    CHECK_EQ(moved_in_locs, 4)
+    CHECK_EQ(moved_in_contents, 4)
+    CHECK_EQ(moved_contents_hits, 4)
+    CHECK_EQ(moved_direct_in, 4)
+
+    var/vacated_in_locs = 0
+    var/vacated_in_contents = 0
+    var/vacated_direct_in = 0
+    for(var/turf/old_t in expected)
+        if(old_t in big.locs)
+            vacated_in_locs++
+        if(big in old_t.contents)
+            vacated_in_contents++
+        if(big in old_t)
+            vacated_direct_in++
+    CHECK_EQ(vacated_in_locs, 0)
+    CHECK_EQ(vacated_in_contents, 0)
+    CHECK_EQ(vacated_direct_in, 0)
+    del big
+
+#if DM_BUILD >= 1679
+var/mc_shrink_anim_marker = 0
+var/mc_shrink_anim_time = 0
+
+/proc/check_mc_shrink_axes()
+    if(world.maxx < 10)
+        world.maxx = 10
+    if(world.maxy < 10)
+        world.maxy = 10
+    if(world.maxz < 3)
+        world.maxz = 3
+    var/orig_y = world.maxy
+    var/orig_z = world.maxz
+    var/turf/interior = locate(3, 3, 1)
+    var/turf/edge_y = locate(3, orig_y, 1)
+    var/turf/edge_z = locate(3, 3, orig_z)
+    CHECK_EQ(isturf(interior), 1)
+    CHECK_EQ(isturf(edge_y), 1)
+    CHECK_EQ(isturf(edge_z), 1)
+
+    world.maxy = orig_y - 2
+    CHECK_EQ(world.maxy, orig_y - 2)
+    CHECK_EQ(locate(3, orig_y, 1), null)
+    CHECK_EQ(edge_y, null)
+    CHECK_EQ(interior == locate(3, 3, 1), 1)
+
+    world.maxz = orig_z - 1
+    CHECK_EQ(world.maxz, orig_z - 1)
+    CHECK_EQ(locate(3, 3, orig_z), null)
+    CHECK_EQ(edge_z, null)
+    CHECK_EQ(interior == locate(3, 3, 1), 1)
+
+/proc/check_mc_shrink_animated_z()
+    // Exercise active finite animation on deleted z-level past expiry, compared with an explicitly stopped animation.
+    var/top_z = ++world.maxz
+    var/turf/keep = locate(2, 2, 1)
+    var/turf/victim = locate(2, 2, top_z)
+    var/turf/stopped = locate(3, 2, top_z)
+    var/t0 = world.time
+    mc_shrink_anim_marker = 0
+    mc_shrink_anim_time = 0
+
+    keep.alpha = 255
+    animate(keep, alpha = 200, time = 3)
+    animate(victim, alpha = 100, time = 3)
+    animate(stopped, alpha = 100, time = 3)
+    animate(stopped)
+
+    spawn(5)
+        mc_shrink_anim_marker = 1
+        mc_shrink_anim_time = world.time
+
+    world.maxz = top_z - 1
+    sleep(6)
+
+    CHECK_EQ(world.maxz, top_z - 1)
+    CHECK_EQ(victim, null)
+    CHECK_EQ(stopped, null)
+    CHECK_EQ(locate(2, 2, top_z), null)
+    CHECK_EQ(locate(3, 2, top_z), null)
+    CHECK_EQ(keep == locate(2, 2, 1), 1)
+    CHECK_EQ(keep.alpha, 200)
+    CHECK_EQ(mc_shrink_anim_marker, 1)
+    CHECK_EQ(mc_shrink_anim_time > t0, 1)
+    keep.alpha = 255
+
+    // Separate explicitly stopped animation control past expiry
+    var/ctrl_z = ++world.maxz
+    var/turf/ctrl_t = locate(2, 2, ctrl_z)
+    var/t1 = world.time
+    animate(ctrl_t, alpha = 80, time = 3)
+    animate(ctrl_t)
+    world.maxz = ctrl_z - 1
+    sleep(4)
+    CHECK_EQ(world.maxz, ctrl_z - 1)
+    CHECK_EQ(ctrl_t, null)
+    CHECK_EQ(locate(2, 2, ctrl_z), null)
+    CHECK_EQ(world.time > t1, 1)
+#endif

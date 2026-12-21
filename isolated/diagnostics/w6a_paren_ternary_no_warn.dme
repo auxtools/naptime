@@ -1,0 +1,10 @@
+/datum/w6a_ptn_box
+	proc/hit_a()
+		return 1
+	proc/hit_b()
+		return 2
+/proc/check_paren_tern_warn()
+	var/datum/w6a_ptn_box/b = new
+	var/flag = 1
+	(flag ? b.hit_a() : b.hit_b())
+	return 1

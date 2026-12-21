@@ -1,0 +1,44 @@
+#include "../framework/runner.dm"
+#include "map_c_iso.dmm"
+
+/world
+    visibility = 0
+    map_format = ISOMETRIC_MAP
+
+/proc/known_failures(id)
+    return null
+
+/turf/mc_iso_top
+/turf/mc_iso_lower
+
+/world/New()
+    nt_start()
+    test("map/c/iso_underlay_pixel_z", /proc/check_mc_iso_underlay_pixel_z, 117239)
+    test("map/c/iso_underlay_top_pixel_z", /proc/check_mc_iso_underlay_top_pixel_z, 911629)
+    finish()
+    del(world)
+
+/proc/check_mc_iso_underlay_pixel_z()
+    var/turf/mc_iso_top/top = locate(1, 1, 1)
+    var/turf/mc_iso_lower/ctrl = locate(2, 1, 1)
+    CHECK_EQ(top.pixel_z, 8)
+    CHECK_EQ(ctrl.pixel_z, 32)
+    CHECK_EQ(top.underlays.len >= 1, 1)
+    if(top.underlays.len >= 1)
+        CHECK_EQ(top.underlays[1]:pixel_z, ctrl.pixel_z)
+
+/proc/check_mc_iso_underlay_top_pixel_z()
+    // Top turf with pixel_z = 16 must not overwrite lower turf's independent pixel_z (0 and 4)
+    var/turf/mc_iso_top/top_zero = locate(3, 1, 1)
+    var/turf/mc_iso_top/top_four = locate(4, 1, 1)
+    var/turf/mc_iso_lower/ctrl_four = locate(5, 1, 1)
+    CHECK_EQ(top_zero.pixel_z, 16)
+    CHECK_EQ(top_zero.underlays.len >= 1, 1)
+    if(top_zero.underlays.len >= 1)
+        CHECK_EQ(top_zero.underlays[1]:pixel_z, 0)
+    CHECK_EQ(top_four.pixel_z, 16)
+    CHECK_EQ(ctrl_four.pixel_z, 4)
+    CHECK_EQ(top_four.underlays.len >= 1, 1)
+    if(top_four.underlays.len >= 1)
+        CHECK_EQ(top_four.underlays[1]:pixel_z, 4)
+        CHECK_EQ(top_four.underlays[1]:pixel_z, ctrl_four.pixel_z)

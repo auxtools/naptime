@@ -1,0 +1,5 @@
+/datum/d
+    proc/get_dist()
+        return 1
+/world/New()
+    del(world)

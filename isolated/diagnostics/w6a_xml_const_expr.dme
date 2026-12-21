@@ -1,0 +1,3 @@
+var/const/xl_one = 1
+var/const/xl_two = 2
+var/xl_sum = xl_one + xl_two

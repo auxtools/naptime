@@ -30,6 +30,7 @@
     unsupported("appearance/animate/named", "requires 516")
     unsupported("appearance/icon/offsets_copy", "requires 516")
 #endif
+    register_maps_wave6_tail()
 
 /obj/se_probe
     proc/self_bounds()
@@ -1106,3 +1107,5 @@
     CHECK_EQ(mover in ne.contents, 0)
     del mover
     del box
+
+#include "maps_wave6_tail.dm"

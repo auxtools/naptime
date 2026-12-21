@@ -1,0 +1,12 @@
+#error "e1"
+#error "e2"
+#error "e3"
+#error "e4"
+#error "e5"
+#warn "w1"
+#warn "w2"
+#warn "w3"
+#warn "w4"
+#warn "w5"
+/world/New()
+    del(world)

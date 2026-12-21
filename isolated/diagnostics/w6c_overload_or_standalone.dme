@@ -1,0 +1,10 @@
+/datum/w6c_op_diag
+	proc/operator|(other)
+		return src
+	proc/operator<<(other)
+		return src
+/proc/w6c_op_diag_run()
+	var/datum/w6c_op_diag/a = new
+	a | "x"
+	a << "p" | "q"
+	return 1

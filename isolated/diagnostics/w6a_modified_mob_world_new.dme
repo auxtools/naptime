@@ -1,0 +1,2 @@
+/world/New()
+	new /mob{pixel_w = -32; pixel_x = 32; pixel_z = -32; pixel_y = 32}(null)

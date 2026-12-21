@@ -1,0 +1,4 @@
+#include "w6a_sub_inc/w6a_sub_inc/plain.dm"
+#include "w6a_sub_inc/w6a_sub_inc/with_underscore.dm"
+/proc/w6a_inc_both()
+	return W6A_INC_PLAIN + W6A_INC_UNDER

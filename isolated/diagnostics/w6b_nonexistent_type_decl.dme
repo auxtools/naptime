@@ -1,0 +1,6 @@
+/datum/d
+    var/nonexistent_type_xyz/x = "ok"
+/world/New()
+    var/datum/d/o = new
+    del(o)
+    del(world)

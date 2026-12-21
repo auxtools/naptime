@@ -19,14 +19,35 @@
             return list("check_var_ids_uninit() expected 0 got 1")
     return null
 
+/datum/small_member_holder
+    var/small_a = 11
+    var/small_b = 22
+
+/proc/check_small_members()
+    var/datum/small_member_holder/s = new
+    var/local_sentinel = 555
+    . = -17
+    s.small_a = 111
+    s.small_b = 222
+    var/bad = 0
+    if(s.small_a != 111) bad++
+    if(s.small_b != 222) bad++
+    if(s.vars["small_a"] != 111) bad++
+    if(s.vars["small_b"] != 222) bad++
+    if(local_sentinel != 555) bad++
+    if(. != -17) bad++
+    return bad
+
 /world/New()
     nt_start()
 #if DM_BUILD >= 1689
     test("compiler/limits/return_slot", /proc/check_return_slot, list(1822135, 2993731))
     test("compiler/limits/return_slot_uninit", /proc/check_return_slot_uninit, 2993731)
+    test("compiler/limits/late_member_vars", /proc/check_late_member_vars, 2238770)
 #else
     skip("compiler/limits/return_slot", "invalid variable IDs before 516.1689", list(1822135, 2993731))
     skip("compiler/limits/return_slot_uninit", "invalid variable IDs before 516.1689", 2993731)
+    skip("compiler/limits/late_member_vars", "invalid variable IDs before 516.1689", 2238770)
 #endif
     finish()
     del(world)
@@ -37,4 +58,8 @@
 
 /proc/check_return_slot_uninit()
     CHECK_EQ(check_var_ids_uninit(), 0)
+
+/proc/check_late_member_vars()
+    CHECK_EQ(check_small_members(), 0)
+    CHECK_EQ(check_late_members(), 0)
 #endif

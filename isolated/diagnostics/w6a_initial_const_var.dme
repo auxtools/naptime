@@ -1,0 +1,4 @@
+/datum/c_holder
+	var/const/val = 1
+/proc/check_init_const(datum/c_holder/d)
+	return initial(d.val)

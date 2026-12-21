@@ -1,0 +1,4 @@
+#define ID(x) x
+/proc/check_braces()
+	ID( if(1) { return 1 } )
+	return 0

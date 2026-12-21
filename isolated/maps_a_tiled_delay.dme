@@ -1,0 +1,86 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+/world
+    map_format = TILED_ICON_MAP
+
+/world/New()
+    nt_start()
+    test("tiled_icons/crop_scale/frames", /proc/test_tiled_crop_scale_frames, 87708)
+    finish()
+    del(world)
+
+/proc/ma_tiled_frame(w, h, col)
+    var/icon/ico = icon('grid.gif')
+    ico.Scale(w, h)
+    ico.DrawBox(col, 1, 1, w, h)
+    return ico
+
+/proc/ma_build_anim(w, h, d1, d2)
+    var/icon/anim = new /icon()
+    anim.Insert(ma_tiled_frame(w, h, "#ff0000"), "anim", SOUTH, 1, 0, d1)
+    anim.Insert(ma_tiled_frame(w, h, "#00ff00"), "anim", SOUTH, 2, 0, d2)
+    return anim
+
+/proc/test_tiled_crop_scale_frames()
+    CHECK_EQ(world.map_format, TILED_ICON_MAP)
+    var/icon/anim = ma_build_anim(64, 64, 4, 4)
+
+    // Crop that genuinely changes the 64x64 tiled icon down to 32x32
+    var/icon/cropped = icon(anim)
+    cropped.Crop(1, 1, 32, 32)
+    var/icon/scaled = icon(anim)
+    scaled.Scale(96, 96)
+
+    // Reference icons with explicit delay=4,4 (expected) and delay=1,1 (bug control)
+    var/icon/ref_crop_4 = ma_build_anim(32, 32, 4, 4)
+    var/icon/ref_crop_1 = ma_build_anim(32, 32, 1, 1)
+    var/icon/ref_scale_4 = ma_build_anim(96, 96, 4, 4)
+    var/icon/ref_scale_1 = ma_build_anim(96, 96, 1, 1)
+
+    var/p_crop = "tmp_ma_87708_crop.dmi"
+    var/p_scale = "tmp_ma_87708_scale.dmi"
+    var/p_rc4 = "tmp_ma_87708_rc4.dmi"
+    var/p_rc1 = "tmp_ma_87708_rc1.dmi"
+    var/p_rs4 = "tmp_ma_87708_rs4.dmi"
+    var/p_rs1 = "tmp_ma_87708_rs1.dmi"
+    fcopy(cropped, p_crop)
+    fcopy(scaled, p_scale)
+    fcopy(ref_crop_4, p_rc4)
+    fcopy(ref_crop_1, p_rc1)
+    fcopy(ref_scale_4, p_rs4)
+    fcopy(ref_scale_1, p_rs1)
+
+    // Delay sensitivity controls and exact exported delay=4,4 parity
+    CHECK_EQ(md5(file(p_rc4)) != md5(file(p_rc1)), 1)
+    CHECK_EQ(md5(file(p_crop)), md5(file(p_rc4)))
+    CHECK_EQ(md5(file(p_crop)) != md5(file(p_rc1)), 1)
+
+    CHECK_EQ(md5(file(p_rs4)) != md5(file(p_rs1)), 1)
+    CHECK_EQ(md5(file(p_scale)), md5(file(p_rs4)))
+    CHECK_EQ(md5(file(p_scale)) != md5(file(p_rs1)), 1)
+
+    var/icon/re_crop = icon(file(p_crop))
+    CHECK_EQ("anim" in icon_states(re_crop, 1), 1)
+    CHECK_EQ(re_crop.Width(), 32)
+    CHECK_EQ(re_crop.Height(), 32)
+    var/icon/cf1 = icon(re_crop, "anim", SOUTH, 1)
+    var/icon/cf2 = icon(re_crop, "anim", SOUTH, 2)
+    CHECK_EQ(cf1.GetPixel(1, 1), "#ff0000")
+    CHECK_EQ(cf2.GetPixel(1, 1), "#00ff00")
+
+    var/icon/re_scale = icon(file(p_scale))
+    CHECK_EQ("anim" in icon_states(re_scale, 1), 1)
+    var/icon/sf1 = icon(re_scale, "anim 0,0", SOUTH, 1)
+    var/icon/sf2 = icon(re_scale, "anim 0,0", SOUTH, 2)
+    CHECK_EQ(sf1.GetPixel(1, 1), "#ff0000")
+    CHECK_EQ(sf2.GetPixel(1, 1), "#00ff00")
+
+    fdel(p_crop)
+    fdel(p_scale)
+    fdel(p_rc4)
+    fdel(p_rc1)
+    fdel(p_rs4)
+    fdel(p_rs1)

@@ -1,0 +1,5 @@
+/proc/check_in_var()
+	var/in = 1
+	if(in)
+		return in
+	return 0

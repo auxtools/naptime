@@ -1,0 +1,5 @@
+/proc/p(x)
+    if(x)
+    return 1
+/world/New()
+    del(world)

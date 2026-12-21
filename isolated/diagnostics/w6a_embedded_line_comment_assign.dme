@@ -1,0 +1,3 @@
+/proc/check_embed_assign()
+	var/x = "foo [//]"
+	world << x

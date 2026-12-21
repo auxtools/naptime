@@ -1,0 +1,7 @@
+/proc/pick_side(n)
+	return n
+/proc/check_empty_var_tern()
+	var/foo
+
+	( 1 ? pick_side(1) : pick_side(2) )
+	return foo

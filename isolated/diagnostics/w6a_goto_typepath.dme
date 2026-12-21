@@ -1,0 +1,3 @@
+/proc/check_goto_typepath()
+	goto /datum
+	return 1

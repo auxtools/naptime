@@ -1,0 +1,3 @@
+var/test()
+/world/New()
+    del(world)

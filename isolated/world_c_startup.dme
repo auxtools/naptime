@@ -1,0 +1,105 @@
+#include "../framework/runner.dm"
+
+/world
+    visibility = 0
+    maxx = 6
+    maxy = 6
+    maxz = 1
+
+/proc/known_failures(id)
+    return null
+
+var/obj/mc_anim_target
+var/mc_anim_startup_done = 0
+
+/datum/mc_iter_datum
+    var/tag_id
+
+    New(t)
+        tag_id = t
+
+/obj/mc_iter_obj
+    var/tag_id
+
+    New(loc, t)
+        ..(loc)
+        tag_id = t
+
+/world/New()
+    mc_anim_target = new(locate(2, 2, 1))
+    mc_anim_target.alpha = 255
+    animate(mc_anim_target, alpha = 128, time = 0)
+    mc_anim_startup_done = 1
+    nt_start()
+    test("world/c/animate_zero_in_new", /proc/check_wc_animate_zero_in_new, 2712409)
+    test("world/c/tick_lag_preserves_time", /proc/check_wc_tick_lag_preserves_time, 94016)
+    test("world/c/implicit_datum_vs_world_iter", /proc/check_wc_implicit_datum_vs_world_iter, 2172860)
+    finish()
+    del(world)
+
+/proc/check_wc_animate_zero_in_new()
+    CHECK_EQ(mc_anim_startup_done, 1)
+    CHECK_EQ(mc_anim_target.alpha, 128)
+    var/obj/ctrl = new(locate(3, 2, 1))
+    ctrl.alpha = 255
+    animate(ctrl, alpha = 64, time = 1)
+    sleep(2)
+    CHECK_EQ(ctrl.alpha, 64)
+    del ctrl
+    del mc_anim_target
+
+/proc/check_wc_tick_lag_preserves_time()
+    var/old_lag = world.tick_lag
+    world.tick_lag = 1
+    var/guard = 0
+    while((world.time < 2 || (world.time % 2) != 0) && guard < 10)
+        sleep(1)
+        guard++
+    var/before = world.time
+    CHECK_EQ(before >= 2, 1)
+    CHECK_EQ(before % 2, 0)
+
+    // Increase tick_lag at a nonzero time aligned to both 1 and 2
+    world.tick_lag = 2
+    var/after = world.time
+    CHECK_EQ(after, before)
+
+    // Verify subsequent clock progress under the larger tick_lag
+    sleep(2)
+    var/later = world.time
+    CHECK_EQ(later > after, 1)
+
+    // Restore tick_lag at an aligned time and verify equality + progress
+    world.tick_lag = 1
+    var/restored = world.time
+    CHECK_EQ(restored, later)
+    sleep(1)
+    CHECK_EQ(world.time > restored, 1)
+    world.tick_lag = old_lag
+
+/proc/check_wc_implicit_datum_vs_world_iter()
+    var/obj/mc_iter_obj/o1 = new(locate(2, 3, 1), "obj1")
+    var/datum/mc_iter_datum/d1 = new("dat1")
+
+    var/saw_obj_in_world_datum = 0
+    var/saw_dat_in_world_datum = 0
+    for(var/datum/x in world)
+        if(x == o1)
+            saw_obj_in_world_datum++
+        if(x == d1)
+            saw_dat_in_world_datum++
+    CHECK_EQ(saw_obj_in_world_datum, 1)
+    CHECK_EQ(saw_dat_in_world_datum, 0)
+
+    var/saw_obj_in_implicit_datum = 0
+    var/saw_dat_in_implicit_datum = 0
+    for(var/datum/x)
+        if(x == o1)
+            saw_obj_in_implicit_datum++
+        if(x == d1)
+            saw_dat_in_implicit_datum++
+    CHECK_EQ(saw_obj_in_implicit_datum, 0)
+    CHECK_EQ(saw_dat_in_implicit_datum, 1)
+
+    del o1
+    del d1

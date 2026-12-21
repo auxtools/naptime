@@ -1,0 +1,81 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 9
+    maxy = 9
+    maxz = 1
+    icon_size = 32
+    turf = /turf/mode_floor
+    movement_mode = PIXEL_MOVEMENT_MODE
+
+var/list/mta_p_log = list()
+
+/area/mta_p_zone
+    var/allow_in = 1
+
+    Enter(atom/movable/o, atom/oldloc)
+        mta_p_log += "enter"
+        if(!allow_in)
+            return 0
+        return ..()
+
+    Entered(atom/movable/o, atom/oldloc)
+        mta_p_log += "entered"
+        ..()
+
+/obj/mta_p_walker
+    density = 1
+    var/list/bumps = list()
+
+    Bump(atom/o)
+        bumps += o
+        ..()
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/pixel/area_crossings_and_bump", /proc/test_mta_pixel_area_crossings, 2383750)
+    finish()
+    del(world)
+
+/proc/test_mta_pixel_area_crossings()
+    var/area/mta_p_zone/wz
+    for(var/x = 4 to 6)
+        for(var/y = 4 to 6)
+            wz = new /area/mta_p_zone(locate(x, y, 1))
+
+    var/list/approaches = list(\
+        list(5, 7, 5, 6, SOUTH),\
+        list(7, 5, 6, 5, WEST),\
+        list(5, 3, 5, 4, NORTH),\
+        list(3, 5, 4, 5, EAST))
+
+    for(var/list/a in approaches)
+        var/turf/orig = locate(a[1], a[2], 1)
+        var/turf/dest = locate(a[3], a[4], 1)
+        var/dir = a[5]
+
+        // Allowed crossing: Enter then Entered, arrives at dest
+        wz.allow_in = 1
+        mta_p_log = list()
+        var/obj/mta_p_walker/m = new(orig)
+        CHECK_EQ(step(m, dir, 32), 1)
+        CHECK_EQ(m.loc, dest)
+        CHECK_EQ(m.bumps.len, 0)
+        CHECK_EQ(mta_p_log.Join(","), "enter,entered")
+        del m
+
+        // Blocked crossing: Enter vetoes, stays at orig, Bump receives area then destination turf
+        wz.allow_in = 0
+        mta_p_log = list()
+        m = new(orig)
+        CHECK_EQ(step(m, dir, 32), 0)
+        CHECK_EQ(m.loc, orig)
+        CHECK_EQ(mta_p_log.Join(","), "enter")
+        CHECK_EQ(m.bumps.len, 2)
+        CHECK_EQ(m.bumps.len >= 1 ? m.bumps[1] : null, wz)
+        CHECK_EQ(m.bumps.len >= 2 ? m.bumps[2] : null, dest)
+        del m

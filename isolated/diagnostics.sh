@@ -73,6 +73,14 @@ probe() {
     if [[ $1 == cli ]]; then compile -clean
     elif [[ $1 == max_errors ]]; then compile -max_errors 2 max_errors.dme
     elif [[ $1 == abs_path ]]; then compile "$PWD/abs_path.dme"
+    elif [[ $1 == w6a_xml_* ]]; then compile -o "$1.dme"
+    elif [[ $1 == w6a_full_paths_indent ]]; then
+        mkdir -p w6a_full_paths_sub
+        "${PYTHON:-python3}" -c 'open("w6a_full_paths_sub/bad_indent.dm", "wb").write(b"/datum/fp_indent_test\n\tvar\n\t \tproc/bad()\n\t\t\treturn 1\n")'
+        compile -full_paths "$1.dme"
+    elif [[ $1 == w6a_mixed_eol_new ]]; then
+        "${PYTHON:-python3}" -c 'open("w6a_mixed_eol_new.dme", "wb").write(b"/datum/eol_test\r\n\tvar/mob/user\r\n\tvar/datum/src_object\r\n\tNew(mob/u, datum/s)\n\t\tsrc.user = u\r\n\t\tsrc.src_object = s\r\n\t\t..()\r\nvar/global_after_eol = 1\r\n/proc/use_eol()\r\n\tvar/datum/eol_test/e = new /datum/eol_test(null, null)\r\n\treturn global_after_eol + istype(e)\r\n")'
+        compile "$1.dme"
     else compile "$1.dme"; fi
     if (( status == 124 || status >= 128 && status != 255 )); then
         cat log
@@ -174,6 +182,14 @@ probe() {
                    'error: invalid variable'; then
                 result=PASS
             fi ;;
+        w6c_member_before_local)
+            if [[ ( $status == 255 || $status == 1 || ( $platform == windows && ( $status == 0 || ( ${#launcher[@]} == 0 && $status == 127 ) ) ) ) && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '1 error, 2 warnings' \
+                   "$1.dme:$expected" \
+                   'w6c_member_before_local.dme:5:warning (var_before_def): val: definition is here' \
+                   'error: invalid variable'; then
+                result=PASS
+            fi ;;
         directive_quote|safe_call_wrong_type)
             if [[ $status == 255 && ! -s $1.dmb ]] &&
                match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
@@ -231,8 +247,291 @@ probe() {
                     result=XFAIL
                 fi
             fi ;;
-        css|io_no_parent|call_string|atom_click_control|safe_pre_inc_warn|safe_post_dec_warn|abs_path)
+        css|io_no_parent|call_string|atom_click_control|safe_pre_inc_warn|safe_post_dec_warn|abs_path|w6a_initial_const_var|w6a_initial_builtin_const|w6a_local_var_message_call|w6a_local_var_output_join|w6a_local_var_output_join_interp|w6a_mixed_eol_new|w6a_atom_cross_override|w6a_modified_mob_world_new|w6a_subproject_include_dmf|w6a_linux_rel_include_underscore|w6a_global_proc_override_order|w6a_debug_identifier_if|w6a_paren_ternary_no_warn|w6a_dm_interface_control|w6a_set_leading_control|w6a_for_space_var_control|w6a_abs_label_normal_control|w6a_nested_define_control|w6c_colon_world_control|w6c_seq_catch_renamed|w6c_named_verb_control|w6c_valid_parent_control|w6c_dmm_valid_key)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=PASS; fi ;;
+        w6a_waitfor_child_true)
+            if [[ $status == 0 && -s $1.dmb ]]; then
+                if grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+                elif grep -Fq 'warning (redundant_waitfor)' log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL; fi
+            fi ;;
+        w6a_macro_curly_braces_arg|w6a_macro_closing_brace_indent|w6a_anon_type_const_var|w6a_empty_var_then_ternary)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log; then result=XFAIL; fi ;;
+        w6a_xml_list_override)
+            if [[ $status == 0 ]] && grep -Fq '<dm>' log; then
+                result=$("${PYTHON:-python3}" - log <<'PY'
+import sys, xml.etree.ElementTree as ET
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+s, e = text.find("<dm>"), text.rfind("</dm>")
+if s < 0 or e < 0:
+    print("FAIL"); sys.exit(0)
+try:
+    root = ET.fromstring(text[s:e+5])
+except ET.ParseError:
+    print("FAIL"); sys.exit(0)
+def find_obj(parent, name):
+    for el in parent.findall("object"):
+        if (el.text or "").strip() == name:
+            return el
+    return None
+def find_var(parent, name):
+    for el in parent.findall("var"):
+        if (el.text or "").strip() == name:
+            return el
+    return None
+def has_expected_list(var_el):
+    val = var_el.find("val") if var_el is not None else None
+    lst = val.find("list") if val is not None else None
+    if lst is None:
+        return False
+    items = lst.findall("item")
+    if len(items) != 4:
+        return False
+    t0 = (items[0].text or "").strip()
+    t1 = (items[1].text or "").strip()
+    t2 = (items[2].text or "").strip()
+    v2 = items[2].find("val")
+    v2t = (v2.text or "").strip() if v2 is not None else ""
+    t3 = (items[3].text or "").strip()
+    nested = items[3].find("list")
+    ok3 = (t3 == "list" and len(items[3]) == 0) or (nested is not None and len(nested.findall("item")) == 0)
+    return t0 == "/atom" and t1 == "/atom/movable" and t2 == '"honk"' and v2t == "2" and ok3
+datum = find_obj(root, "datum")
+fresh = find_obj(datum, "xl_fresh") if datum is not None else None
+base = find_obj(datum, "xl_base") if datum is not None else None
+sub = find_obj(base, "sub") if base is not None else None
+if not has_expected_list(find_var(fresh, "items")):
+    print("FAIL"); sys.exit(0)
+sub_var = find_var(sub, "items")
+if has_expected_list(sub_var):
+    print("XPASS")
+elif sub_var is not None:
+    val = sub_var.find("val")
+    if val is not None and val.find("list") is None:
+        vt = (val.text or "").strip()
+        if "/atom" in vt and "/atom/movable" in vt and '"honk"' in vt and "2" in vt:
+            print("XFAIL")
+        else:
+            print("FAIL")
+    else:
+        print("FAIL")
+else:
+    print("FAIL")
+PY
+                )
+            fi ;;
+        w6a_xml_const_expr)
+            if [[ $status == 0 ]] && grep -Fq '<dm>' log; then
+                result=$("${PYTHON:-python3}" - log <<'PY'
+import sys, xml.etree.ElementTree as ET
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+s, e = text.find("<dm>"), text.rfind("</dm>")
+if s < 0 or e < 0:
+    print("FAIL"); sys.exit(0)
+try:
+    root = ET.fromstring(text[s:e+5])
+except ET.ParseError:
+    print("FAIL"); sys.exit(0)
+v_sum = None
+for el in root.findall("var"):
+    if (el.text or "").strip() == "xl_sum":
+        v_sum = el
+        break
+val = v_sum.find("val") if v_sum is not None else None
+vt = (val.text or "").strip() if val is not None else ""
+if vt == "3" or vt.replace(" ", "") == "xl_one+xl_two":
+    print("XPASS")
+elif vt == "xl_onexl_two":
+    print("XFAIL")
+else:
+    print("FAIL")
+PY
+                )
+            fi ;;
+        w6a_xml_image_sub_global)
+            if [[ $status == 0 ]] && grep -Fq '<dm>' log; then
+                result=$("${PYTHON:-python3}" - log <<'PY'
+import sys, xml.etree.ElementTree as ET
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+s, e = text.find("<dm>"), text.rfind("</dm>")
+if s < 0 or e < 0:
+    print("FAIL"); sys.exit(0)
+try:
+    root = ET.fromstring(text[s:e+5])
+except ET.ParseError:
+    print("FAIL"); sys.exit(0)
+root_vars = {(el.text or "").strip(): (el.find("val").text or "").strip() if el.find("val") is not None else "" for el in root.findall("var")}
+if root_vars.get("xl_noslash") != '"ok2"':
+    print("FAIL"); sys.exit(0)
+def find_obj(parent, name):
+    for el in parent.findall("object"):
+        if (el.text or "").strip() == name:
+            return el
+    return None
+img = find_obj(root, "image")
+honk = find_obj(img, "xl_honk") if img is not None else None
+honk_vars = {(el.text or "").strip(): (el.find("val").text or "").strip() if el.find("val") is not None else "" for el in honk.findall("var")} if honk is not None else {}
+if honk is not None and honk_vars.get("icon_state") == '"hrm"' and "icon_state" not in root_vars and root_vars.get("xl_global") == '"ok"':
+    print("XPASS")
+elif img is None and root_vars.get("icon_state") == '"hrm"' and "xl_global" not in root_vars:
+    print("XFAIL")
+else:
+    print("FAIL")
+PY
+                )
+            fi ;;
+        w6a_full_paths_indent)
+            if [[ ( $status == 255 || $status == 1 || ( $platform == windows && $status == 127 ) ) && ! -s $1.dmb ]] &&
+               grep -Fq '2 errors, 0 warnings' log; then
+                result=$("${PYTHON:-python3}" - log "$PWD/w6a_full_paths_sub/bad_indent.dm" "$platform" <<'PY'
+import os, re, sys
+lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
+want_raw, plat = sys.argv[2], sys.argv[3]
+def norm_path(p):
+    p = p.replace("\\", "/")
+    m = re.match(r"^[a-zA-Z]:/(.*)$", p)
+    if m:
+        p = "/" + m.group(1)
+    p = os.path.normpath(p).replace("\\", "/")
+    if plat == "windows":
+        p = p.lower()
+    return p
+want = norm_path(want_raw)
+ok = False
+for line in lines:
+    m = re.match(r"^(.+):3:error: inconsistent indentation$", line.strip())
+    if not m:
+        continue
+    found_raw = m.group(1)
+    is_abs = found_raw.startswith("/") or bool(re.match(r"^[a-zA-Z]:[\\/]", found_raw))
+    if not is_abs:
+        continue
+    found = norm_path(found_raw)
+    if found == want or found.endswith("/w6a_full_paths_sub/bad_indent.dm"):
+        if found == want or (plat == "windows" and found.endswith(want.lstrip("/"))):
+            ok = True
+            break
+print("PASS" if ok else "FAIL")
+PY
+                )
+            fi ;;
+        w6a_empty_file_literal)
+            if [[ $status == 255 && ! -s $1.dmb ]] && ! grep -Fq 'BUG:' log && grep -Fq "$1.dme:$expected" log; then result=PASS; fi ;;
+        w6a_goto_typepath)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Eq "^$1\.dme:2:error: " log; then result=XPASS; fi ;;
+        w6a_lentext_zero_args|w6a_lentext_two_args)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:2:warning (new_name): lentext: lentext is being phased out; replace with length" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Eq "^$1\.dme:2:error: .*lentext" log; then result=XPASS; fi ;;
+        w6a_lentext_one_arg_control)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
+        w6a_var_repeated_const_path)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:1:error:" log && grep -Fq "$1.dme:2:error:" log; then result=XPASS; fi ;;
+        w6a_reserved_in_var|w6a_dm_interface_in_proc|w6a_for_space_var|w6a_embedded_line_comment_trail|w6a_atom_proc_cross|w6a_atom_proc_uncross)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=PASS; fi ;;
+        w6a_embedded_line_comment)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Eq "^$1\.dme:[23]:error:" log; then result=XPASS; fi ;;
+        w6a_embedded_line_comment_assign)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fxq "$1.dme:2:error: location of top-most unmatched {" log && grep -Fq '2 errors, 0 warnings' log; then
+                result=PASS
+            fi ;;
+        w6a_empty_interp|w6a_param_leading_slash_var)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log; then result=XPASS; fi ;;
+        w6a_set_indented_mid_proc|w6a_set_late_unindented)
+            if [[ $status == 0 && -s $1.dmb ]]; then
+                if grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+                elif grep -Eq "^$1\.dme:[0-9]+:warning.*(set|setting)" log; then result=XPASS; fi
+            fi ;;
+        w6a_macro_direct_directive|w6a_macro_wrap_directive)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Eq "^$1\.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=PASS; fi ;;
+        w6a_macro_param_directive)
+            if [[ $status == 255 && ! -s $1.dmb ]]; then
+                if grep -Eq "^$1\.dme:2:error: #error[[:space:]]+help" log && grep -Fq '1 error, 0 warnings' log; then result=XPASS
+                elif grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi
+            fi ;;
+        w6a_abs_label_proc_style)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:4:error:" log; then result=XPASS; fi ;;
+        w6a_nested_define_indent|w6a_modified_mob_login)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi ;;
+        w6a_div_literal_null_interp)
+            if ((number < first)); then
+                if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+                elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XPASS; fi
+            else
+                if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=PASS; fi
+            fi ;;
+        w6c_colon_world)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fxq "$1.dme:5:error: :w6c_player: undefined type path" log && grep -Fq '2 errors, 0 warnings' log; then
+                result=XFAIL
+            fi ;;
+        w6c_seq_catch_same)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fxq "$1.dme:4:error: ex: previous definition" log && grep -Fq '2 errors, 0 warnings' log; then
+                result=XFAIL
+            fi ;;
+        w6c_nameless_verb)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Eq "^$1\.dme:1:error:" log; then result=XPASS
+            elif [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then
+                result=XFAIL
+            fi ;;
+        w6c_nameless_verb_alone|w6c_nameless_verb_after_named)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log; then result=XPASS
+            elif [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then
+                result=XFAIL
+            fi ;;
+        w6c_bare_return_parent|w6c_interp_parent|w6c_abs_proc_in_proc)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then
+                result=PASS
+            fi ;;
+        w6c_dmm_undef_key)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$expected" log && grep -Fq '1 error, 0 warnings' log; then
+                result=PASS
+            fi ;;
+        w6c_nested_raw_bracket)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq '3 errors, 0 warnings' log; then
+                result=$("${PYTHON:-python3}" - log "$1.dme" <<'PY'
+import sys
+lines = [l.strip() for l in open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()]
+dme = sys.argv[2]
+want = [
+    f'{dme}:2:error: unterminated text (expecting ")',
+    f'{dme}:2:error: ]: expected }}',
+    f'{dme}:2:error: location of top-most unmatched {{',
+]
+errs = [l for l in lines if l.startswith(f"{dme}:2:error: ")]
+print("XFAIL" if errs == want else "FAIL")
+PY
+                )
+            fi ;;
+        w6c_overload_or_standalone)
+            if [[ $status == 0 && -s $1.dmb ]]; then
+                if grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+                elif grep -Fxq "$1.dme:8:warning (no_effect): |: statement has no effect" log &&
+                   grep -Fxq "$1.dme:9:warning (no_effect): |: statement has no effect" log &&
+                   grep -Fq '0 errors, 2 warnings' log; then
+                    result=XFAIL
+                fi
+            fi ;;
+        w6c_kw_global_sub_ovr|w6c_kw_static_sub_ovr)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then
+                result=XFAIL
+            fi ;;
+        w6c_kw_global_newproc_typed|w6c_kw_static_newproc_typed)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '3 errors, 0 warnings' log; then
+                result=XFAIL
+            fi ;;
         executor)
             if [[ $status == 0 && -s executor.dmb ]] && IFS= read -r header < executor.dmb && [[ $header == "$expected" ]]; then result=PASS; fi ;;
         executor_args)
@@ -260,6 +559,53 @@ probe() {
             if [[ $status == 1 ]] && grep -Fq "$expected" log; then result=PASS; fi ;;
         style|page|css_unit)
             if [[ ( $status == 255 || $status == 1 ) && ! -s $1.dmb ]] && grep -aFq "$expected" log; then result=PASS; fi ;;
+        w6b_empty_if|w6b_empty_while)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 0 && -s $1.dmb ]] && grep -Fq "$1.dme:2:warning (no_effect):" log && grep -Fq '0 errors, 1 warning' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:2:error:" log; then result=XPASS; fi ;;
+        w6b_empty_else)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 0 && -s $1.dmb ]] && grep -Eq "^$1\.dme:4:warning \((empty_else|no_effect)\):" log && grep -Fq '0 errors, 1 warning' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:4:error:" log; then result=XPASS; fi ;;
+        w6b_empty_if_warn)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
+        w6b_var_parens_bare|w6b_dup_param_default|w6b_repeated_var_const|w6b_nonexistent_type_decl)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log; then result=XPASS; fi ;;
+        w6b_define_member_dot|w6b_inline_if_spawn|w6b_space_sep_order|w6b_nonexistent_type_colon)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi ;;
+        w6b_define_type_space)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '3 errors, 1 warning' log; then result=XFAIL; fi ;;
+        w6b_missing_skin)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fq '1 error, 0 warnings' log && ! grep -Fq '0 errors,' log; then result=PASS; fi ;;
+        w6b_builtin_named_arg|w6b_builtin_named_copytext_first|w6b_builtin_named_copytext_start|w6b_builtin_named_copytext_end)
+            if [[ $status == 255 && ! -s $1.dmb ]] &&
+               grep -Fxq "$1.dme:2:error: arglist: arglist() or named arguments cannot be used here" log &&
+               grep -Fq '1 error, 0 warnings' log && ! grep -Fq 'missing expression' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+                 grep -Fq '1 error, 0 warnings' log; then result=XFAIL; fi ;;
+        w6b_builtin_named_roll_first|w6b_builtin_named_roll_later)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+               grep -Fq '1 error, 0 warnings' log && ! grep -Fq 'missing expression' log; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log &&
+                 grep -Fxq "$1.dme:2:error: : missing expression" log && grep -Fq '2 errors, 0 warnings' log; then result=XFAIL; fi ;;
+        w6b_builtin_named_control|w6b_color_member_call)
+            if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=PASS; fi ;;
+        w6b_dangling_if|w6b_get_dist_proc|w6b_var_parens|w6b_absent_colon|w6b_nonexistent_type_var)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '1 error,' log; then result=PASS; fi ;;
+        w6b_var_parens_list)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fxq "$1.dme:3:error: bad argument definition" log && grep -Fq '2 errors, 0 warnings' log; then result=PASS; fi ;;
+        w6b_error_warn_counts)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '5 errors, 5 warnings' log; then result=PASS; fi ;;
+        w6b_image_step_xy)
+            if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq 'I.step_y: undefined var' log && grep -Fq '2 errors,' log; then
+                if ((number < first)); then result=XPASS; else result=PASS; fi
+            elif ((number < first && status == 0)) && [[ -s $1.dmb ]]; then
+                result=XFAIL
+            fi ;;
         *)
             if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error,' log; then
                 if ((number < first)); then result=XPASS; else result=PASS; fi
@@ -389,4 +735,109 @@ probe newlist_subtype_after 1637 '4:error: /obj/nl_sub_after: bad constant' 2220
 probe colon_cross_branch_var 1637 '6:error: returnother_typed:mob_only_val: undefined var' 72154
 probe vars_same_name_as_next_type 1637 '8:error: MapType111: undefined var' 111292
 probe self_modified_type 1637 '3:error: /obj/self_mod_win:  compile failed (possible infinite cross-reference loop)' 2388972
+probe w6a_empty_file_literal 1637 '1:error' 2109791
+probe w6a_const_log_error_order 1637 '2:error: 1: log(1,2) is not computable' 2152252
+probe w6a_waitfor_child_true 1637 '6:warning (redundant_waitfor): =: waitfor = TRUE is now obsolete, since it is the default behavior' 2176100
+probe w6a_macro_curly_braces_arg 1637 '3:error: unterminated text doc (expecting "})' 2303152
+probe w6a_macro_closing_brace_indent 1637 "8:error: inconsistent indentation or missing '}'" 2356099
+probe w6a_initial_const_var 1637 '' 2091430
+probe w6a_initial_builtin_const 1637 '' 2274403
+probe w6a_anon_type_const_var 1637 '3:error: W6A_DENS: undefined var' 2129943
+probe w6a_var_repeated_const_path 1637 '1:error' 2130844
+probe w6a_goto_typepath 1637 '2:error' 2383110
+probe w6a_lentext_zero_args 1637 '2:error' 2665358
+probe w6a_lentext_two_args 1637 '2:error' 2665358
+probe w6a_lentext_one_arg_control 1637 '2:warning (new_name): lentext: lentext is being phased out; replace with length' 2665358
+probe w6a_reserved_in_var 1637 '2:error: missing left-hand argument to in.' 2467471
+probe w6a_bad_embedded_expr_msg 1637 '3:error: bad embedded expression [if(foo) foo]' 2067206
+probe w6a_embedded_line_comment 1637 '2:error' 2096520
+probe w6a_embedded_line_comment_assign 1637 '4:error: end of file: expected }' 2096520
+probe w6a_embedded_line_comment_trail 1637 '2:error: bad embedded expression [//] bar]' 2096520
+probe w6a_empty_interp 1637 '2:error' 2109783
+probe w6a_dm_interface_in_proc 1637 '3:error: return_dm_interface: undefined var' 2285984
+probe w6a_dm_interface_control 1637 '' 2285984
+probe w6a_set_indented_mid_proc 1637 'warning' 2299167
+probe w6a_set_late_unindented 1637 'warning' 2299167
+probe w6a_set_leading_control 1637 '' 2299167
+probe w6a_for_space_var 1637 "3:error: i: missing comma ',' or right-paren ')'" 2310224
+probe w6a_for_space_var_control 1637 '' 2310224
+probe w6a_macro_direct_directive 1637 '2:error: #error[[:space:]]+help' 2366472
+probe w6a_macro_param_directive 1637 '2:error: expected expression' 2366472
+probe w6a_macro_wrap_directive 1637 '3:error: #error[[:space:]]+help' 2366472
+probe w6a_empty_var_then_ternary 1637 '6:error: ?: bad variable definition' 2376366
+probe w6a_abs_label_proc_style 1637 '2:warning (unused_var): v: variable defined but not used' 2383112
+probe w6a_abs_label_normal_control 1637 '' 2383112
+probe w6a_param_leading_slash_var 1637 '1:error' 2830750
+probe w6a_nested_define_indent 1637 '2:error: : empty type name (indentation error?)' 2845642
+probe w6a_nested_define_control 1637 '' 2845642
+probe w6a_local_var_message_call 1637 '' 2306737
+probe w6a_local_var_output_join 1637 '' 2347010
+probe w6a_local_var_output_join_interp 1637 '' 2347010
+probe w6a_debug_identifier_if 1637 '' 2073467
+probe w6a_paren_ternary_no_warn 1637 '' 2374624
+probe w6a_global_proc_override_order 1637 '' 2925918
+probe w6a_div_literal_null_interp 1673 '2:error: null: attempted division by zero' 2317890
+probe w6a_mixed_eol_new 1637 '' 2113469
+probe w6a_atom_cross_override 1637 '' 2047590
+probe w6a_atom_proc_cross 1637 '1:error: Cross: duplicate definition (conflicts with built-in proc)' 2047590
+probe w6a_atom_proc_uncross 1637 '1:error: Uncross: duplicate definition (conflicts with built-in proc)' 2047590
+probe w6a_modified_mob_login 1637 '3:error: /mob:  compile failed (possible infinite cross-reference loop)' 2195233
+probe w6a_modified_mob_world_new 1637 '' 2195233
+probe w6a_subproject_include_dmf 1637 '' 2890122
+probe w6a_linux_rel_include_underscore 1637 '' 2553663
+probe w6a_full_paths_indent 1637 'inconsistent indentation' 2357843
+probe w6a_xml_list_override 1637 '' 2053256
+probe w6a_xml_const_expr 1637 '' 2094949
+probe w6a_xml_image_sub_global 1637 '' 2134818
+probe w6b_missing_skin 1637 '1:error: unable to open "missing_skin.dmf".' 85523
+probe w6b_empty_if 1637 '2:warning (no_effect):' 86951
+probe w6b_empty_else 1637 '4:warning (empty_else):' 86951
+probe w6b_empty_while 1637 '2:warning (no_effect):' 86951
+probe w6b_dangling_if 1637 '3:error: : invalid expression' 86951
+probe w6b_empty_if_warn 1637 '2:warning (no_effect): if: if statement has no effect' 86951
+probe w6b_builtin_named_arg 1637 '2:error: findtext: expected 2 to 4 arguments (found 1)' 104357
+probe w6b_builtin_named_copytext_first 1637 '2:error: copytext: expected 2 to 3 arguments (found 1)' 104357
+probe w6b_builtin_named_copytext_start 1637 '2:error: copytext: expected 2 to 3 arguments (found 1)' 104357
+probe w6b_builtin_named_copytext_end 1637 '2:error: copytext: expected 2 to 3 arguments (found 1)' 104357
+probe w6b_builtin_named_roll_first 1637 '2:error: arglist: arglist() or named arguments cannot be used here' 104357
+probe w6b_builtin_named_roll_later 1637 '2:error: arglist: arglist() or named arguments cannot be used here' 104357
+probe w6b_builtin_named_control 1637 '' 104357
+probe w6b_define_type_space 1637 '3:error: list: undefined var' 106048
+probe w6b_define_member_dot 1637 '3:error: .: expected end of statement' 106048
+probe w6b_get_dist_proc 1637 '2:error: get_dist: invalid proc name: reserved word' 110199
+probe w6b_inline_if_spawn 1637 "8:error: else: 'else' clause without preceding 'if' statement" 113281
+probe w6b_var_parens 1637 '2:error: bad argument definition' 114704
+probe w6b_var_parens_bare 1637 '1:error:' 114704
+probe w6b_var_parens_list 1637 '2:error: bad argument definition' 114704
+probe w6b_image_step_xy 1638 '3:error: I.step_x: undefined var' 793790
+probe w6b_color_member_call 1637 '' 1028703
+probe w6b_absent_colon 1637 '3:error: u:cw6_totally_absent_var_xyz: undefined var' 1511113
+probe w6b_space_sep_order 1637 '2:error: =: expected 2 arguments (found 4)' 1622369
+probe w6b_dup_param_default 1637 '1:error:' 1687150
+probe w6b_error_warn_counts 1637 '1:error: #error "e1"' 1761473
+probe w6b_nonexistent_type_decl 1637 '2:error:' 1844695
+probe w6b_nonexistent_type_colon 1637 '5:error: o:x: undefined type: /nonexistent_type_xyz' 1844695
+probe w6b_nonexistent_type_var 1637 '5:error: o.x: undefined type: /nonexistent_type_xyz' 1844695
+probe w6b_repeated_var_const 1637 '2:error:' 1952511
+probe w6c_colon_world 1637 '4:error: :w6c_grass: undefined type path' 84385
+probe w6c_colon_world_control 1637 '' 84385
+probe w6c_seq_catch_same 1637 '8:error: ex: duplicate definition' 1958696
+probe w6c_seq_catch_renamed 1637 '' 1958696
+probe w6c_nameless_verb 1637 '3:warning (unused_label): named_v: unused label' 1993834
+probe w6c_nameless_verb_alone 1637 '1:error' 1993834
+probe w6c_nameless_verb_after_named 1637 '3:error' 1993834
+probe w6c_named_verb_control 1637 '' 1993834
+probe w6c_bare_return_parent 1637 '3:error: return..: .. is not a var' 2266463
+probe w6c_interp_parent 1637 '3:error: ..: .. is not a var' 2266463
+probe w6c_valid_parent_control 1637 '' 2266463
+probe w6c_dmm_undef_key 1637 'w6c_bad.dmm:5:error: undefined map symbol: "b"' 2338657
+probe w6c_dmm_valid_key 1637 '' 2338657
+probe w6c_abs_proc_in_proc 1637 '4:error: proc definition not allowed inside another proc' 2408847
+probe w6c_member_before_local 1637 '4:warning (var_before_def): val: use of val precedes its definition' 98056
+probe w6c_nested_raw_bracket 1637 '2:error: unterminated text (expecting ")' 2552825
+probe w6c_overload_or_standalone 1637 '8:warning (no_effect): |: statement has no effect' 2528558
+probe w6c_kw_global_sub_ovr 1637 '8:error: returnsrc: undefined type: /obj/sub' 2588075
+probe w6c_kw_static_sub_ovr 1637 '8:error: returnsrc: undefined type: /obj/sub' 2588075
+probe w6c_kw_global_newproc_typed 1637 '7:error: a.mine: undefined proc' 2588075
+probe w6c_kw_static_newproc_typed 1637 '7:error: a.mine: undefined proc' 2588075
 finish_checks

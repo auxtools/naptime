@@ -1,0 +1,31 @@
+#define DEBUG
+#include "../framework/runner.dm"
+#include "error_filename_trigger.dm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("compiler/debug/error_filename_small", /proc/check_error_filename_small, 2134168)
+    finish()
+    del(world)
+
+/proc/check_error_filename_small()
+    var/caught = 0
+    var/err_name = null
+    var/err_file = null
+    var/err_line = 0
+    try
+        trigger_err_2134168()
+    catch(var/exception/e)
+        caught++
+        err_name = trimtext(e.name)
+        err_file = e.file
+        err_line = e.line
+    CHECK_EQ(caught, 1)
+    CHECK_EQ(err_name, "list index out of bounds")
+    CHECK_EQ(err_file, "error_filename_trigger.dm")
+    CHECK_EQ(err_line, 3)

@@ -1,0 +1,44 @@
+#include "../framework/runner.dm"
+
+/proc/known_failures(id)
+    return null
+
+/world
+    maxx = 255
+    maxy = 255
+    maxz = 3
+
+/world/New()
+    nt_start()
+    test("appearance/render/turf_65535_vis", /proc/test_turf_65535_vis, 2378173)
+    finish()
+    del(world)
+
+/proc/test_turf_65535_vis()
+    var/turf/target = locate(1, 3, 2)
+    var/turf/adj = locate(2, 3, 2)
+    CHECK_EQ(istype(target, /turf), 1)
+    CHECK_EQ(istype(adj, /turf), 1)
+    CHECK_EQ(islist(target.vis_contents), 1)
+    CHECK_EQ(islist(target.vis_locs), 1)
+    CHECK_EQ(islist(adj.vis_contents), 1)
+    CHECK_EQ(islist(adj.vis_locs), 1)
+
+    var/obj/child = new
+    CHECK_CALL(target.vis_contents += child)
+    CHECK_EQ(child in target.vis_contents, 1)
+    CHECK_EQ(target in child.vis_locs, 1)
+    CHECK_CALL(target.vis_contents -= child)
+    CHECK_EQ(child in target.vis_contents, 0)
+    CHECK_EQ(target in child.vis_locs, 0)
+
+    var/obj/parent = new
+    CHECK_CALL(parent.vis_contents += target)
+    CHECK_EQ(target in parent.vis_contents, 1)
+    CHECK_EQ(parent in target.vis_locs, 1)
+    CHECK_CALL(parent.vis_contents -= target)
+    CHECK_EQ(target in parent.vis_contents, 0)
+    CHECK_EQ(parent in target.vis_locs, 0)
+
+    del child
+    del parent

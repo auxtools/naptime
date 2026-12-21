@@ -1,0 +1,4 @@
+/image/xl_honk
+	icon_state = "hrm"
+/var/xl_global = "ok"
+var/xl_noslash = "ok2"

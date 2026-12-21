@@ -1,0 +1,3 @@
+var/test2() = 20
+/world/New()
+    del(world)

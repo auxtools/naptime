@@ -1,0 +1,9 @@
+/datum/d
+    var/const/var/foo = 2
+    proc/mutate()
+        foo = 9
+        return foo
+/world/New()
+    var/datum/d/o = new
+    world.log << o.mutate()
+    del(world)

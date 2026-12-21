@@ -1,0 +1,5 @@
+/proc/check_normal_label()
+	var/v = 1
+	goto sub
+	sub:
+	return v

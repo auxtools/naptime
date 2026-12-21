@@ -1,0 +1,6 @@
+/datum/xl_fresh
+	var/items = list(/atom, /atom/movable, "honk" = 2, list())
+/datum/xl_base
+	var/items = list()
+/datum/xl_base/sub
+	items = list(/atom, /atom/movable, "honk" = 2, list())

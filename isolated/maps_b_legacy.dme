@@ -1,0 +1,83 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 10
+    maxy = 8
+    maxz = 1
+    turf = /turf/mode_floor
+    movement_mode = LEGACY_MOVEMENT_MODE
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/legacy/aligned_bound_offsets", /proc/test_mbl_aligned_bound_offsets, 1817225)
+    finish()
+    del(world)
+
+/proc/test_mbl_aligned_bound_offsets()
+    CHECK_EQ(world.movement_mode, LEGACY_MOVEMENT_MODE)
+    // Tile-aligned bound offsets stay single-tile aligned with zero effective offset
+    for(var/off in list(0, -32, 32))
+        var/obj/mode_mover/mx = new(locate(5, 3, 1))
+        var/obj/mode_mover/my = new(locate(5, 6, 1))
+        try
+            mx.bound_x = off
+            CHECK_EQ(step(mx, EAST), 1)
+            var/turf/ex_t = locate(6 + (off / 32), 3, 1)
+            CHECK_EQ(mx.loc, ex_t)
+            CHECK_EQ(mx.step_x, -off)
+            CHECK_EQ(mx.step_y, 0)
+            CHECK_EQ(mx.step_x + mx.bound_x, 0)
+            CHECK_EQ(mx.locs.len, 1)
+            CHECK_EQ(ex_t in mx.locs, 1)
+
+            my.bound_y = off
+            CHECK_EQ(step(my, NORTH), 1)
+            var/turf/ey_t = locate(5, 7 + (off / 32), 1)
+            CHECK_EQ(my.loc, ey_t)
+            CHECK_EQ(my.step_x, 0)
+            CHECK_EQ(my.step_y, -off)
+            CHECK_EQ(my.step_y + my.bound_y, 0)
+            CHECK_EQ(my.locs.len, 1)
+            CHECK_EQ(ey_t in my.locs, 1)
+        catch(var/e)
+            del mx
+            del my
+            throw e
+        del mx
+        del my
+
+    // One-pixel offset comparison in legacy mode straddles two turfs with nonzero effective offset
+    var/obj/mode_mover/px = new(locate(5, 3, 1))
+    var/obj/mode_mover/py = new(locate(5, 6, 1))
+    try
+        px.bound_x = 1
+        CHECK_EQ(step(px, EAST), 1)
+        var/turf/px_t1 = locate(6, 3, 1)
+        var/turf/px_t2 = locate(7, 3, 1)
+        CHECK_EQ(px.loc, px_t1)
+        CHECK_EQ(px.step_x, 0)
+        CHECK_EQ(px.step_x + px.bound_x, 1)
+        CHECK_EQ(px.locs.len, 2)
+        CHECK_EQ(px_t1 in px.locs, 1)
+        CHECK_EQ(px_t2 in px.locs, 1)
+
+        py.bound_y = 1
+        CHECK_EQ(step(py, NORTH), 1)
+        var/turf/py_t1 = locate(5, 7, 1)
+        var/turf/py_t2 = locate(5, 8, 1)
+        CHECK_EQ(py.loc, py_t1)
+        CHECK_EQ(py.step_y, 0)
+        CHECK_EQ(py.step_y + py.bound_y, 1)
+        CHECK_EQ(py.locs.len, 2)
+        CHECK_EQ(py_t1 in py.locs, 1)
+        CHECK_EQ(py_t2 in py.locs, 1)
+    catch(var/e)
+        del px
+        del py
+        throw e
+    del px
+    del py

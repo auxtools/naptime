@@ -1,0 +1,184 @@
+#include "../framework/runner.dm"
+#include "map_c_dmm.dmm"
+
+/world
+    visibility = 0
+    icon_size = 32
+
+/proc/known_failures(id)
+    if(id == "map/c/dmm_nested_datum_init")
+        return list(\
+            "ti.outer_id_in_new > 0 expected 1 got 0",\
+            "ti.inner_seen_in_new expected 1 got 0",\
+            "ti.inner_id_in_new > 0 expected 1 got 0",\
+            "ti.compute_in_new expected 3 got -1",\
+            "ti.outer.id_num > 0 expected 1 got 0",\
+            "istype(ti.outer.part, /datum/mc_nested_inner) expected 1 got 0")
+    return null
+
+var/mc_nested_inner_seq = 0
+var/mc_nested_outer_seq = 0
+
+/datum/mc_nested_inner
+    var/id_num = 0
+    var/val = 0
+
+    New()
+        mc_nested_inner_seq++
+        id_num = mc_nested_inner_seq
+        val = 2
+
+    proc/compute()
+        return val + 1
+
+/datum/mc_nested_outer
+    var/id_num = 0
+    var/datum/mc_nested_inner/part
+
+    New(datum/mc_nested_inner/p)
+        mc_nested_outer_seq++
+        id_num = mc_nested_outer_seq
+        part = p
+
+    proc/compute()
+        return istype(part, /datum/mc_nested_inner) ? part.compute() : -1
+
+/turf/mc_plain
+
+/turf/mc_top
+    name = "mc_top"
+
+/turf/mc_lower
+    name = "mc_lower"
+
+/turf/mc_blue_alpha
+    color = "#0000ff"
+    alpha = 128
+
+/mob/mc_blue_mob
+    color = "#0000ff"
+    alpha = 128
+
+/obj/mc_step_mover
+    name = "mc_step_mover"
+
+/turf/mc_nested_turf
+    var/datum/mc_nested_outer/outer = new(new /datum/mc_nested_inner())
+    var/outer_seen_in_new = 0
+    var/outer_id_in_new = 0
+    var/inner_seen_in_new = 0
+    var/inner_id_in_new = 0
+    var/compute_in_new = 0
+
+    New()
+        ..()
+        outer_seen_in_new = istype(outer, /datum/mc_nested_outer)
+        if(outer_seen_in_new)
+            outer_id_in_new = outer.id_num
+            inner_seen_in_new = istype(outer.part, /datum/mc_nested_inner)
+            if(inner_seen_in_new)
+                inner_id_in_new = outer.part.id_num
+            compute_in_new = outer.compute()
+
+/world/New()
+    nt_start()
+    test("map/c/dmm_underlay_plane_offset", /proc/check_mc_dmm_underlay_plane_offset, 2473581)
+    test("map/c/dmm_underlay_xy_offsets", /proc/check_mc_dmm_underlay_xy_offsets, 911629)
+    test("map/c/dmm_turf_color_alpha", /proc/check_mc_dmm_turf_color_alpha, 1377645)
+    test("map/c/dmm_step_y_negative", /proc/check_mc_dmm_step_y_negative, 878549)
+    test("map/c/dmm_nested_datum_init", /proc/check_mc_dmm_nested_datum_init, 100819)
+    finish()
+    del(world)
+
+/proc/check_mc_dmm_underlay_plane_offset()
+    // (1,2,1) = b (stacked), (2,2,1) = c (unstacked control)
+    var/turf/mc_top/stacked = locate(1, 2, 1)
+    var/turf/mc_lower/ctrl = locate(2, 2, 1)
+    CHECK_EQ(istype(stacked, /turf/mc_top), 1)
+    CHECK_EQ(istype(ctrl, /turf/mc_lower), 1)
+    CHECK_EQ(ctrl.plane, -3)
+    CHECK_EQ(ctrl.pixel_x, 5)
+    CHECK_EQ(ctrl.pixel_y, -7)
+    CHECK_EQ(stacked.underlays.len >= 1, 1)
+    if(stacked.underlays.len >= 1)
+        CHECK_EQ(stacked.underlays[1]:plane, ctrl.plane)
+        CHECK_EQ(stacked.underlays[1]:pixel_x, ctrl.pixel_x)
+        CHECK_EQ(stacked.underlays[1]:pixel_y, ctrl.pixel_y)
+
+/proc/check_mc_dmm_underlay_xy_offsets()
+    // (3,2,1) = d (top offsets 11,13; lower 2,3), (4,2,1) = e (top 0,0; lower 6,8)
+    var/turf/mc_top/td = locate(3, 2, 1)
+    var/turf/mc_top/te = locate(4, 2, 1)
+    CHECK_EQ(td.pixel_x, 11)
+    CHECK_EQ(td.pixel_y, 13)
+    CHECK_EQ(td.underlays.len >= 1, 1)
+    if(td.underlays.len >= 1)
+        CHECK_EQ(td.underlays[1]:pixel_x, 2)
+        CHECK_EQ(td.underlays[1]:pixel_y, 3)
+    CHECK_EQ(te.pixel_x, 0)
+    CHECK_EQ(te.pixel_y, 0)
+    CHECK_EQ(te.underlays.len >= 1, 1)
+    if(te.underlays.len >= 1)
+        CHECK_EQ(te.underlays[1]:pixel_x, 6)
+        CHECK_EQ(te.underlays[1]:pixel_y, 8)
+
+/proc/check_mc_dmm_turf_color_alpha()
+    // (1,3,1) = f (type defaults), (2,3,1) = g (override), (4,3,1) = j (mob control)
+    var/turf/mc_blue_alpha/tf = locate(1, 3, 1)
+    var/turf/mc_blue_alpha/tg = locate(2, 3, 1)
+    var/mob/mc_blue_mob/mj = locate(/mob/mc_blue_mob) in locate(4, 3, 1)
+    CHECK_EQ(lowertext("[tf.color]"), "#0000ff")
+    CHECK_EQ(tf.alpha, 128)
+    CHECK_EQ(lowertext("[tg.color]"), "#00ff00")
+    CHECK_EQ(tg.alpha, 64)
+    CHECK_EQ(istype(mj, /mob/mc_blue_mob), 1)
+    if(istype(mj, /mob/mc_blue_mob))
+        CHECK_EQ(lowertext("[mj.color]"), "#0000ff")
+        CHECK_EQ(mj.alpha, 128)
+
+/proc/check_mc_dmm_step_y_negative()
+    // h placed at (2,4,1) with step_y = -60 on 32px map -> shifts 2 tiles south to (2,2,1) with step_y = 4
+    var/obj/mc_step_mover/m = locate(/obj/mc_step_mover) in world
+    CHECK_EQ(istype(m, /obj/mc_step_mover), 1)
+    if(istype(m, /obj/mc_step_mover))
+        CHECK_EQ(m.x, 2)
+        CHECK_EQ(m.y, 2)
+        CHECK_EQ(m.step_y, 4)
+
+/proc/check_mc_dmm_nested_datum_init()
+    // (3,3,1) = i: check constructor-time observations and final child values for nested new(new ...)
+    var/turf/mc_nested_turf/ti = locate(3, 3, 1)
+    CHECK_EQ(istype(ti, /turf/mc_nested_turf), 1)
+    CHECK_EQ(ti.outer_seen_in_new, 1)
+    CHECK_EQ(ti.outer_id_in_new > 0, 1)
+    CHECK_EQ(ti.inner_seen_in_new, 1)
+    CHECK_EQ(ti.inner_id_in_new > 0, 1)
+    CHECK_EQ(ti.compute_in_new, 3)
+
+    CHECK_EQ(istype(ti.outer, /datum/mc_nested_outer), 1)
+    if(istype(ti.outer, /datum/mc_nested_outer))
+        CHECK_EQ(ti.outer.id_num > 0, 1)
+        CHECK_EQ(istype(ti.outer.part, /datum/mc_nested_inner), 1)
+        if(istype(ti.outer.part, /datum/mc_nested_inner))
+            CHECK_EQ(ti.outer.part.id_num > 0, 1)
+            CHECK_EQ(ti.outer.part.val, 2)
+            CHECK_EQ(ti.outer.compute(), 3)
+
+    // Dynamic control on another cell
+    var/turf/mc_nested_turf/dyn = new(locate(1, 1, 1))
+    CHECK_EQ(dyn.outer_seen_in_new, 1)
+    CHECK_EQ(dyn.outer_id_in_new > 0, 1)
+    CHECK_EQ(dyn.inner_seen_in_new, 1)
+    CHECK_EQ(dyn.inner_id_in_new > 0, 1)
+    CHECK_EQ(dyn.compute_in_new, 3)
+    CHECK_EQ(istype(dyn.outer, /datum/mc_nested_outer), 1)
+    CHECK_EQ(dyn.outer != ti.outer, 1)
+    if(istype(dyn.outer, /datum/mc_nested_outer))
+        CHECK_EQ(dyn.outer.id_num > 0, 1)
+        CHECK_EQ(istype(dyn.outer.part, /datum/mc_nested_inner), 1)
+        if(istype(dyn.outer.part, /datum/mc_nested_inner))
+            CHECK_EQ(dyn.outer.part.id_num > 0, 1)
+            CHECK_EQ(dyn.outer.part.val, 2)
+            CHECK_EQ(dyn.outer.compute(), 3)
+            if(istype(ti.outer, /datum/mc_nested_outer) && istype(ti.outer.part, /datum/mc_nested_inner))
+                CHECK_EQ(dyn.outer.part != ti.outer.part, 1)

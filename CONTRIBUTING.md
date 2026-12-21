@@ -51,7 +51,7 @@ Run an isolated suite with `./run.sh --suite NAME` or `./run.ps1 -Suite NAME`. A
 | `constructor` | Constructor overrides that affect the whole world |
 | `output` | Input and output overloads and resource errors |
 | `debug`, `overflow` | Error handling and call stacks |
-| `diagnostics`, `progress` | Compiler errors, warnings, and map progress |
+| `diagnostics`, `progress`, `compiler_projects` | Compiler errors, warnings, map progress, and multi-project or CLI checks |
 | `files`, `icons`, `map` | Files, icons, maps, and world lifecycle |
 | `http` | HTTP and HTTPS on 127.0.0.1 |
 | `incremental` | Renamed resources across builds |
@@ -65,7 +65,7 @@ Run an isolated suite with `./run.sh --suite NAME` or `./run.ps1 -Suite NAME`. A
 | `server` | Safe mode, world settings, tick rate, and shutdown |
 | `while` | A labeled loop that fails to compile on affected builds |
 
-On Windows, install Git for Windows to run suites that use shell setup (`diagnostics`, `progress`, `peer`, `http`, `logging`, `limits`, `incremental`, `var_ids`, `macros`, and `while`).
+On Windows, install Git for Windows to run suites that use shell setup (`diagnostics`, `progress`, `compiler_projects`, `peer`, `http`, `logging`, `limits`, `incremental`, `var_ids`, `macros`, and `while`).
 
 `http` runs a local Python 3 server. Set `PYTHON` to your Python 3 executable if `python3` is not available. For HTTPS, set `NAPTIME_TEST_CERT` and `NAPTIME_TEST_KEY` to absolute paths for a 127.0.0.1 test certificate and its key. Without them, the HTTPS check is unavailable.
 

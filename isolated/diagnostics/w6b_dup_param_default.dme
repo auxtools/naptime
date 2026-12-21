@@ -1,0 +1,5 @@
+/proc/p(a = 1, a = 2)
+    return a
+/world/New()
+    world.log << p()
+    del(world)
