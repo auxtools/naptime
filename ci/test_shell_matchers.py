@@ -1370,8 +1370,6 @@ source isolated/diagnostics.sh
 
         # 2. Exact single-error probes (including wrapped macro escaped ident)
         exact_err_probes = [
-            ("tail_param_undef_body_ref", "2:error: returna.b.c.d: undefined var"),
-            ("tail_path_cross_root_override", "7:error: return/mob/living.proc/cross_root_target: undefined type path"),
             ("tail_safe_untyped_dot_same_name", "8:error: y.my_proc: undefined proc"),
             ("tail_macro_escaped_ident_wrapped", "3:error: asdf: undefined var"),
         ]
@@ -1390,6 +1388,80 @@ source isolated/diagnostics.sh
                 _, out, err = self._run_suite("diagnostics", f"compiler/diagnostic/{fixture}", {f"{fixture}.dme": {"rc": 255, "out": "other.dme does not exist.\n" + good_out}})
                 self.assertEqual(err, "")
                 self.assertEqual(self._case_status(out, f"compiler/diagnostic/{fixture}"), "FAIL")
+
+        # 2b. tail_param_undef_body_ref (83489): line-2-only is XFAIL; line-1 formal fix (alone, 2 distinct, or with exact line-2) is XPASS
+        ref_xfail = (
+            "DM compiler version 516.1693\n"
+            "loading tail_param_undef_body_ref.dme\n"
+            "tail_param_undef_body_ref.dme:2:error: returna.b.c.d: undefined var\n"
+            "tail_param_undef_body_ref.dmb - 1 error, 0 warnings (0:01)\n"
+        )
+        for label, body, want in [
+            ("line2_xfail", ref_xfail, "XFAIL"),
+            (
+                "line1_only_xpass",
+                "DM compiler version 516.1693\nloading tail_param_undef_body_ref.dme\n"
+                "tail_param_undef_body_ref.dme:1:error: a.b.c.d: invalid parameter name\n"
+                "tail_param_undef_body_ref.dmb - 1 error, 0 warnings (0:01)\n",
+                "XPASS",
+            ),
+            (
+                "line1_two_distinct_xpass",
+                "DM compiler version 516.1693\nloading tail_param_undef_body_ref.dme\n"
+                "tail_param_undef_body_ref.dme:1:error: a.b.c.d: invalid parameter name\n"
+                "tail_param_undef_body_ref.dme:1:error: .: unexpected token\n"
+                "tail_param_undef_body_ref.dmb - 2 errors, 0 warnings (0:01)\n",
+                "XPASS",
+            ),
+            (
+                "line1_and_line2_xpass",
+                "DM compiler version 516.1693\nloading tail_param_undef_body_ref.dme\n"
+                "tail_param_undef_body_ref.dme:1:error: a.b.c.d: invalid parameter name\n"
+                "tail_param_undef_body_ref.dme:2:error: returna.b.c.d: undefined var\n"
+                "tail_param_undef_body_ref.dmb - 2 errors, 0 warnings (0:01)\n",
+                "XPASS",
+            ),
+            (
+                "line1_dup_fail",
+                "DM compiler version 516.1693\nloading tail_param_undef_body_ref.dme\n"
+                "tail_param_undef_body_ref.dme:1:error: a.b.c.d: invalid parameter name\n"
+                "tail_param_undef_body_ref.dme:1:error: a.b.c.d: invalid parameter name\n"
+                "tail_param_undef_body_ref.dmb - 2 errors, 0 warnings (0:01)\n",
+                "FAIL",
+            ),
+            (
+                "line1_unrelated_fail",
+                "DM compiler version 516.1693\nloading tail_param_undef_body_ref.dme\n"
+                "tail_param_undef_body_ref.dme:1:error: unrelated\n"
+                "tail_param_undef_body_ref.dmb - 1 error, 0 warnings (0:01)\n",
+                "FAIL",
+            ),
+            (
+                "line1_unrelated_with_line2_fail",
+                "DM compiler version 516.1693\nloading tail_param_undef_body_ref.dme\n"
+                "tail_param_undef_body_ref.dme:1:error: world.contents: bad argument definition\n"
+                "tail_param_undef_body_ref.dme:2:error: returna.b.c.d: undefined var\n"
+                "tail_param_undef_body_ref.dmb - 2 errors, 0 warnings (0:01)\n",
+                "FAIL",
+            ),
+            (
+                "line1_with_wrong_line2_fail",
+                "DM compiler version 516.1693\nloading tail_param_undef_body_ref.dme\n"
+                "tail_param_undef_body_ref.dme:1:error: a.b.c.d: invalid parameter name\n"
+                "tail_param_undef_body_ref.dme:2:error: unrelated\n"
+                "tail_param_undef_body_ref.dmb - 2 errors, 0 warnings (0:01)\n",
+                "FAIL",
+            ),
+            ("stray_line_fail", "other.dme does not exist.\n" + ref_xfail, "FAIL"),
+        ]:
+            with self.subTest(tail_param_undef=label):
+                _, out, err = self._run_suite(
+                    "diagnostics",
+                    "compiler/diagnostic/tail_param_undef_body_ref",
+                    {"tail_param_undef_body_ref.dme": {"rc": 255, "out": body}},
+                )
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, "compiler/diagnostic/tail_param_undef_body_ref"), want)
 
         # Wrapped macro must reject corrupted aasdf
         bad_aasdf = (
@@ -1492,19 +1564,39 @@ source isolated/diagnostics.sh
             self.assertEqual(err, "")
             self.assertEqual(self._case_status(out, "compiler/diagnostic/tail_var_block_proc_decl"), "FAIL")
 
-        # 5. Malformed param probes: reject line-2 errors, cross-fixture bodies, and wrong tokens; XPASS on genuine line-1 rejection
+        # 5. Malformed param probes: reject line-2 errors, cross-fixture bodies, wrong tokens, and duplicate identical 2-error lines; XPASS on 1 or 2 distinct line-1 rejections
         param_cases = [
-            ("param_dotted", "a.b.c.d: bad argument definition", "world.contents: bad argument definition"),
-            ("param_call", "src.Login(): bad argument definition", "a.b.c.d: bad argument definition"),
-            ("param_double_call", "src.Move()(): bad argument definition", "world.contents: bad argument definition"),
-            ("param_world_member", "world.contents: bad argument definition", "a.b.c.d: bad argument definition"),
+            ("param_dotted", "a.b.c.d: bad argument definition", ".: unexpected token", "world.contents: bad argument definition"),
+            ("param_call", "src.Login(): bad argument definition", ".: unexpected token", "a.b.c.d: bad argument definition"),
+            ("param_double_call", "src.Move()(): bad argument definition", ".: unexpected token", "world.contents: bad argument definition"),
+            ("param_world_member", "world.contents: bad argument definition", ".: unexpected token", "a.b.c.d: bad argument definition"),
         ]
-        for fixture, good_body, wrong_tok_body in param_cases:
+        for fixture, good_body, second_body, wrong_tok_body in param_cases:
             with self.subTest(param_probe=fixture):
                 good_1 = f"DM compiler version 516.1693\nloading {fixture}.dme\n{fixture}.dme:1:error: {good_body}\n{fixture}.dmb - 1 error, 0 warnings (0:01)\n"
                 _, out, err = self._run_suite("diagnostics", f"compiler/diagnostic/{fixture}", {f"{fixture}.dme": {"rc": 255, "out": good_1}})
                 self.assertEqual(err, "")
                 self.assertEqual(self._case_status(out, f"compiler/diagnostic/{fixture}"), "XPASS")
+
+                good_2_distinct = (
+                    f"DM compiler version 516.1693\nloading {fixture}.dme\n"
+                    f"{fixture}.dme:1:error: {good_body}\n"
+                    f"{fixture}.dme:1:error: {second_body}\n"
+                    f"{fixture}.dmb - 2 errors, 0 warnings (0:01)\n"
+                )
+                _, out, err = self._run_suite("diagnostics", f"compiler/diagnostic/{fixture}", {f"{fixture}.dme": {"rc": 255, "out": good_2_distinct}})
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, f"compiler/diagnostic/{fixture}"), "XPASS")
+
+                bad_2_dup = (
+                    f"DM compiler version 516.1693\nloading {fixture}.dme\n"
+                    f"{fixture}.dme:1:error: {good_body}\n"
+                    f"{fixture}.dme:1:error: {good_body}\n"
+                    f"{fixture}.dmb - 2 errors, 0 warnings (0:01)\n"
+                )
+                _, out, err = self._run_suite("diagnostics", f"compiler/diagnostic/{fixture}", {f"{fixture}.dme": {"rc": 255, "out": bad_2_dup}})
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, f"compiler/diagnostic/{fixture}"), "FAIL")
 
                 for bad_line in (
                     f"{fixture}.dme:2:error: {good_body}",
@@ -1686,6 +1778,173 @@ source isolated/diagnostics.sh
         _, out, err = self._run_suite("compiler_projects", "compiler/projects/macro_chain_variants", clean_dm, dd_mcv_num)
         self.assertEqual(err, "")
         self.assertEqual(self._case_status(out, "compiler/projects/macro_chain_variants"), "FAIL")
+
+        # 4. Direct original naptime.log validation across ALL 7 subprojects:
+        #    reject embedded CR, embedded NUL, wrong file + valid stdout, conflicting stdout; accept CRLF and 516.1665 file-only
+        project_variants = [
+            (
+                "compiler/projects/global_string_literal_bytes",
+                "PASS",
+                ["OUT=4:97,115,100,102", "OUT=4:113,119,101,114", "OUT=4:122,120,99,118|4:122,120,99,118"],
+            ),
+            (
+                "compiler/projects/mixed_indent_entered",
+                "PASS",
+                ["OUT=a,b,c", "OUT=a,a2,b,c"],
+            ),
+            (
+                "compiler/projects/macro_chain_variants",
+                "XPASS",
+                ["OUT=4:1,2,a,b:1111", "OUT=4:1,2,a,b:1111"],
+            ),
+        ]
+        for case_id, ok_status, markers in project_variants:
+            # Valid CRLF and 516.1665 file-only form
+            for build_ver, ending in (("516.1693", "\r\n"), ("516.1665", "\n")):
+                dm_ver = {
+                    "p.dme": {
+                        "rc": 0,
+                        "write_files": {"p.dmb": "DMB"},
+                        "out": f"DM compiler version {build_ver}\nloading p.dme\nsaving p.dmb\np.dmb - 0 errors, 0 warnings (0:01)\n",
+                    }
+                }
+                dd_valid = {"steps": [{"rc": 0, "write_files": {"naptime.log": m + ending}} for m in markers]}
+                with self.subTest(case=case_id, build=build_ver, ending=repr(ending)):
+                    _, out, err = self._run_suite("compiler_projects", case_id, dm_ver, dd_valid, build=build_ver)
+                    self.assertEqual(err, "")
+                    self.assertEqual(self._case_status(out, case_id), ok_status)
+
+            # Mutate each individual subproject: embedded CR, embedded NUL, wrong file + valid stdout, duplicate stdout
+            for idx, target_marker in enumerate(markers):
+                cr_marker = target_marker[:6] + "\r" + target_marker[6:]
+                nul_marker = target_marker[:6] + "\x00" + target_marker[6:]
+                bad_steps_list = [
+                    ("embedded_cr", {"rc": 0, "write_files": {"naptime.log": cr_marker + "\n"}}),
+                    ("embedded_nul", {"rc": 0, "write_files": {"naptime.log": nul_marker + "\n"}}),
+                    ("garbage_file_valid_stdout", {"rc": 0, "stdout_bytes": target_marker + "\n", "write_files": {"naptime.log": "garbage\n"}}),
+                    ("conflicting_stdout", {"rc": 0, "stdout_bytes": "OUT=WRONG\n", "write_files": {"naptime.log": target_marker + "\n"}}),
+                ]
+                for mut_name, bad_step in bad_steps_list:
+                    steps = [{"rc": 0, "write_files": {"naptime.log": m + "\n"}} for m in markers]
+                    steps[idx] = bad_step
+                    with self.subTest(case=case_id, sub_idx=idx, mut=mut_name):
+                        _, out, err = self._run_suite("compiler_projects", case_id, clean_dm, {"steps": steps})
+                        self.assertEqual(err, "")
+                        self.assertEqual(self._case_status(out, case_id), "FAIL")
+
+    def test_compiler_log_nul_rejection(self):
+        # 1. Exact matcher: embedded NUL inside expected message must FAIL with zero stderr
+        nul_zero_div = (
+            "DM compiler version 516.1693\n"
+            "loading zero_div_null_lit.dme\n"
+            "zero_div_null_lit.dme:1:error: null: attempted division by ze\x00ro\n"
+            "zero_div_null_lit.dmb - 1 error, 0 warnings (0:01)\n"
+        )
+        _, out, err = self._run_suite(
+            "diagnostics",
+            "compiler/diagnostic/zero_div_null_lit",
+            {"zero_div_null_lit.dme": {"rc": 255, "out": nul_zero_div}},
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/zero_div_null_lit"), "FAIL")
+
+        # 2. Exact 4-error matcher: trailing NUL on last diagnostic must FAIL with zero stderr
+        nul_chain = (
+            "DM compiler version 516.1693\n"
+            "loading tail_macro_chain_bare.dme\n"
+            "tail_macro_chain_bare.dme:8:error: _END: missing comma ',' or right-paren ')'\n"
+            "tail_macro_chain_bare.dme:8:error: _END: expected end of statement\n"
+            "tail_macro_chain_bare.dme:8:error: ): expected }\n"
+            "tail_macro_chain_bare.dme:6:error: location of top-most unmatched {\x00\n"
+            "tail_macro_chain_bare.dmb - 4 errors, 0 warnings (0:01)\n"
+        )
+        _, out, err = self._run_suite(
+            "diagnostics",
+            "compiler/diagnostic/tail_macro_chain_bare",
+            {"tail_macro_chain_bare.dme": {"rc": 255, "out": nul_chain}},
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(self._case_status(out, "compiler/diagnostic/tail_macro_chain_bare"), "FAIL")
+
+        # 3. Regex matchers: NUL-hidden suffix after valid error must FAIL with zero stderr
+        regex_nul_cases = [
+            ("param_dotted", "1:error: a.b.c.d: invalid parameter name\x00: unrelated"),
+            ("param_call", "1:error: src.Login(): invalid parameter name\x00: unrelated"),
+            ("param_double_call", "1:error: src.Move()(): invalid parameter name\x00: unrelated"),
+            ("param_world_member", "1:error: world.contents: invalid parameter name\x00: unrelated"),
+            ("tail_param_undef_body_ref", "1:error: a.b.c.d: invalid parameter name\x00: unrelated"),
+            ("tail_var_block_proc_decl", "3:error: New: bad variable definition\x00: unrelated"),
+        ]
+        for fixture, diag in regex_nul_cases:
+            with self.subTest(regex_nul=fixture):
+                bad_out = (
+                    f"DM compiler version 516.1693\n"
+                    f"loading {fixture}.dme\n"
+                    f"{fixture}.dme:{diag}\n"
+                    f"{fixture}.dmb - 1 error, 0 warnings (0:01)\n"
+                )
+                _, out, err = self._run_suite("diagnostics", f"compiler/diagnostic/{fixture}", {f"{fixture}.dme": {"rc": 255, "out": bad_out}})
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, f"compiler/diagnostic/{fixture}"), "FAIL")
+
+    def test_cross_root_proc_path_probes(self):
+        # Both path_cross_root and tail_path_cross_root_override (2965208):
+        # exact undefined-type-path -> XFAIL; clean compile + runtime /datum/proc/cross_root_target -> XPASS;
+        # clean compile + wrong/missing/damaged runtime output or unrelated compile error -> FAIL
+        for fixture, line_no in (("path_cross_root", 4), ("tail_path_cross_root_override", 7)):
+            case_id = f"compiler/diagnostic/{fixture}"
+            xfail_out = (
+                f"DM compiler version 516.1693\n"
+                f"loading {fixture}.dme\n"
+                f"{fixture}.dme:{line_no}:error: return/mob/living.proc/cross_root_target: undefined type path\n"
+                f"{fixture}.dmb - 1 error, 0 warnings (0:01)\n"
+            )
+            clean_dm = {
+                f"{fixture}.dme": {
+                    "rc": 0,
+                    "write_files": {f"{fixture}.dmb": "DMB"},
+                    "out": (
+                        f"DM compiler version 516.1693\n"
+                        f"loading {fixture}.dme\n"
+                        f"saving {fixture}.dmb\n"
+                        f"{fixture}.dmb - 0 errors, 0 warnings (0:01)\n"
+                    ),
+                }
+            }
+            with self.subTest(cross_root=fixture):
+                _, out, err = self._run_suite("diagnostics", case_id, {f"{fixture}.dme": {"rc": 255, "out": xfail_out}})
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, case_id), "XFAIL")
+
+                # Unrelated compile error -> FAIL
+                bad_err = xfail_out.replace("return/mob/living.proc/cross_root_target: undefined type path", "unrelated")
+                _, out, err = self._run_suite("diagnostics", case_id, {f"{fixture}.dme": {"rc": 255, "out": bad_err}})
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, case_id), "FAIL")
+
+                # Clean compile + exact runtime path (LF and CRLF) -> XPASS
+                for ending in ("\n", "\r\n"):
+                    dd_ok = {"rc": 0, "write_files": {"naptime.log": f"PATH=/datum/proc/cross_root_target:1{ending}"}}
+                    _, out, err = self._run_suite("diagnostics", case_id, clean_dm, dd_ok)
+                    self.assertEqual(err, "")
+                    self.assertEqual(self._case_status(out, case_id), "XPASS")
+
+                # Clean compile + wrong path, missing log, garbage log + stdout, embedded CR/NUL -> FAIL
+                for dd_bad in (
+                    {"rc": 0, "write_files": {"naptime.log": "PATH=/mob/living/proc/cross_root_target:0\n"}},
+                    {"rc": 0},
+                    {"rc": 0, "stdout_bytes": "PATH=/datum/proc/cross_root_target:1\n", "write_files": {"naptime.log": "garbage\n"}},
+                    {"rc": 0, "write_files": {"naptime.log": "PATH=/datum/\rproc/cross_root_target:1\n"}},
+                    {"rc": 0, "write_files": {"naptime.log": "PATH=/datum/\x00proc/cross_root_target:1\n"}},
+                ):
+                    _, out, err = self._run_suite("diagnostics", case_id, clean_dm, dd_bad)
+                    self.assertEqual(err, "")
+                    self.assertEqual(self._case_status(out, case_id), "FAIL")
+
+                # Clean compile + non-zero daemon exit -> ERROR
+                _, out, err = self._run_suite("diagnostics", case_id, clean_dm, {"rc": 1})
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, case_id), "ERROR")
 
     def test_flist_accented_suite_strictness(self):
         dm_ok = {

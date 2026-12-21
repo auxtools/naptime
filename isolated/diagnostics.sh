@@ -70,7 +70,7 @@ probe() {
         cat log
         exit 2
     fi
-    local result=FAIL
+    local result=FAIL reason=
     case $1 in
         pragma_ignore|pragma_compat)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
@@ -112,7 +112,7 @@ probe() {
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && {
                 match_diagnostics_re "$1" '1 error, 0 warnings' "$param_re" ||
-                match_diagnostics_re "$1" '2 errors, 0 warnings' "$param_re" "$param_re"
+                { match_diagnostics_re "$1" '2 errors, 0 warnings' "$param_re" "$param_re" && diagnostics_are_distinct log; }
             }; then
                 result=XPASS
             fi ;;
@@ -893,8 +893,32 @@ PY
             fi ;;
         tail_param_valid_control|tail_if_longer_alias_control|tail_path_cross_root_explicit)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=PASS; fi ;;
-        tail_param_undef_body_ref|tail_path_cross_root_override|tail_safe_untyped_dot_same_name)
+        tail_safe_untyped_dot_same_name)
             if [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then result=PASS; fi ;;
+        tail_param_undef_body_ref)
+            local ref_param_re="^$1\\.dme:1:error: ((a\\.b\\.c\\.d|\\.): (bad argument definition|invalid (argument|parameter)( name| definition)?|unexpected token|missing comma ',' or right-paren '\\)')|bad argument definition|invalid (argument|parameter)( name| definition)?)$"
+            local ref_body_re="^$1\\.dme:2:error: returna\\.b\\.c\\.d: undefined var$"
+            if [[ $status == 255 && ! -s $1.dmb ]]; then
+                if match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                    result=XFAIL
+                elif match_diagnostics_re "$1" '1 error, 0 warnings' "$ref_param_re" ||
+                   { match_diagnostics_re "$1" '2 errors, 0 warnings' "$ref_param_re" "$ref_param_re" && diagnostics_are_distinct log; } ||
+                   match_diagnostics_re "$1" '2 errors, 0 warnings' "$ref_param_re" "$ref_body_re"; then
+                    result=XPASS
+                fi
+            fi ;;
+        path_cross_root|tail_path_cross_root_override)
+            if [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                result=XFAIL
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then
+                run_project_daemon "$1.dmb" 30
+                local cr_rc=0
+                check_naptime_log_marker '^PATH=' 'PATH=/datum/proc/cross_root_target:1' . || cr_rc=$?
+                rm -f dd.log dd.out dd.out.raw naptime.log
+                if (( cr_rc == 0 )); then result=XPASS
+                elif (( cr_rc == 2 )); then result=ERROR; reason=$dd_err
+                fi
+            fi ;;
         tail_macro_escaped_ident_wrapped)
             if [[ $status == 255 && ! -s $1.dmb ]] && ! grep -aFq 'aasdf' log &&
                match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
@@ -950,7 +974,6 @@ PY
                 result=XFAIL
             fi ;;
     esac
-    local reason=
     if [[ $result == XFAIL ]]; then
         reason=$(grep -am1 -E ':[0-9]+:(error|warning)' log || true)
         if [[ -z $reason && $1 == executor_args ]]; then reason="Compiler wrote header $header"

@@ -230,8 +230,7 @@ var/srv_sleep_restored
             CHECK_EQ(entry["unit"], "s")
             CHECK_EQ(isnum(entry["value"]), 1)
             CHECK_EQ(isnum(entry["calls"]), 1)
-    var/broken_json = replacetext(raw_named, "\"name\":\"SendMaps\",\"unit\":\"s\"", "\"name\":\"SendMaps\"\"unit\":\"s\"", 1, 0)
-    CHECK_EQ(broken_json != raw_named, 1)
+    var/broken_json = "\[{\"name\":\"SendMaps\"\"unit\":\"s\",\"value\":0,\"calls\":1}\]"
     var/broken_rejected = 0
     var/broken_res = null
     try

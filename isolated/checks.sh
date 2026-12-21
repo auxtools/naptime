@@ -87,8 +87,27 @@ _collect_fixture_loads() {
     printf '%s' "$out"
 }
 
+file_has_no_nul() {
+    local file=$1
+    [[ -f $file ]] || return 1
+    local raw_bytes stripped_bytes
+    raw_bytes=$(LC_ALL=C wc -c < "$file")
+    stripped_bytes=$(LC_ALL=C tr -d '\0' < "$file" | LC_ALL=C wc -c)
+    [[ $raw_bytes == "$stripped_bytes" ]]
+}
+
+diagnostics_are_distinct() {
+    local logfile=${1:-log}
+    file_has_no_nul "$logfile" || return 1
+    local total unique
+    total=$(LC_ALL=C grep -aEc '^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:|: cannot find file$|unable to open ' "$logfile" || true)
+    unique=$(LC_ALL=C grep -aE '^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:|: cannot find file$|unable to open ' "$logfile" | LC_ALL=C sort -u | LC_ALL=C wc -l || true)
+    [[ $total == "$unique" ]]
+}
+
 check_compiler_log_lines() {
     local logfile=$1 fixture=$2 allow_save=${3:-0} allow_lock_rsc=${4:-} allow_map_fail=${5:-0}
+    file_has_no_nul "$logfile" || return 1
     local base_dir loads_list
     base_dir=$(dirname "$logfile")
     loads_list=$(_collect_fixture_loads "$base_dir" "$fixture")
@@ -210,6 +229,7 @@ _summary_allows_save() {
 match_diagnostics_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
+    file_has_no_nul "$logfile" || return 1
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
     local allow_save
     allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
@@ -236,6 +256,7 @@ match_diagnostics() {
 match_diagnostics_mapfail_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
+    file_has_no_nul "$logfile" || return 1
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
     local allow_save
     allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
@@ -258,6 +279,7 @@ match_diagnostics_mapfail_file() {
 match_diagnostics_re_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
+    file_has_no_nul "$logfile" || return 1
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
     local allow_save
     allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
@@ -303,6 +325,7 @@ match_diagnostics_re() {
 match_diagnostics_ordered_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
+    file_has_no_nul "$logfile" || return 1
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
     local allow_save
     allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
@@ -329,6 +352,7 @@ match_diagnostics_ordered() {
 match_diagnostics_locked_file() {
     local logfile=$1 fixture=$2 summary=$3 rsc_name=$4
     shift 4
+    file_has_no_nul "$logfile" || return 1
     local escaped_rsc=${rsc_name//./\\.}
     local bug_count lock_count
     bug_count=$(grep -aEc '^(BUG:|runtime error:)' "$logfile" || true)
@@ -355,6 +379,7 @@ match_diagnostics_locked_file() {
 match_diagnostics_locked_re_file() {
     local logfile=$1 fixture=$2 summary=$3 rsc_name=$4
     shift 4
+    file_has_no_nul "$logfile" || return 1
     local escaped_rsc=${rsc_name//./\\.}
     local bug_count lock_count
     bug_count=$(grep -aEc '^(BUG:|runtime error:)' "$logfile" || true)
@@ -385,11 +410,8 @@ match_diagnostics_locked_re_file() {
 read_single_line_file() {
     local file=$1
     single_line_value=
-    [[ -f $file ]] || return 1
-    local raw_bytes stripped_bytes nl_count cr_count
-    raw_bytes=$(LC_ALL=C wc -c < "$file")
-    stripped_bytes=$(LC_ALL=C tr -d '\0' < "$file" | LC_ALL=C wc -c)
-    [[ $raw_bytes == "$stripped_bytes" ]] || return 1
+    file_has_no_nul "$file" || return 1
+    local nl_count cr_count
     nl_count=$(LC_ALL=C tr -cd '\n' < "$file" | LC_ALL=C wc -c)
     cr_count=$(LC_ALL=C tr -cd '\r' < "$file" | LC_ALL=C wc -c)
     if (( nl_count > 1 || cr_count > 1 || (cr_count == 1 && nl_count == 0) )); then return 1; fi
@@ -452,7 +474,11 @@ check_daemon_marker() {
         return 2
     fi
     if grep -aEq '^(BUG:|runtime error:)' dd.out; then
-        dd_err=$(grep -am1 -E '^(BUG:|runtime error:)' dd.out)
+        dd_err=$(LC_ALL=C tr -d '\0' < dd.out | grep -am1 -E '^(BUG:|runtime error:)')
+        return 1
+    fi
+    if ! file_has_no_nul dd.out; then
+        dd_err="embedded NUL byte in daemon output"
         return 1
     fi
     local count
@@ -462,6 +488,46 @@ check_daemon_marker() {
         return 1
     fi
     dd_marker=$(grep -am1 -E "$prefix" dd.out)
+    return 0
+}
+
+check_naptime_log_marker() {
+    local prefix=$1 expected=$2 dmb_dir=${3:-.}
+    dd_err=
+    dd_marker=
+    if (( dd_status == 124 || dd_status >= 128 )); then
+        dd_err="daemon timed out or exited abnormally (status $dd_status)"
+        return 2
+    fi
+    if (( dd_status != 0 )); then
+        dd_err="daemon exited $dd_status"
+        return 2
+    fi
+    if grep -aEq '^(BUG:|runtime error:)' dd.out; then
+        dd_err=$(LC_ALL=C tr -d '\0' < dd.out | grep -am1 -E '^(BUG:|runtime error:)')
+        return 1
+    fi
+    local log_file=""
+    if [[ -e naptime.log && -e "$dmb_dir/naptime.log" && ! naptime.log -ef "$dmb_dir/naptime.log" ]]; then
+        dd_err="multiple naptime.log files"
+        return 1
+    elif [[ -e naptime.log ]]; then
+        log_file=naptime.log
+    elif [[ -e "$dmb_dir/naptime.log" ]]; then
+        log_file="$dmb_dir/naptime.log"
+    else
+        dd_err="missing naptime.log"
+        return 1
+    fi
+    if ! check_single_line_file "$log_file" "$expected"; then
+        dd_err="expected single-line '$expected' in $log_file"
+        return 1
+    fi
+    check_daemon_marker "$prefix" || return $?
+    if [[ $dd_marker != "$expected" ]]; then
+        dd_err="expected '$expected' got '${dd_marker:-<missing>}'"
+        return 1
+    fi
     return 0
 }
 

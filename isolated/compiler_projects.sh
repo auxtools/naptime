@@ -464,6 +464,30 @@ w6c_run_expect() {
     return 0
 }
 
+w6c_run_expect_log() {
+    local dir=$1 dme=$2 want=$3 timeout_s=${4:-30}
+    local dmb="${dme%.dme}.dmb"
+    if [[ $dme == *.mdme ]]; then dmb="$dme.dmb"; fi
+    w6c_err=
+    cd "$dir"
+    compile "$dme"
+    local rc=0
+    w6c_clean_compile "$dmb" || rc=$?
+    if (( rc != 0 )); then
+        cd "$PROJ_HOME"
+        return "$rc"
+    fi
+    run_project_daemon "$dmb" "$timeout_s"
+    rc=0
+    check_naptime_log_marker '^OUT=' "$want" "$(dirname "$dmb")" || rc=$?
+    cd "$PROJ_HOME"
+    if (( rc != 0 )); then
+        w6c_err=$dd_err
+        return "$rc"
+    fi
+    return 0
+}
+
 w6c_make_png() {
     "$PY" - "$@" <<'PY'
 import struct, sys, zlib
@@ -1407,7 +1431,7 @@ DM
     for pair in "c98056_src|OUT=10,20,10" "c98056_ren|OUT=10,20,10" "c2552825_plain|OUT=1:93" "c2552825_esc|OUT=1:93" "c2552825_nested|OUT=1:93"; do
         sub=${pair%%|*}
         want=${pair#*|}
-        rc=0; w6c_run_expect "$d/$sub" p.dme "$want" || rc=$?
+        rc=0; w6c_run_expect_log "$d/$sub" p.dme "$want" || rc=$?
         if (( rc == 2 )); then record ERROR "$sub: $w6c_err"; return; fi
         if (( rc != 0 )); then record FAIL "$sub: $w6c_err"; return; fi
     done
@@ -1797,7 +1821,7 @@ DM
         "repeated_brace|OUT=4:122,120,99,118|4:122,120,99,118"; do
         sub=${pair%%|*}
         want=${pair#*|}
-        rc=0; w6c_run_expect "$d/$sub" p.dme "$want" || rc=$?
+        rc=0; w6c_run_expect_log "$d/$sub" p.dme "$want" || rc=$?
         if (( rc == 2 )); then record ERROR "$sub: $w6c_err"; return; fi
         if (( rc != 0 )); then record FAIL "$sub: $w6c_err"; return; fi
     done
@@ -1833,14 +1857,10 @@ PY
         fi
         if [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
             run_project_daemon p.dmb 30
-            rc=0; check_daemon_marker '^OUT=' || rc=$?
+            rc=0; check_naptime_log_marker '^OUT=' "$want" . || rc=$?
             cd "$PROJ_HOME"
             if (( rc == 2 )); then record ERROR "$sub: $dd_err"; return; fi
             if (( rc != 0 )); then record FAIL "$sub: $dd_err"; return; fi
-            if [[ $dd_marker != "$want" ]]; then
-                record FAIL "$sub: expected '$want' got '${dd_marker:-<missing>}'"
-                return
-            fi
             continue
         fi
         cd "$PROJ_HOME"
@@ -1899,16 +1919,12 @@ DM
         fi
         if [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
             run_project_daemon p.dmb 30
-            rc=0; check_daemon_marker '^OUT=' || rc=$?
+            rc=0; check_naptime_log_marker '^OUT=' "OUT=4:1,2,a,b:1111" . || rc=$?
             cd "$PROJ_HOME"
             if (( rc == 2 )); then record ERROR "$sub: $dd_err"; return; fi
             if (( rc != 0 )); then record FAIL "$sub: $dd_err"; return; fi
-            if [[ $dd_marker == "OUT=4:1,2,a,b:1111" ]]; then
-                xpass_hits=$((xpass_hits+1))
-                continue
-            fi
-            record FAIL "$sub: expected OUT=4:1,2,a,b:1111 got '${dd_marker:-<missing>}'"
-            return
+            xpass_hits=$((xpass_hits+1))
+            continue
         fi
         cd "$PROJ_HOME"
         record FAIL "$sub: unexpected compile outcome (status $status)"

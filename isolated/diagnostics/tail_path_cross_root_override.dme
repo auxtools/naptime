@@ -5,3 +5,9 @@
 	return 2
 /proc/check_path_cross_root()
 	return /mob/living.proc/cross_root_target
+/world
+	visibility = 0
+/world/New()
+	var/p = check_path_cross_root()
+	text2file("PATH=[p]:[p == /datum/proc/cross_root_target]", "naptime.log")
+	del(world)
