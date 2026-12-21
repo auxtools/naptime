@@ -1,0 +1,5 @@
+var/foo/bar/var/const/x = 5
+var/./var/const/y = 10
+var/const/z = 15
+/proc/check_rep_const()
+	return x + y + z

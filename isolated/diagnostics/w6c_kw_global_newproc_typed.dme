@@ -1,0 +1,7 @@
+/obj/global
+	proc/mine()
+		return src
+/proc/w6c_call_kw_g()
+	var/obj/global/a = new
+	var/obj/global/b = new
+	return "[a.mine() == a]|[b.mine() == b]|[a.mine() != b]"

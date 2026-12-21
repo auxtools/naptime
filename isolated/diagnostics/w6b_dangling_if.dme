@@ -1,0 +1,5 @@
+/mob/verb/go()
+    if(1)
+/world/name = "Cool"
+/world/New()
+    del(world)

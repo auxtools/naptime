@@ -1,0 +1,60 @@
+#include "../framework/runner.dm"
+#include "maps_tail_repop.dmm"
+
+/world/visibility = 0
+
+var/mt_repop_new_cnt = 0
+
+/obj/mt_repop_item
+    New()
+        mt_repop_new_cnt++
+        ..()
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("map/repop/count_and_identity", /proc/test_mt_repop_count_and_identity, 2353227)
+    finish()
+    del(world)
+
+/proc/test_mt_repop_count_and_identity()
+    var/expected_cnt = 66544
+    var/cnt = 0
+    var/obj/mt_repop_item/keeper
+    var/obj/mt_repop_item/del1
+    var/obj/mt_repop_item/del2
+    for(var/obj/mt_repop_item/o in world)
+        cnt++
+        if(!keeper)
+            keeper = o
+        else if(!del1)
+            del1 = o
+        else if(!del2)
+            del2 = o
+    CHECK_EQ(cnt, expected_cnt)
+    CHECK_EQ(mt_repop_new_cnt, expected_cnt)
+
+    var/turf/moved_t = locate(65, 64, 1)
+    keeper.loc = moved_t
+    del del1
+    del del2
+
+    var/mid_cnt = 0
+    for(var/obj/mt_repop_item/o in world)
+        mid_cnt++
+    CHECK_EQ(mid_cnt, expected_cnt - 2)
+
+    world.Repop()
+
+    var/after_cnt = 0
+    var/kept = 0
+    for(var/obj/mt_repop_item/o in world)
+        after_cnt++
+        if(o == keeper)
+            kept++
+    CHECK_EQ(after_cnt, expected_cnt)
+    CHECK_EQ(mt_repop_new_cnt, expected_cnt + 2)
+    CHECK_EQ(kept, 1)
+    CHECK_EQ(keeper.loc, moved_t)

@@ -1,0 +1,4 @@
+var/list/testlist1() = new()
+var/list/testlist2() = list()
+/world/New()
+    del(world)

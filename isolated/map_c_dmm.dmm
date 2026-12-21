@@ -1,0 +1,17 @@
+"a" = (/turf/mc_plain,/area)
+"b" = (/turf/mc_lower{plane = -3; pixel_x = 5; pixel_y = -7},/turf/mc_top,/area)
+"c" = (/turf/mc_lower{plane = -3; pixel_x = 5; pixel_y = -7},/area)
+"d" = (/turf/mc_lower{pixel_x = 2; pixel_y = 3},/turf/mc_top{pixel_x = 11; pixel_y = 13},/area)
+"e" = (/turf/mc_lower{pixel_x = 6; pixel_y = 8},/turf/mc_top,/area)
+"f" = (/turf/mc_blue_alpha,/area)
+"g" = (/turf/mc_blue_alpha{color = "#00ff00"; alpha = 64},/area)
+"h" = (/obj/mc_step_mover{step_y = -60},/turf/mc_plain,/area)
+"i" = (/turf/mc_nested_turf,/area)
+"j" = (/mob/mc_blue_mob,/turf/mc_plain,/area)
+
+(1,1,1) = {"
+ahaa
+fgij
+bcde
+aaaa
+"}

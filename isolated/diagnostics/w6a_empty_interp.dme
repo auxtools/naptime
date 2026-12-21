@@ -1,0 +1,6 @@
+/proc/check_empty_interp()
+	var/s = "[]"
+	var/x = 1
+	var/t = "[x]"
+	var/e = "\[\]"
+	return "[s][t][e]"

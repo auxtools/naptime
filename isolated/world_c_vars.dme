@@ -1,0 +1,46 @@
+#include "../framework/runner.dm"
+
+/world
+    visibility = 0
+    maxx = 4
+    maxy = 4
+    maxz = 1
+
+/proc/known_failures(id)
+    if(id == "world/c/unreferenced_appearance_vars" && DM_BUILD == 1660 && world.system_type == "MS Windows")
+        return list(\
+            "k_tr in m.vars expected 1 got 0",\
+            "k_co in m.vars expected 1 got 0",\
+            "k_al in m.vars expected 1 got 0")
+    return null
+
+/world/New()
+    nt_start()
+    test("world/c/unreferenced_appearance_vars", /proc/check_wc_unreferenced_appearance_vars, 1380015)
+    finish()
+    del(world)
+
+// Deliberately contains NO static member references to .transform, .color, or .alpha
+/proc/check_wc_unreferenced_appearance_vars()
+    var/mob/m = new
+    var/k_tr = "trans" + "form"
+    var/k_co = "col" + "or"
+    var/k_al = "al" + "pha"
+    CHECK_EQ(k_tr in m.vars, 1)
+    CHECK_EQ(k_co in m.vars, 1)
+    CHECK_EQ(k_al in m.vars, 1)
+    var/err = null
+    var/v_tr = null
+    var/v_co = null
+    var/v_al = null
+    try
+        v_tr = m.vars[k_tr]
+        v_co = m.vars[k_co]
+        v_al = m.vars[k_al]
+    catch(var/exception/e)
+        err = trimtext(e.name)
+    CHECK_EQ(err, null)
+    CHECK_EQ(istype(v_tr, /matrix), 1)
+    CHECK_EQ(v_co, null)
+    CHECK_EQ(v_al, 255)
+    del m

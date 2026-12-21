@@ -1,0 +1,8 @@
+/atom/Cross(atom/movable/o)
+	return 1
+/atom/Uncross(atom/movable/o)
+	return 1
+/atom/movable/Cross(atom/movable/o)
+	return 1
+/atom/movable/Uncross(atom/movable/o)
+	return 1

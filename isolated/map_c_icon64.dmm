@@ -1,0 +1,7 @@
+"a" = (/turf/mc64_default,/area/mc64_default)
+"b" = (/mob/mc64_mover,/turf/mc64_override,/area/mc64_override)
+
+(1,1,1) = {"
+aaa
+aba
+"}

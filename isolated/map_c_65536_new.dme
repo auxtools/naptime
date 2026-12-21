@@ -1,0 +1,56 @@
+#include "../framework/runner.dm"
+#include "map_c_65536_new.dmm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    return null
+
+var/mc_65536_new_hits = 0
+
+/obj/mc_65536_item
+    var/seen = 0
+    var/testvar = "compiled"
+
+    New()
+        if(isturf(loc))
+            mc_65536_new_hits++
+            seen = 1
+        ..()
+
+/world/New()
+    nt_start()
+    test("map/c/dmm_65536_new", /proc/check_mc_dmm_65536_new, 2548837)
+    test("map/c/dmm_65536_overrides", /proc/check_mc_dmm_65536_overrides, 2573596)
+    finish()
+    del(world)
+
+/proc/check_mc_dmm_65536_new()
+    var/total = 0
+    var/unseen = 0
+    for(var/obj/mc_65536_item/o in world)
+        total++
+        if(!o.seen)
+            unseen++
+    CHECK_EQ(total, 65792)
+    CHECK_EQ(mc_65536_new_hits, 65792)
+    CHECK_EQ(unseen, 0)
+
+/proc/check_mc_dmm_65536_overrides()
+    var/total = 0
+    var/wrong = 0
+    var/obj/mc_65536_item/sample = null
+    for(var/obj/mc_65536_item/o in world)
+        if(!sample)
+            sample = o
+        total++
+        if(o.testvar != "mapped")
+            wrong++
+    CHECK_EQ(total, 65792)
+    CHECK_EQ(wrong, 0)
+    CHECK_EQ(istype(sample, /obj/mc_65536_item), 1)
+    if(istype(sample, /obj/mc_65536_item))
+        CHECK_EQ(initial(sample.testvar), "compiled")
+    var/obj/mc_65536_item/ctrl = new
+    CHECK_EQ(ctrl.testvar, "compiled")
+    del ctrl

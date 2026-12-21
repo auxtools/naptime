@@ -1,0 +1,355 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 10
+    maxy = 8
+    maxz = 2
+    turf = /turf/mode_floor
+    movement_mode = TILE_MOVEMENT_MODE
+
+/proc/known_failures(id)
+    if(id == "modes/tile/enclosed_goal_stays")
+        return list(\
+            "get_step_to(m, goal, 0) expected null got /turf/mode_floor(3,5,1)",\
+            "step_to(m, goal, 0) expected 0 got 1",\
+            "m.loc expected /turf/mode_floor(2,5,1) got /turf/mode_floor(3,5,1)",\
+            "m.loc expected /turf/mode_floor(2,5,1) got /turf/mode_floor(5,5,1)")
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/tile/arglist_move_forward", /proc/test_mbt_arglist_move_forward, 2244866)
+    test("modes/tile/aligned_bound_offsets", /proc/test_mbt_aligned_bound_offsets, 1817225)
+    test("modes/tile/diagonal_96_squares", /proc/test_mbt_diagonal_96_squares, 1564393)
+    test("modes/tile/unequal_96_32_edges", /proc/test_mbt_unequal_96_32_edges, 118244)
+    test("modes/tile/entered_two_by_two", /proc/test_mbt_entered_two_by_two, 1524436)
+    test("modes/tile/enclosed_goal_stays", /proc/test_mbt_enclosed_goal_stays, 1288063)
+    finish()
+    del(world)
+
+/obj/mbt_arglist_mover
+    density = 1
+
+    Move(atom/newloc, dir = 0, step_x = 0, step_y = 0)
+        var/list/saved = args.Copy()
+        return ..(arglist(saved))
+
+/obj/mbt_explicit_mover
+    density = 1
+
+    Move(atom/newloc, dir = 0, step_x = 0, step_y = 0)
+        return ..(newloc, dir, step_x, step_y)
+
+/proc/test_mbt_arglist_move_forward()
+    var/obj/mbt_arglist_mover/a = new(locate(2, 2, 1))
+    var/obj/mbt_explicit_mover/b = new(locate(2, 4, 1))
+    try
+        CHECK_EQ(step(a, EAST), 1)
+        CHECK_EQ(step(b, EAST), 1)
+        CHECK_EQ(a.loc, locate(3, 2, 1))
+        CHECK_EQ(b.loc, locate(3, 4, 1))
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(b.step_x, 0)
+        CHECK_EQ(a.step_y, 0)
+        CHECK_EQ(b.step_y, 0)
+        // Wide 64x32 control
+        a.bound_width = 64
+        b.bound_width = 64
+        CHECK_EQ(step(a, EAST), 1)
+        CHECK_EQ(step(b, EAST), 1)
+        CHECK_EQ(a.loc, locate(4, 2, 1))
+        CHECK_EQ(b.loc, locate(4, 4, 1))
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(b.step_x, 0)
+        CHECK_EQ(a.step_y, 0)
+        CHECK_EQ(b.step_y, 0)
+        CHECK_EQ(a.locs.len, 2)
+        CHECK_EQ(b.locs.len, 2)
+    catch(var/e)
+        del a
+        del b
+        throw e
+    del a
+    del b
+
+/proc/test_mbt_aligned_bound_offsets()
+    for(var/off in list(0, -32, 32))
+        var/obj/mode_mover/mx = new(locate(5, 3, 1))
+        var/obj/mode_mover/my = new(locate(5, 6, 1))
+        try
+            mx.bound_x = off
+            CHECK_EQ(step(mx, EAST), 1)
+            var/turf/ex_t = locate(6 + (off / 32), 3, 1)
+            CHECK_EQ(mx.loc, ex_t)
+            CHECK_EQ(mx.step_x, -off)
+            CHECK_EQ(mx.step_y, 0)
+            CHECK_EQ(mx.step_x + mx.bound_x, 0)
+            CHECK_EQ((mx.x - 1) * 32 + mx.step_x + mx.bound_x, (6 - 1) * 32 + off)
+            CHECK_EQ(mx.locs.len, 1)
+            CHECK_EQ(ex_t in mx.locs, 1)
+
+            my.bound_y = off
+            CHECK_EQ(step(my, NORTH), 1)
+            var/turf/ey_t = locate(5, 7 + (off / 32), 1)
+            CHECK_EQ(my.loc, ey_t)
+            CHECK_EQ(my.step_x, 0)
+            CHECK_EQ(my.step_y, -off)
+            CHECK_EQ(my.step_y + my.bound_y, 0)
+            CHECK_EQ((my.y - 1) * 32 + my.step_y + my.bound_y, (7 - 1) * 32 + off)
+            CHECK_EQ(my.locs.len, 1)
+            CHECK_EQ(ey_t in my.locs, 1)
+        catch(var/e)
+            del mx
+            del my
+            throw e
+        del mx
+        del my
+
+/proc/test_mbt_diagonal_96_squares()
+    var/obj/mode_mover/a = new(locate(2, 2, 1))
+    var/obj/mode_mover/b = new(locate(5, 5, 1))
+    var/obj/mode_mover/sa = new(locate(2, 2, 1))
+    var/obj/mode_mover/sb = new(locate(3, 3, 1))
+    a.bound_width = 96
+    a.bound_height = 96
+    b.bound_width = 96
+    b.bound_height = 96
+    sa.loc = null
+    sb.loc = null
+    try
+        // Touching diagonally: (2..4, 2..4) and (5..7, 5..7)
+        CHECK_EQ(step(a, NORTHEAST), 0)
+        CHECK_EQ(a.loc, locate(2, 2, 1))
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(a.step_y, 0)
+        CHECK_EQ(step(b, SOUTHWEST), 0)
+        CHECK_EQ(b.loc, locate(5, 5, 1))
+        CHECK_EQ(b.step_x, 0)
+        CHECK_EQ(b.step_y, 0)
+        // Clear diagonal when b removed
+        b.loc = null
+        CHECK_EQ(step(a, NORTHEAST), 1)
+        CHECK_EQ(a.loc, locate(3, 3, 1))
+        CHECK_EQ(a.step_x, 0)
+        CHECK_EQ(a.step_y, 0)
+
+        // Single-tile 32x32 pair comparison
+        a.loc = null
+        sa.loc = locate(2, 2, 1)
+        sb.loc = locate(3, 3, 1)
+        CHECK_EQ(step(sa, NORTHEAST), 0)
+        CHECK_EQ(sa.loc, locate(2, 2, 1))
+        CHECK_EQ(sa.step_x, 0)
+        CHECK_EQ(sa.step_y, 0)
+        CHECK_EQ(step(sb, SOUTHWEST), 0)
+        CHECK_EQ(sb.loc, locate(3, 3, 1))
+        CHECK_EQ(sb.step_x, 0)
+        CHECK_EQ(sb.step_y, 0)
+        sb.loc = null
+        CHECK_EQ(step(sa, NORTHEAST), 1)
+        CHECK_EQ(sa.loc, locate(3, 3, 1))
+        CHECK_EQ(sa.step_x, 0)
+        CHECK_EQ(sa.step_y, 0)
+    catch(var/e)
+        del a
+        del b
+        del sa
+        del sb
+        throw e
+    del a
+    del b
+    del sa
+    del sb
+
+/proc/test_mbt_unequal_96_32_edges()
+    var/obj/mode_mover/big = new(locate(4, 3, 1))
+    var/obj/mode_mover/small = new(locate(3, 3, 1))
+    big.bound_width = 96
+    big.bound_height = 96
+    try
+        // Small 32x32 moving EAST into near, middle, far rows of 96x96
+        for(var/row in list(3, 4, 5))
+            small.loc = locate(3, row, 1)
+            small.bumps = list()
+            CHECK_EQ(step(small, EAST), 0)
+            CHECK_EQ(small.loc, locate(3, row, 1))
+            CHECK_EQ(small.bumps.len == 1 && small.bumps[1] == big, 1)
+        // Parallel clear pass just outside (row 6)
+        small.loc = locate(3, 6, 1)
+        small.bumps = list()
+        CHECK_EQ(step(small, EAST), 1)
+        CHECK_EQ(small.loc, locate(4, 6, 1))
+        CHECK_EQ(small.bumps.len, 0)
+
+        // Reversed: big 96x96 moving WEST into small 32x32 at near/mid/far row
+        for(var/row in list(3, 4, 5))
+            big.loc = locate(4, 3, 1)
+            small.loc = locate(3, row, 1)
+            big.bumps = list()
+            CHECK_EQ(step(big, WEST), 0)
+            CHECK_EQ(big.loc, locate(4, 3, 1))
+            CHECK_EQ(big.bumps.len == 1 && big.bumps[1] == small, 1)
+
+        // Vertical axis: small moving NORTH into west/center/east columns of big's bottom edge
+        for(var/col in list(4, 5, 6))
+            big.loc = locate(4, 3, 1)
+            small.loc = locate(col, 2, 1)
+            small.bumps = list()
+            CHECK_EQ(step(small, NORTH), 0)
+            CHECK_EQ(small.loc, locate(col, 2, 1))
+            CHECK_EQ(small.bumps.len == 1 && small.bumps[1] == big, 1)
+        // Clear vertical pass just outside (col 7)
+        small.loc = locate(7, 2, 1)
+        small.bumps = list()
+        CHECK_EQ(step(small, NORTH), 1)
+        CHECK_EQ(small.loc, locate(7, 3, 1))
+        CHECK_EQ(small.bumps.len, 0)
+
+        // Vertical reversed: big moving SOUTH into small at west/center/east column
+        for(var/col in list(4, 5, 6))
+            big.loc = locate(4, 3, 1)
+            small.loc = locate(col, 2, 1)
+            big.bumps = list()
+            CHECK_EQ(step(big, SOUTH), 0)
+            CHECK_EQ(big.loc, locate(4, 3, 1))
+            CHECK_EQ(big.bumps.len == 1 && big.bumps[1] == small, 1)
+
+        // Top edge: small moving SOUTH into west/center/east columns of big's top edge
+        for(var/col in list(4, 5, 6))
+            big.loc = locate(4, 3, 1)
+            small.loc = locate(col, 6, 1)
+            small.bumps = list()
+            CHECK_EQ(step(small, SOUTH), 0)
+            CHECK_EQ(small.loc, locate(col, 6, 1))
+            CHECK_EQ(small.bumps.len == 1 && small.bumps[1] == big, 1)
+
+        // Top edge reversed: big moving NORTH into small at west/center/east column
+        for(var/col in list(4, 5, 6))
+            big.loc = locate(4, 3, 1)
+            small.loc = locate(col, 6, 1)
+            big.bumps = list()
+            CHECK_EQ(step(big, NORTH), 0)
+            CHECK_EQ(big.loc, locate(4, 3, 1))
+            CHECK_EQ(big.bumps.len == 1 && big.bumps[1] == small, 1)
+    catch(var/e)
+        del small
+        del big
+        throw e
+    del small
+    del big
+
+/proc/mbt_count_prefix(list/log, prefix)
+    var/n = 0
+    for(var/ev in log)
+        if(findtext(ev, prefix) == 1)
+            n++
+    return n
+
+/proc/mbt_count_exact(list/log, target)
+    var/n = 0
+    for(var/ev in log)
+        if(ev == target)
+            n++
+    return n
+
+/proc/test_mbt_entered_two_by_two()
+    var/list/region = block(locate(3, 2, 1), locate(7, 6, 1))
+    var/list/log = list()
+    var/obj/mode_mover/big = new(locate(4, 3, 1))
+    var/obj/wall = new(locate(6, 3, 1))
+    wall.density = 1
+    big.bound_width = 64
+    big.bound_height = 64
+    try
+        for(var/turf/mode_floor/t in region)
+            mode_reset_turf(t)
+            t.events = log
+
+        // Blocked EAST produces zero turf_entered and zero turf_exited events
+        log.Cut()
+        CHECK_EQ(step(big, EAST), 0)
+        CHECK_EQ(big.loc, locate(4, 3, 1))
+        CHECK_EQ(mbt_count_prefix(log, "turf_entered:"), 0)
+        CHECK_EQ(mbt_count_prefix(log, "turf_exited:"), 0)
+        del wall
+
+        // EAST from (4,3)-(5,4) -> newly occupied leading edge (6,3) and (6,4) once each, no retained (5,3)/(5,4)
+        log.Cut()
+        CHECK_EQ(step(big, EAST), 1)
+        CHECK_EQ(mbt_count_prefix(log, "turf_entered:"), 2)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:6,3"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:6,4"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,3"), 0)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,4"), 0)
+
+        // NORTH from (5,3)-(6,4) -> newly occupied (5,5) and (6,5) once each, no retained (5,4)/(6,4)
+        log.Cut()
+        CHECK_EQ(step(big, NORTH), 1)
+        CHECK_EQ(mbt_count_prefix(log, "turf_entered:"), 2)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,5"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:6,5"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,4"), 0)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:6,4"), 0)
+
+        // WEST from (5,4)-(6,5) -> newly occupied (4,4) and (4,5) once each, no retained (5,4)/(5,5)
+        log.Cut()
+        CHECK_EQ(step(big, WEST), 1)
+        CHECK_EQ(mbt_count_prefix(log, "turf_entered:"), 2)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:4,4"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:4,5"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,4"), 0)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,5"), 0)
+
+        // SOUTH from (4,4)-(5,5) -> newly occupied (4,3) and (5,3) once each, no retained (4,4)/(5,4)
+        log.Cut()
+        CHECK_EQ(step(big, SOUTH), 1)
+        CHECK_EQ(mbt_count_prefix(log, "turf_entered:"), 2)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:4,3"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,3"), 1)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:4,4"), 0)
+        CHECK_EQ(mbt_count_exact(log, "turf_entered:5,4"), 0)
+    catch(var/e)
+        for(var/turf/mode_floor/t in region)
+            mode_reset_turf(t)
+        del wall
+        del big
+        throw e
+    for(var/turf/mode_floor/t in region)
+        mode_reset_turf(t)
+    del big
+
+/proc/test_mbt_enclosed_goal_stays()
+    var/turf/goal = locate(7, 5, 1)
+    var/turf/start = locate(2, 5, 1)
+    var/list/walls = list()
+    var/obj/mode_mover/m = new(start)
+    try
+        for(var/turf/n in orange(1, goal))
+            var/obj/w = new(n)
+            w.density = 1
+            walls += w
+        CHECK_EQ(get_step_to(m, goal, 0), null)
+        CHECK_EQ(step_to(m, goal, 0), 0)
+        CHECK_EQ(m.loc, start)
+        walk_to(m, goal, 0, 1)
+        sleep(3)
+        walk(m, 0)
+        CHECK_EQ(m.loc, start)
+
+        // Open direct west neighbor of goal -> progress succeeds
+        var/obj/west_w = locate(/obj) in locate(6, 5, 1)
+        walls -= west_w
+        del west_w
+        CHECK_EQ(!!get_step_to(m, goal, 0), 1)
+        CHECK_EQ(step_to(m, goal, 0), 1)
+        CHECK_EQ(m.loc != start, 1)
+    catch(var/e)
+        walk(m, 0)
+        for(var/obj/w in walls)
+            del w
+        del m
+        throw e
+    for(var/obj/w in walls)
+        del w
+    del m

@@ -1,0 +1,9 @@
+/proc/w6c_seq_catch_ok()
+	try
+		throw "a"
+	catch(var/ex1)
+		return ex1
+	try
+		throw "b"
+	catch(var/ex2)
+		return ex2

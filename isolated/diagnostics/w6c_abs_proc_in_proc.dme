@@ -1,0 +1,4 @@
+/datum/w6c_abs_p
+/proc/w6c_decl_abs_p()
+	/datum/w6c_abs_p/proc/ping()
+		return 7

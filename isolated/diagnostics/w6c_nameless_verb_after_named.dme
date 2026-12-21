@@ -1,0 +1,6 @@
+/client/verb/before_v()
+	return 0
+/client/verb(test as text)
+	return 1
+/client/verb/after_v()
+	return 2

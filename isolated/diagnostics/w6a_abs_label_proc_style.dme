@@ -1,0 +1,5 @@
+/proc/check_abs_label()
+	var/v = 1
+	goto sub
+/proc/check_abs_label/sub()
+	return v

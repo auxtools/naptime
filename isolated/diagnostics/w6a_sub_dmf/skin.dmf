@@ -1,0 +1,4 @@
+macro "macro"
+window "default"
+	elem "default"
+		type = MAIN

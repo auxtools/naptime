@@ -1,0 +1,6 @@
+/proc/check_out_var_interp()
+	var/list/output = list(1, 2, 3)
+	var/list/Output = list(1, 2, 3)
+	world.log << "[output.Join(", ")]"
+	world.log << "[Output.Join(", ")]"
+	return 1

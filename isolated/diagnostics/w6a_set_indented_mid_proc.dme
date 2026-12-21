@@ -1,0 +1,15 @@
+/mob/verb/check_set_if()
+	var/flag = 1
+	if(flag)
+		set name = "late_if"
+	return 1
+/mob/verb/check_set_while()
+	var/i = 1
+	while(i)
+		set name = "late_while"
+		i = 0
+	return 1
+/mob/verb/check_set_for()
+	for(var/j = 1 to 1)
+		set name = "late_for"
+	return 1

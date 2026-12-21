@@ -1,4 +1,7 @@
+#include "maps_wave5_b.dm"
+
 /proc/register_perception()
+    register_maps_wave5_b()
     test("perception/visibility/luminosity", /proc/test_perception_luminosity)
     test("perception/visibility/see_in_dark", /proc/test_perception_see_in_dark)
     test("perception/visibility/infrared", /proc/test_perception_infrared)

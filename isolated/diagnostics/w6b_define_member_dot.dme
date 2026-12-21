@@ -1,0 +1,5 @@
+#define ME usr
+/mob/verb/v()
+    return ME.name
+/world/New()
+    del(world)

@@ -50,6 +50,12 @@ class WorkflowTests(unittest.TestCase):
             ("label rejected on 516.1690 through 516.1692", "516.1691", "516.1693"),
             ("compiler hang on 516.1691", "516.1691", "516.1692"),
             ("file import can crash on 516", "516.1692", "517.1693"),
+            ("unsafe keyword type-path runtime calls on 515.1637 through 516.1693 (6 compiled, 0 rejected)", "515.1637", "516.1694"),
+            ("unsafe keyword type-path runtime calls on 515.1637 through 516.1693 (6 compiled, 0 rejected)", "516.1665", "516.1694"),
+            ("unsafe keyword type-path runtime calls on 515.1637 through 516.1693 (6 compiled, 0 rejected)", "516.1693", "516.1694"),
+            ("compiler crashes above 65535 list initializers on Windows 515.1637 through 516.1693", "515.1637", "516.1694"),
+            ("compiler crashes above 65535 list initializers on Windows 515.1637 through 516.1693", "516.1693", "516.1694"),
+            ("unsafe map resize on Windows 516.1678", "516.1678", "516.1679"),
         ]:
             with self.subTest(reason=reason):
                 self.assertFalse(changes.stale_skip(inside, reason))
@@ -120,7 +126,7 @@ class WorkflowTests(unittest.TestCase):
                    head_repository=dict(full_name="example/naptime"), head_sha="abc", run_attempt=2)
         report = '<script id="results" type="application/json">{"revision":"abc","versions":["516.1692"]}</script>'
         jobs = [dict(name=f"test ({os}, {i})", conclusion="success")
-                for os in ("linux", "wine", "windows") for i in range(4)]
+                for os in ("linux", "wine", "windows") for i in range(6)]
         with patch.dict("os.environ", GITHUB_SHA="rewritten"):
             api.side_effect = [run, dict(status="diverged")]
             with self.assertRaisesRegex(ValueError, "outside main history"):
@@ -132,6 +138,30 @@ class WorkflowTests(unittest.TestCase):
         for event in ("push", "workflow_dispatch"):
             api.side_effect = [dict(run, event=event), dict(jobs=jobs)]
             self.assertEqual(archive.verify("123", report), ("516.1692", "abc", 2))
+        # Current-HEAD run must reject missing or failed parts 4 and 5
+        for bad_name in ("test (linux, 4)", "test (wine, 5)"):
+            failed_jobs = [dict(j, conclusion="failure") if j["name"] == bad_name else j for j in jobs]
+            api.side_effect = [run, dict(jobs=failed_jobs)]
+            with self.assertRaisesRegex(ValueError, "Incomplete matrix"):
+                archive.verify("123", report)
+            missing_jobs = [j for j in jobs if j["name"] != bad_name]
+            api.side_effect = [run, dict(jobs=missing_jobs)]
+            with self.assertRaisesRegex(ValueError, "Incomplete matrix"):
+                archive.verify("123", report)
+        # Current-HEAD run with only 4 parts must be rejected
+        jobs_4 = [dict(name=f"test ({os}, {i})", conclusion="success")
+                  for os in ("linux", "wine", "windows") for i in range(4)] + [dict(name="report", conclusion="success")]
+        api.side_effect = [run, dict(jobs=jobs_4)]
+        with self.assertRaisesRegex(ValueError, "Incomplete matrix"):
+            archive.verify("123", report)
+        # Historical 4-part run on an ancestor of main remains accepted, while failed part 5 on ancestor is rejected
+        with patch.dict("os.environ", GITHUB_SHA="newer"):
+            api.side_effect = [run, dict(status="ahead"), dict(jobs=jobs_4)]
+            self.assertEqual(archive.verify("123", report), ("516.1692", "abc", 2))
+            failed_5 = [dict(j, conclusion="failure") if j["name"] == "test (wine, 5)" else j for j in jobs]
+            api.side_effect = [run, dict(status="ahead"), dict(jobs=failed_5)]
+            with self.assertRaisesRegex(ValueError, "Incomplete matrix"):
+                archive.verify("123", report)
         api.side_effect = [dict(run, event="pull_request")]
         with self.assertRaisesRegex(ValueError, "Expected the naptime workflow"):
             archive.verify("123", report)

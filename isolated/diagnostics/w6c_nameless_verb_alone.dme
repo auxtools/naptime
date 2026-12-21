@@ -1,0 +1,2 @@
+/client/verb(test as text)
+	world << test

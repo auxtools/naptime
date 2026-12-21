@@ -1,0 +1,2 @@
+#define EMIT_ERR(a) #error a
+EMIT_ERR(help)

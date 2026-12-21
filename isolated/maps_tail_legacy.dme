@@ -1,0 +1,129 @@
+#include "../framework/runner.dm"
+#include "modes_common.dm"
+
+/world
+    maxx = 8
+    maxy = 8
+    maxz = 1
+    icon_size = 32
+    turf = /turf/mode_floor
+    movement_mode = LEGACY_MOVEMENT_MODE
+
+/proc/known_failures(id)
+    if(id == "modes/legacy/oversized_enter_vs_move")
+        return list(\
+            "ent_2x1_0 expected 0 got 1",\
+            "ent_2x1_1 expected 0 got 1",\
+            "ent_1x2_0 expected 0 got 1",\
+            "ent_1x2_1 expected 0 got 1")
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/legacy/oversized_enter_vs_move", /proc/test_mt_oversized_enter_vs_move, 2839072)
+    finish()
+    del(world)
+
+/proc/test_mt_oversized_enter_vs_move()
+    var/turf/orig = locate(2, 3, 1)
+    var/turf/dest = locate(3, 3, 1)
+
+    // 1x1 baseline (with and without TILE_MOVER on blocker)
+    for(var/tm in list(0, 1))
+        var/obj/blk = new(dest)
+        blk.density = 1
+        if(tm)
+            blk.appearance_flags = TILE_MOVER
+        var/obj/m = new(orig)
+        m.density = 1
+        CHECK_EQ(dest.Enter(m, orig), 0)
+        CHECK_EQ(!!m.Move(dest), 0)
+        CHECK_EQ(m.loc, orig)
+        blk.density = 0
+        CHECK_EQ(dest.Enter(m, orig), 1)
+        CHECK_EQ(!!m.Move(dest), 1)
+        CHECK_EQ(m.loc, dest)
+        del blk
+        del m
+
+    // 2x1 (64x32) anchored on dest with zero offsets, varying TILE_MOVER on blocker
+    var/obj/blk21_0 = new(dest)
+    blk21_0.density = 1
+    blk21_0.bound_width = 64
+    var/obj/m21_0 = new(orig)
+    m21_0.density = 1
+    var/ent_2x1_0 = dest.Enter(m21_0, orig)
+    CHECK_EQ(ent_2x1_0, 0)
+    CHECK_EQ(!!m21_0.Move(dest), 0)
+    CHECK_EQ(m21_0.loc, orig)
+    blk21_0.density = 0
+    CHECK_EQ(dest.Enter(m21_0, orig), 1)
+    CHECK_EQ(!!m21_0.Move(dest), 1)
+    CHECK_EQ(m21_0.loc, dest)
+    del blk21_0
+    del m21_0
+
+    var/obj/blk21_1 = new(dest)
+    blk21_1.density = 1
+    blk21_1.bound_width = 64
+    blk21_1.appearance_flags = TILE_MOVER
+    var/obj/m21_1 = new(orig)
+    m21_1.density = 1
+    var/ent_2x1_1 = dest.Enter(m21_1, orig)
+    CHECK_EQ(ent_2x1_1, 0)
+    CHECK_EQ(!!m21_1.Move(dest), 0)
+    CHECK_EQ(m21_1.loc, orig)
+    blk21_1.density = 0
+    CHECK_EQ(dest.Enter(m21_1, orig), 1)
+    CHECK_EQ(!!m21_1.Move(dest), 1)
+    CHECK_EQ(m21_1.loc, dest)
+    del blk21_1
+    del m21_1
+
+    // 1x2 (32x64) anchored on dest with zero offsets, varying TILE_MOVER on blocker
+    var/obj/blk12_0 = new(dest)
+    blk12_0.density = 1
+    blk12_0.bound_height = 64
+    var/obj/m12_0 = new(orig)
+    m12_0.density = 1
+    var/ent_1x2_0 = dest.Enter(m12_0, orig)
+    CHECK_EQ(ent_1x2_0, 0)
+    CHECK_EQ(!!m12_0.Move(dest), 0)
+    CHECK_EQ(m12_0.loc, orig)
+    blk12_0.density = 0
+    CHECK_EQ(dest.Enter(m12_0, orig), 1)
+    CHECK_EQ(!!m12_0.Move(dest), 1)
+    CHECK_EQ(m12_0.loc, dest)
+    del blk12_0
+    del m12_0
+
+    var/obj/blk12_1 = new(dest)
+    blk12_1.density = 1
+    blk12_1.bound_height = 64
+    blk12_1.appearance_flags = TILE_MOVER
+    var/obj/m12_1 = new(orig)
+    m12_1.density = 1
+    var/ent_1x2_1 = dest.Enter(m12_1, orig)
+    CHECK_EQ(ent_1x2_1, 0)
+    CHECK_EQ(!!m12_1.Move(dest), 0)
+    CHECK_EQ(m12_1.loc, orig)
+    blk12_1.density = 0
+    CHECK_EQ(dest.Enter(m12_1, orig), 1)
+    CHECK_EQ(!!m12_1.Move(dest), 1)
+    CHECK_EQ(m12_1.loc, dest)
+    del blk12_1
+    del m12_1
+
+    // Adjacent overhang control: 32x64 blocker anchored south of dest overhanging dest
+    var/obj/over = new(locate(3, 2, 1))
+    over.density = 1
+    over.bound_height = 64
+    var/obj/mo = new(orig)
+    mo.density = 1
+    CHECK_EQ(!!mo.Move(dest), 0)
+    CHECK_EQ(mo.loc, orig)
+    over.density = 0
+    CHECK_EQ(!!mo.Move(dest), 1)
+    CHECK_EQ(mo.loc, dest)
+    del over
+    del mo

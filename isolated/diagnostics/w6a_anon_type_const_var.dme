@@ -1,0 +1,4 @@
+var/const/W6A_DENS = 0
+/proc/check_anon_const()
+	var/obj/o = new /obj { density = W6A_DENS }
+	return o

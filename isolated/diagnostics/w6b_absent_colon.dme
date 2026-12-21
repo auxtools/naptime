@@ -1,0 +1,4 @@
+/world/New()
+    var/u = new /datum
+    world.log << u:cw6_totally_absent_var_xyz
+    del(world)

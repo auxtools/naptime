@@ -1,0 +1,5 @@
+/proc/check_debug_if()
+	var/DEBUG = 1
+	if(DEBUG)
+		return 1
+	return 0

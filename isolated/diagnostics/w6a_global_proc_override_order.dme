@@ -1,0 +1,4 @@
+/proc/w6a_glob_ovr()
+	return "A"
+/w6a_glob_ovr()
+	return "B"

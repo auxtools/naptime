@@ -1,0 +1,3 @@
+#include "w6a_sub_dmf/skin.dmf"
+/proc/check_dm_iface_ok()
+	return "plain"

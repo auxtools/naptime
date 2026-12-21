@@ -506,6 +506,21 @@
             return list(\
                 "r3 expected 1 got null",\
                 "e3.Join(\",\") expected \"done:path,after:path\" got \"after:path\"")
+        if("calls/dynamic/catch_runtime")
+            if(DM_BUILD >= 1648 && DM_BUILD <= 1693)
+                return list(\
+                    "uncaught dyn_crash",\
+                    "p_count expected 1 got 0",\
+                    "p_is_exc expected 1 got 0",\
+                    "p_name expected \"dyn_crash\" got null",\
+                    "p_log.Join(\",\") expected \"enter:t1:pos:3,catch,done\" got \"enter:t1:pos:3,after_inner,after_call,done\"")
+        if("calls/dynamic/catch_throw")
+            if(DM_BUILD >= 1648 && DM_BUILD <= 1693)
+                return list(\
+                    "uncaught \"dyn_boom\"",\
+                    "p_count expected 1 got 0",\
+                    "p_caught expected \"dyn_boom\" got null",\
+                    "p_log.Join(\",\") expected \"enter:t1:pos:3,catch,done\" got \"enter:t1:pos:3,after_inner,after_call,done\"")
         if("calls/dynamic/waitfor")
             return list(\
                 "r1 expected \"done:var\" got null",\
@@ -522,6 +537,35 @@
                 "res\[\"caught\"] expected 1 got 0",\
                 "res\[\"got\"] expected \"none\" got \"child_old\"",\
                 "r2\[\"got\"] expected \"child_new\" got \"child_old\"")
+        if("compiler/comments/line_backslash")
+            return list("double_ran expected 0 got 1")
+        if("compiler/constfold/ieee_results")
+            if((DM_BUILD >= 1648 && DM_BUILD < 1670) || DM_BUILD == 1671)
+                return list(\
+                    "isinf(1.#INF * -2) expected 1 got 0",\
+                    "isnan(1.#IND + 7) expected 1 got 0",\
+                    "isnan(1.#INF - 1.#INF) expected 1 got 0")
+        if("compiler/constfold/rgb_hsv")
+            if(DM_BUILD < 1693)
+                return list(\
+                    "lit_pos5_null expected \"#00ffff\" got \"#00ffff00\"",\
+                    "con_pos5_null expected \"#00ffff\" got \"#00ffff00\"",\
+                    "lit_named_null expected \"#00ffff\" got \"#00ffff00\"",\
+                    "con_named_null expected \"#00ffff\" got \"#00ffff00\"")
+        if("compiler/constfold/wide_shifts")
+            return list(\
+                "lit_shl_32 expected 0 got 1",\
+                "lit_shl_33 expected 0 got 2",\
+                "lit_shr_32 expected 0 got 8388609",\
+                "lit_shr_33 expected 0 got 4194304",\
+                "con_shl_32 expected 0 got 1",\
+                "con_shl_33 expected 0 got 2",\
+                "con_shr_32 expected 0 got 8388609",\
+                "con_shr_33 expected 0 got 4194304",\
+                "rt_shl_32 expected 0 got 1",\
+                "rt_shl_33 expected 0 got 2",\
+                "rt_shr_32 expected 0 got 8388609",\
+                "rt_shr_33 expected 0 got 4194304")
         if("compiler/continuation/blank_lines")
             return list(\
                 "!isnull(text2path(\"/datum/flatest_cont_b\")) expected 1 got 0",\
@@ -542,6 +586,39 @@
             return list(\
                 "explicit_decl expected null got /datum/le_base/le_sub",\
                 "explicit_assign expected null got /datum/le_base/le_sub")
+        if("compiler/initial/global_and_local")
+            return list(\
+                "init_gt expected \"orig\" got \"changed\"",\
+                "init_gn expected 5 got 3")
+        if("compiler/initial/list_init_value")
+            if(DM_BUILD < 1665)
+                return list(\
+                    "err_col expected \"\" got \"bad output value\"",\
+                    "err_dot expected \"\" got \"bad output value\"",\
+                    "isnull(l_dot) || islist(l_dot) expected 1 got 0",\
+                    "isnull(l_col) || islist(l_col) expected 1 got 0")
+            return list(\
+                "isnull(l_dot) || islist(l_dot) expected 1 got 0",\
+                "isnull(l_col) || islist(l_col) expected 1 got 0")
+        if("compiler/initial/modified_type_path")
+            return list(\
+                "mod\[\"foo\"] expected \"changed\" got null",\
+                "mod\[\"bar\"] expected \"bar\" got null")
+        if("compiler/initial/wrong_runtime_type")
+            return list(\
+                "caught expected 1 got 0",\
+                "err_msg expected \"undefined variable /datum/var/only_on_one\" got \"\"",\
+                "got expected \"unset\" got null")
+        if("compiler/macro/large_decimal_literal")
+            if(DM_BUILD < 1644)
+                return list(\
+                    "CW6_N15 > 2147483647 expected 1 got 0",\
+                    "CW6_N15 == expected_n15 expected 1 got 0",\
+                    "CW6_N16 == 1e15 expected 1 got 0")
+        if("compiler/macro/stringify_paste_order")
+            return list(\
+                "W6C_TOTEXT(W6C_SAYTWICE(hi)) expected \"hihi\" got \"W6C_SAYTWICE(hi)\"",\
+                "W6C_EXPAND_TOTEXT(W6C_SAYTWICE(hi)) expected \"hihi\" got \"W6C_SAYTWICE(hi)\"")
         if("compiler/new/alist_index")
             var/kind = DM_BUILD < 1659 ? "/list" : "/alist"
             return list(\
@@ -556,12 +633,44 @@
                 return list("power_restored(base) expected \"multiply\" got \"power\"")
         if("compiler/path/world_node")
             return list("a.plane expected 4999 got -10001")
+        if("compiler/paths/text2path_proc_verb")
+            return list(\
+                "proc_container expected \"/mob/cw6_pv/proc\" got null",\
+                "verb_container expected \"/mob/cw6_pv/verb\" got null")
         if("compiler/pragma/optimize_push")
             if(DM_BUILD == 1690)
                 return list("le_pow_opt_popped(p) expected \"mul\" got \"pow:2\"")
+        if("compiler/procs/global_override_order")
+            return list("w6a_glob_ovr_rt() expected \"B\" got \"A\"")
         if("compiler/scope/list")
             if(DM_BUILD < 1686)
                 return list("islist(single) expected 1 got 0")
+        if("compiler/typesof/top_level_verb")
+            return list("/verb/w6a_top_verb in typesof(/verb) expected 1 got 0")
+        if("compiler/vars/empty_icon_state")
+            return list(\
+                "decl_is_null expected 0 got 1",\
+                "decl_is_text expected 1 got 0",\
+                "decl_state expected \"\" got null",\
+                "decl_states.len expected 1 got 3")
+        if("compiler/vars/global_vs_scoped_statics")
+            if(DM_BUILD == 1660 && world.system_type == "MS Windows")
+                return list(\
+                    "count_in_global expected 1 got 4",\
+                    "a.w6c_type_only_static expected \"type_only\" got \"via_gvars_type\"",\
+                    "w6c_proc_only_static_val() expected \"proc_only\" got \"via_gvars_proc\"")
+            return list(\
+                "count_in_global expected 1 got 4",\
+                "\"w6c_type_only_static\" in global.vars expected 0 got 1",\
+                "\"w6c_proc_only_static\" in global.vars expected 0 got 1",\
+                "a.w6c_type_only_static expected \"type_only\" got \"via_gvars_type\"",\
+                "w6c_proc_only_static_val() expected \"proc_only\" got \"via_gvars_proc\"")
+        if("compiler/vars/param_leading_slash_var")
+            if(DM_BUILD == 1660 && world.system_type == "MS Windows")
+                return list("r expected 3 got null")
+            return list(\
+                "r expected 3 got null",\
+                "\"w6a_leaked_2830750\" in global.vars expected 0 got 1")
         if("database/binding/large_numbers")
             return list(\
                 "q.GetColumn(2) expected 8499999744 got null",\
@@ -680,6 +789,27 @@
                     "q.name expected \"b_name\" got \"from_b\"",\
                     "world.name expected \"from_b\" got \"\"",\
                     "q.name expected \"b_name\" got \"from_b\"")
+        if("icons/extract/missing_state_frame")
+            return list(\
+                "miss_pos.GetPixel(1, 1, \"\", NORTH) expected null got \"#0000ff\"",\
+                "pos_f2.GetPixel(1, 1) != \"#00ff00\" expected 1 got 0",\
+                "miss_named.GetPixel(1, 1, \"\", NORTH) expected null got \"#0000ff\"",\
+                "named_f2.GetPixel(1, 1) != \"#00ff00\" expected 1 got 0")
+        if("icons/extract/missing_state_no_default")
+            return list(\
+                "icon_states(miss_st).Join(\",\") expected \"only_a\" got \"only_a,only_b\"",\
+                "md5(fcopy_rsc(miss_st)) == md5(file(path_st)) expected 1 got 0",\
+                "icon_states(miss_dir).Join(\",\") expected \"only_a\" got \"\"",\
+                "miss_dir.GetPixel(1, 1) expected \"#aa1122\" got null",\
+                "md5(fcopy_rsc(miss_dir)) == md5(file(path_dir)) expected 1 got 0")
+        if("icons/file/jpeg_dimensions")
+            if(world.system_type != "MS Windows")
+                return list(\
+                    "jpg.Width() expected 16 got 0",\
+                    "jpg.Height() expected 8 got 0")
+        if("icons/gif/disposal_background")
+            if(DM_BUILD < 1690)
+                return list("gif.Width() expected 4 got 12")
         if("icons/mapcolors/rgba16")
             return list(\
                 "list index out of bounds",\
@@ -687,6 +817,10 @@
         if("icons/size/empty")
             if(DM_BUILD >= 1690 && DM_BUILD < 1693)
                 return list("bad vector", "height expected 0 got null")
+        if("icons/states/remove_blanks_size")
+            return list(\
+                "single.Width() expected 8 got 0",\
+                "single.Height() expected 8 got 0")
         if("json/control_characters/escape")
             if(DM_BUILD < 1690)
                 return list("encoded expected \"\\\"\\\\u001b\\\"\" got \"\\\"\\\\udc1b\\\"\"")
@@ -1093,6 +1227,17 @@
         if("movement/path/obstacle")
             if(DM_BUILD == 1645)
                 return list("mover.loc == goal expected 1 got 0")
+        if("movement/path/occupied_then_empty")
+            if(DM_BUILD == 1645)
+                return list(\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)",\
+                    "m.loc expected /turf(6,4,1) got /turf(5,4,1)")
         if("movement/path/walk_obstacle")
             if(DM_BUILD == 1645)
                 return list("m.loc expected /turf(6,4,1) got /turf(5,4,1)")
@@ -1101,11 +1246,29 @@
                 return list(\
                     "o.step_x expected 2 got 10",\
                     "o.step_y expected 3 got 7")
+        if("movement/pixloc/assign_and_new_bounds")
+            if(DM_BUILD >= 1648 && DM_BUILD < 1650)
+                return list(\
+                    "dst_sw_x expected 112 got 106",\
+                    "dst_sw_y expected 112 got 108")
+            if(DM_BUILD >= 1650)
+                return list(\
+                    "born_sw_x expected 112 got 118",\
+                    "born_sw_y expected 112 got 116")
         if("movement/pixloc/bounds")
             if(DM_BUILD >= 1648 && DM_BUILD < 1650)
                 return list(\
                     "base.step_x expected 8 got 0",\
                     "base.step_y expected 4 got 0")
+        if("movement/pixloc/move_vector_bounds")
+            if(DM_BUILD == 1648)
+                return list(\
+                    "cx expected 83 got 89",\
+                    "cy expected 82 got 86")
+            if(DM_BUILD == 1649)
+                return list(\
+                    "ax expected 83 got 77",\
+                    "ay expected 82 got 78")
         if("movement/pixloc/normalize")
             if(DM_BUILD >= 1648 && DM_BUILD < 1660)
                 return list(\
@@ -1279,6 +1442,12 @@
                     "bad turn",\
                     "m.calls expected 1 got 0",\
                     "a.calls expected 1 got 0")
+        if("perception/view/asymmetric_viewers_hearers")
+            return list(\
+                "v_b_in_a expected 1 got 0",\
+                "v_a_in_b expected 0 got 1",\
+                "h_b_in_a expected 1 got 0",\
+                "h_a_in_b expected 0 got 1")
         if("perception/visibility/infrared")
             return list("ir_mid in view(6, viewer) expected 1 got 0", "viewer in viewers(6, ir_mid) expected 1 got 0")
         if("perception/visibility/invisibility")
@@ -1926,6 +2095,13 @@
         if("text/regex/case_unicode_alternation")
             if(DM_BUILD < 1642)
                 return list("r.Find(\"keep TBH with ö\") expected 6 got 0")
+        if("text/regex/catch_throw")
+            if(DM_BUILD >= 1648 && DM_BUILD <= 1693)
+                return list(\
+                    "uncaught \"pw2_rx_err\"",\
+                    "t_count expected 1 got 0",\
+                    "t_caught expected \"pw2_rx_err\" got null",\
+                    "pw_rx_log.Join(\",\") expected \"cb:ab,catch,done\" got \"cb:ab,after_replace,done\"")
         if("text/regex/global_find_start")
             return list("explicit_r.Find(\"aa bb\", 1) expected 1 got 4")
         if("text/regex/lookbehind")

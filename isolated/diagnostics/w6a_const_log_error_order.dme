@@ -1,0 +1,3 @@
+/proc/check_const_log()
+	var/x = log(1, 2)
+	return x

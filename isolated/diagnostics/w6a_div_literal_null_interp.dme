@@ -1,0 +1,2 @@
+/proc/check_lit_null_div()
+	return "[1/null]"

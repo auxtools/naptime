@@ -1,0 +1,39 @@
+#include "../framework/runner.dm"
+
+/world
+    visibility = 0
+    maxx = 6
+    maxy = 6
+    maxz = 2
+
+/proc/known_failures(id)
+    return null
+
+var/turf/mc_startup_keep
+var/turf/mc_startup_drop
+var/mc_startup_completed = 0
+
+/world/New()
+    mc_startup_keep = locate(2, 2, 1)
+    mc_startup_drop = locate(2, 2, 2)
+#if DM_BUILD >= 1679
+    world.maxz = 1
+    mc_startup_completed = 1
+#endif
+    nt_start()
+#if DM_BUILD >= 1679
+    test("map/c/startup_shrink_z", /proc/check_mc_startup_shrink_z, 1934067)
+#else
+    skip("map/c/startup_shrink_z", "unsafe map shrink before 516.1679", 1934067)
+#endif
+    finish()
+    del(world)
+
+#if DM_BUILD >= 1679
+/proc/check_mc_startup_shrink_z()
+    CHECK_EQ(mc_startup_completed, 1)
+    CHECK_EQ(world.maxz, 1)
+    CHECK_EQ(mc_startup_keep == locate(2, 2, 1), 1)
+    CHECK_EQ(mc_startup_drop, null)
+    CHECK_EQ(locate(2, 2, 2), null)
+#endif

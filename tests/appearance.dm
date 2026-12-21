@@ -1,4 +1,7 @@
+#include "maps_wave5_a.dm"
+
 /proc/register_appearance()
+    register_maps_wave5_a()
     test("appearance/image/vars_pixloc", /proc/test_image_vars_pixloc, list(2970007, 2973824))
     test("icons/mapcolors/rgba16", /proc/test_fe_mapcolors_rgba16, 2964093)
     test("appearance/mutable/overlay_remove", /proc/test_fe_mutable_overlay_remove, 2964212)

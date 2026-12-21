@@ -1,0 +1,7 @@
+/obj/msg_target
+	proc/beep()
+		return 1
+/proc/check_msg_var()
+	var/obj/msg_target/message = new
+	message.beep()
+	return 1

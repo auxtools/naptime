@@ -1,0 +1,13 @@
+/proc/p(x)
+    var/out = ""
+    if(1) spawn()
+        if(x == 1)
+            out = "one"
+        else if(x == 2)
+            out = "two"
+        else
+            out = "other"
+    return out
+/world/New()
+    p(2)
+    del(world)

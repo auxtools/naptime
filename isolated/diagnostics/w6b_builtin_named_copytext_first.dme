@@ -1,0 +1,3 @@
+/world/New()
+    world.log << copytext(T = "abc", 1, 2)
+    del(world)

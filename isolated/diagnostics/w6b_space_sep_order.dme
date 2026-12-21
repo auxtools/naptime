@@ -1,0 +1,8 @@
+/obj/var/v = "base"
+/obj/item/name = "a"
+/obj
+    item v = "stuff"
+/world/New()
+    var/obj/item/i = new
+    world.log << "v=[i.v]"
+    del(world)

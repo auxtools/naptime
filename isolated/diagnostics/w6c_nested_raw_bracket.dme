@@ -1,0 +1,3 @@
+/proc/w6c_nrb()
+	var/s = "["]"]"
+	return s

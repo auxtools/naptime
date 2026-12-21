@@ -1,0 +1,81 @@
+#include "../framework/runner.dm"
+
+/world
+    visibility = 0
+    maxx = 6
+    maxy = 6
+    maxz = 1
+
+/proc/known_failures(id)
+    return null
+
+/area/mc_iter_zone
+/area/mc_unrelated_zone
+/area/mc_parent
+/area/mc_parent/child
+
+/world/New()
+    nt_start()
+    test("map/c/area_typed_iteration", /proc/check_mc_area_typed_iteration, 1969148)
+    test("map/c/area_parent_child_lookup", /proc/check_mc_area_parent_child_lookup, 2107397)
+    finish()
+    del(world)
+
+/proc/check_mc_area_typed_iteration()
+    var/area/mc_iter_zone/A = new
+    var/area/mc_unrelated_zone/U = new
+    var/turf/t1 = locate(2, 2, 1)
+    var/turf/t2 = locate(3, 2, 1)
+    var/turf/t_other = locate(4, 2, 1)
+    A.contents.Add(t1, t2)
+    U.contents.Add(t_other)
+    var/obj/occupant = new(t1)
+
+    // Typed iteration must reach a turf before break
+    var/turf/first_t = null
+    for(var/turf/t in A)
+        first_t = t
+        break
+    CHECK_EQ(isturf(first_t), 1)
+    CHECK_EQ(first_t == t1 || first_t == t2, 1)
+
+    // Full typed iteration vs contents and contents.Copy()
+    var/list/iter_turfs = list()
+    for(var/turf/t in A)
+        iter_turfs += t
+    var/list/copy_turfs = list()
+    for(var/turf/t in A.contents.Copy())
+        copy_turfs += t
+    CHECK_EQ(iter_turfs.len, 2)
+    CHECK_EQ(t1 in iter_turfs, 1)
+    CHECK_EQ(t2 in iter_turfs, 1)
+    CHECK_EQ(t_other in iter_turfs, 0)
+    CHECK_EQ(copy_turfs.len, 2)
+    CHECK_EQ(t1 in copy_turfs, 1)
+    CHECK_EQ(t2 in copy_turfs, 1)
+    CHECK_EQ(t1 in A.contents, 1)
+    CHECK_EQ(t2 in A.contents, 1)
+    del occupant
+
+/proc/check_mc_area_parent_child_lookup()
+    var/area/mc_parent/child/C = new
+    C.contents.Add(locate(2, 4, 1))
+
+    var/area/found_before = locate(/area/mc_parent)
+    CHECK_EQ(istype(found_before, /area/mc_parent/child), 1)
+
+    var/area/mc_parent/P = new
+    P.contents.Add(locate(3, 4, 1))
+    var/saw_exact_parent = 0
+    var/saw_child = 0
+    for(var/area/mc_parent/a in world)
+        if(a == P)
+            saw_exact_parent++
+        if(a == C)
+            saw_child++
+    CHECK_EQ(saw_exact_parent, 1)
+    CHECK_EQ(saw_child, 1)
+    var/turf/tp = locate(3, 4, 1)
+    var/turf/tc = locate(2, 4, 1)
+    CHECK_EQ(tp.loc == P, 1)
+    CHECK_EQ(tc.loc == C, 1)

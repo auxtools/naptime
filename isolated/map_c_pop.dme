@@ -1,0 +1,114 @@
+#include "../framework/runner.dm"
+#include "map_c_pop.dmm"
+
+/world
+    visibility = 0
+    turf = /turf/mc_pop_turf
+
+/proc/known_failures(id)
+    if(id == "map/c/block_during_turf_new")
+        return list(\
+            "mc_pop_untyped_nonturfs expected 0 got 8",\
+            "mc_pop_typed_invalid expected 0 got 8",\
+            "mc_pop_typed_turfs expected 1 got 9",\
+            "mc_pop_explicit_turfs expected 9 got 1")
+    return null
+
+var/mc_pop_growth_armed = 0
+var/mc_pop_turf_probe_done = 0
+var/mc_pop_block_len = 0
+var/mc_pop_untyped_nulls = 0
+var/mc_pop_untyped_nonturfs = 0
+var/mc_pop_explicit_turfs = 0
+var/mc_pop_typed_turfs = 0
+var/mc_pop_typed_invalid = 0
+var/mc_pop_item_new_count = 0
+
+/obj/mc_pop_item
+    var/testvar = "default"
+
+    New()
+        mc_pop_item_new_count++
+        ..()
+
+/turf/mc_pop_turf
+    New()
+        ..()
+        if(mc_pop_growth_armed && !mc_pop_turf_probe_done && z == 2)
+            mc_pop_turf_probe_done = 1
+            var/list/same_block = block(locate(1, 1, 2), locate(3, 3, 2))
+            mc_pop_block_len = same_block.len
+            for(var/item in same_block)
+                if(isnull(item))
+                    mc_pop_untyped_nulls++
+                else if(isturf(item) && istype(item, /turf))
+                    mc_pop_explicit_turfs++
+                else
+                    mc_pop_untyped_nonturfs++
+            for(var/turf/t in same_block)
+                mc_pop_typed_turfs++
+                if(!isturf(t) || !istype(t, /turf))
+                    mc_pop_typed_invalid++
+
+/world/New()
+    nt_start()
+    test("map/c/block_during_turf_new", /proc/check_mc_block_during_turf_new, 2658334)
+    test("map/c/dmm_repeating_overrides", /proc/check_mc_dmm_repeating_overrides, 2573596)
+    test("map/c/dmm_unique_placements", /proc/check_mc_dmm_unique_placements, 2548837)
+    finish()
+    del(world)
+
+/proc/check_mc_block_during_turf_new()
+    mc_pop_growth_armed = 1
+    world.maxz = 2
+    mc_pop_growth_armed = 0
+    CHECK_EQ(mc_pop_turf_probe_done, 1)
+    CHECK_EQ(mc_pop_block_len > 0, 1)
+    CHECK_EQ(mc_pop_untyped_nulls, 0)
+    CHECK_EQ(mc_pop_untyped_nonturfs, 0)
+    CHECK_EQ(mc_pop_typed_invalid, 0)
+    CHECK_EQ(mc_pop_typed_turfs, mc_pop_explicit_turfs)
+    CHECK_EQ(mc_pop_explicit_turfs, mc_pop_block_len)
+
+    var/list/loaded = block(locate(1, 1, 2), locate(3, 3, 2))
+    CHECK_EQ(loaded.len, 9)
+    var/list/seen_coords = list()
+    var/post_turfs = 0
+    for(var/turf/t in loaded)
+        if(istype(t, /turf/mc_pop_turf))
+            post_turfs++
+            seen_coords["[t.x],[t.y],[t.z]"]++
+    CHECK_EQ(post_turfs, 9)
+    for(var/gx = 1 to 3)
+        for(var/gy = 1 to 3)
+            CHECK_EQ(seen_coords["[gx],[gy],2"], 1)
+
+/proc/check_mc_dmm_repeating_overrides()
+    // Row y=3: a,b,a; Row y=2: b,c,b; Row y=1: c,a,b
+    var/list/expected = list(\
+        "1,3" = "mapped_a", "2,3" = "mapped_b", "3,3" = "mapped_a",\
+        "1,2" = "mapped_b", "2,2" = "mapped_c", "3,2" = "mapped_b",\
+        "1,1" = "mapped_c", "2,1" = "mapped_a", "3,1" = "mapped_b")
+    var/total = 0
+    var/wrong = 0
+    for(var/obj/mc_pop_item/o in world)
+        total++
+        var/key = "[o.x],[o.y]"
+        if(o.testvar == "default" || o.testvar != expected[key])
+            wrong++
+    CHECK_EQ(total, 9)
+    CHECK_EQ(wrong, 0)
+    for(var/x = 1 to 3)
+        for(var/y = 1 to 3)
+            var/obj/mc_pop_item/it = locate(/obj/mc_pop_item) in locate(x, y, 1)
+            CHECK_EQ(istype(it, /obj/mc_pop_item), 1)
+            if(istype(it, /obj/mc_pop_item))
+                CHECK_EQ(it.testvar, expected["[x],[y]"])
+                CHECK_EQ(initial(it.testvar), "default")
+
+/proc/check_mc_dmm_unique_placements()
+    CHECK_EQ(mc_pop_item_new_count, 9)
+    var/found = 0
+    for(var/obj/mc_pop_item/it in world)
+        found++
+    CHECK_EQ(found, 9)

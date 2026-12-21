@@ -1,0 +1,4 @@
+/world/New()
+    var/image/I = new
+    world.log << "[I.step_x],[I.step_y]"
+    del(world)

@@ -1,0 +1,58 @@
+#include "../framework/runner.dm"
+
+/world/visibility = 0
+
+/proc/known_failures(id)
+    return null
+
+/proc/tz_valid_probe(raw)
+    if(!istext(raw) || !length(raw))
+        return 0
+    var/i = 1
+    var/n = length(raw)
+    if(text2ascii(raw, 1) == 45)
+        if(n == 1)
+            return 0
+        i = 2
+    var/dots = 0
+    var/digits = 0
+    for(, i <= n, i++)
+        var/c = text2ascii(raw, i)
+        if(c >= 48 && c <= 57)
+            digits++
+        else if(c == 46 && !dots && digits > 0 && i < n)
+            dots = 1
+        else
+            return 0
+    return digits > 0
+
+/world/New()
+    if(world.params["probe"])
+        var/out = world.params["out"]
+        if(out)
+            text2file("[world.timezone]", out)
+        del(world)
+        return
+    nt_start()
+    if(world.params["nonlinux"])
+        unavailable("world/timezone/dst_offset", "requires Linux TZ environment", 2794501)
+    else if(world.params["inconclusive"])
+        unavailable("world/timezone/dst_offset", "inconclusive TZ transition window", 2794501)
+    else
+        test("world/timezone/dst_offset", /proc/check_world_timezone_dst, 2794501)
+    finish()
+    del(world)
+
+/proc/check_world_timezone_dst()
+    var/dst_raw = world.params["dst"]
+    var/std_raw = world.params["std"]
+    var/utc_raw = world.params["utc"]
+    CHECK_EQ(tz_valid_probe(dst_raw), 1)
+    CHECK_EQ(tz_valid_probe(std_raw), 1)
+    CHECK_EQ(tz_valid_probe(utc_raw), 1)
+    if(tz_valid_probe(dst_raw))
+        CHECK_EQ(text2num(dst_raw), -4)
+    if(tz_valid_probe(std_raw))
+        CHECK_EQ(text2num(std_raw), -5)
+    if(tz_valid_probe(utc_raw))
+        CHECK_EQ(text2num(utc_raw), 0)

@@ -1,0 +1,27 @@
+#include "../framework/runner.dm"
+
+/world
+    fps = 60
+
+/proc/known_failures(id)
+    if(id == "compiler/world/fps_tick_lag_rounding")
+        if(DM_BUILD >= 1664)
+            return list(
+                "init_fps expected 59 got 63",
+                "init_lag == 0.17 expected 1 got 0",
+                "round(init_lag * 100 + 0.5) expected 17 got 16",
+            )
+    return null
+
+/world/New()
+    nt_start()
+    test("compiler/world/fps_tick_lag_rounding", /proc/w6a_test_world_fps_tick_lag_rounding, 2085295)
+    finish()
+    del(world)
+
+/proc/w6a_test_world_fps_tick_lag_rounding()
+    var/init_fps = world.fps
+    var/init_lag = world.tick_lag
+    CHECK_EQ(init_fps, 59)
+    CHECK_EQ(init_lag == 0.17, 1)
+    CHECK_EQ(round(init_lag * 100 + 0.5), 17)

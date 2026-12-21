@@ -1,0 +1,28 @@
+/datum/col
+    var/red = 0xFF
+    var/green = 0xFF
+    var/blue = 0xFF
+    proc/SetColor(r, g, b)
+        red = r
+        green = g
+        blue = b
+/datum/bare_holder
+    var/datum/col/color = new()
+    New()
+        color.SetColor(1, 1, 1)
+/datum/src_holder
+    var/datum/col/color = new()
+    New()
+        src.color.SetColor(1, 1, 1)
+/datum/renamed_holder
+    var/datum/col/palette = new()
+    New()
+        palette.SetColor(1, 1, 1)
+/world/New()
+    var/datum/bare_holder/a = new
+    var/datum/src_holder/b = new
+    var/datum/renamed_holder/c = new
+    del(a)
+    del(b)
+    del(c)
+    del(world)

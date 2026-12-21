@@ -9,7 +9,7 @@ Run naptime in a temporary directory.
 ./run.sh [options]
   -h, --help        Show this help and exit.
   --suite NAME      Run an isolated suite instead of the main suite.
-                    Use diagnostics, progress, or a .dme name in isolated/.
+                    Use diagnostics, progress, compiler_projects, or a .dme name in isolated/.
   --build VERSION   Run a build listed in builds.txt using BYOND_ROOT.
   --filter PREFIX   Select cases equal to PREFIX or starting with PREFIX/.
   --exact           Match only the case named by --filter.
@@ -66,7 +66,7 @@ while (( $# )); do
         --build) build=$1 ;;
         --filter) filter=$1 ;;
         --suite)
-            [[ $1 =~ ^[a-z0-9_]+$ && ($1 == diagnostics || $1 == progress || -f isolated/$1.dme) ]] ||
+            [[ $1 =~ ^[a-z0-9_]+$ && ($1 == diagnostics || $1 == progress || $1 == compiler_projects || -f isolated/$1.dme) ]] ||
                 fail "Unknown suite $1"
             world=isolated/$1 ;;
         --seed)
@@ -116,7 +116,7 @@ before_build() {
 compiled=0
 case $world in
     isolated/files) params+="scratch=1&" ;;
-    isolated/incremental|isolated/diagnostics|isolated/while|isolated/progress) source "$world.sh" ;;
+    isolated/incremental|isolated/diagnostics|isolated/while|isolated/progress|isolated/compiler_projects) source "$world.sh" ;;
     isolated/peer)
         if [[ $params != *list=1* ]]; then compile_world isolated/peer/child 30; fi ;;
     isolated/http)
@@ -129,12 +129,16 @@ case $world in
             params+="limited=1&"
         fi ;;
     isolated/var_ids) before_build 1689 || (cd isolated && bash var_ids.sh) ;;
+    isolated/late_member_vars) before_build 1689 || (cd isolated && bash late_member_vars.sh) ;;
     isolated/limits) before_build 1686 || (cd isolated && bash limits.sh) ;;
     isolated/macros) before_build 1688 || (cd isolated && bash macros.sh) ;;
+    isolated/error_filename) (cd isolated && bash error_filename.sh) ;;
+    isolated/map_c_65536_new) (cd isolated && bash map_c_65536_new.sh) ;;
+    isolated/timezone) source "$world.sh" ;;
 esac
 if (( ! compiled )); then compile_world "$world" 60; fi
 if [[ $world == isolated/limits ]] && grep -q "warning (unused_var)" build.log; then cat build.log; exit 1; fi
-if [[ $world == isolated/var_ids ]] && grep -q "error (unused_var)" build.log; then cat build.log; exit 1; fi
+if [[ $world == isolated/var_ids || $world == isolated/late_member_vars ]] && grep -q "error (unused_var)" build.log; then cat build.log; exit 1; fi
 timeout -k 2 60 "${daemon[@]}" "$world.dmb" -close -invisible -quiet -safe -ip 127.0.0.1 \
     -params "${params}filter=$filter" > run.log 2>&1 || { cat run.log; exit 2; }
 

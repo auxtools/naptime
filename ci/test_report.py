@@ -92,6 +92,22 @@ class ReportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected failure details"):
                 report.parse(text, platform)
 
+    def test_compiler_projects_shell_log(self):
+        text = (
+            "naptime  DM 516.1693\n"
+            "PASS compiler/projects/xml_output\n"
+            "UNAVAILABLE compiler/projects/linux_path  requires Linux\n"
+            "ERROR compiler/projects/bad_skin  compiler timed out\n"
+            "1 passed  0 failed  1 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  1 unavailable\n"
+            "RESULT ERROR\n"
+            "DONE\n"
+        )
+        ver, rows = report.parse(text, "windows")
+        self.assertEqual(ver, "516.1693")
+        self.assertEqual(rows["compiler/projects/xml_output"], ("p", ""))
+        self.assertEqual(rows["compiler/projects/linux_path"], ("a", "requires Linux"))
+        self.assertEqual(rows["compiler/projects/bad_skin"], ("e", "compiler timed out"))
+
     def test_compiler_diagnostic(self):
         platform, _, text = log("516.1692", "XFAIL")
         text = text.replace("  DD 516.1692  UNIX", "").replace("XFAIL example", "XFAIL example  invalid expression")
@@ -263,6 +279,14 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(
             report.shell_reports("select_case world/log || finish_checks", "select_case", "logging.sh"),
             [],
+        )
+        self.assertEqual(
+            report.shell_reports(
+                'select_case compiler/projects/xml_output "1936045 1953312 2704045" && check_xml',
+                "select_case",
+                "compiler_projects.sh",
+            ),
+            ["1936045", "1953312", "2704045"],
         )
         self.assertEqual(
             report.shell_reports("probe sample 1637 '' '' 65536", "probe", "diagnostics.sh"),

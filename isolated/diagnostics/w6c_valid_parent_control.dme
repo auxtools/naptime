@@ -1,0 +1,5 @@
+/datum/w6c_vp
+	proc/f()
+		return 1
+/datum/w6c_vp/sub/f()
+	return ..()

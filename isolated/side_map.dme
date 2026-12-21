@@ -1,0 +1,41 @@
+#include "../framework/runner.dm"
+
+/world
+    maxx = 6
+    maxy = 6
+    maxz = 1
+    map_format = SIDE_MAP
+    icon_size = "32x24"
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+    test("modes/side/dense_turf_south", /proc/test_side_dense_turf_south, 118086)
+    finish()
+    del(world)
+
+/proc/test_side_dense_turf_south()
+    CHECK_EQ(world.map_format, SIDE_MAP)
+    var/turf/t_mid = locate(3, 3, 1)
+    var/turf/t_south = locate(3, 2, 1)
+    var/turf/t_north = locate(3, 4, 1)
+    var/obj/m = new(t_mid)
+    m.density = 1
+    try
+        t_south.density = 1
+        CHECK_EQ(step(m, SOUTH), 0)
+        CHECK_EQ(m.loc, t_mid)
+        CHECK_EQ(step(m, NORTH), 1)
+        CHECK_EQ(m.loc, t_north)
+        m.loc = t_mid
+        t_south.density = 0
+        CHECK_EQ(step(m, SOUTH), 1)
+        CHECK_EQ(m.loc, t_south)
+    catch(var/e)
+        t_south.density = 0
+        del m
+        throw e
+    t_south.density = 0
+    del m

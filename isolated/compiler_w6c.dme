@@ -1,0 +1,96 @@
+#include "../framework/runner.dm"
+#include "w6c/eof_sub/with_lf.dm"
+#include "w6c/eof_sub/no_lf.dm"
+#include "w6c/file_macro/with_lf.dm"
+#include "w6c/file_macro/no_lf.dm"
+#include "w6c/rel_only/only_lf.dm"
+#include "w6c/rel_only/only_no_lf.dm"
+
+/datum/var/name = "datum_default"
+
+/obj/w6c_named_movable
+    var/init_seen = ""
+    name = "movable_declared"
+
+    New()
+        ..()
+        init_seen = initial(name)
+
+/proc/known_failures(id)
+    if(id == "compiler/w6c/datum_name_initial")
+        return list("o.init_seen expected \"movable_declared\" got \"datum_default\"")
+    return null
+
+/world/New()
+    nt_start()
+    test("compiler/w6c/abs_var_uncalled_proc", /proc/w6c_iso_abs_var_uncalled_proc, 2408847)
+    test("compiler/w6c/nested_include_eof", /proc/w6c_iso_nested_include_eof, 2521116)
+    test("compiler/w6c/overload_or_output_order", /proc/w6c_iso_overload_or_output_order, 2528558)
+    test("compiler/w6c/datum_name_initial", /proc/w6c_iso_datum_name_initial, 2534233)
+    test("compiler/w6c/include_file_macro_eof", /proc/w6c_iso_include_file_macro_eof, 2539643)
+    test("compiler/w6c/rand_seed_pick_245k", /proc/w6c_iso_rand_seed_pick_245k, 2549144)
+    test("compiler/w6c/nested_only_include_rel", /proc/w6c_iso_nested_only_include_rel, 2690107)
+    finish()
+    del(world)
+
+/datum/w6c_abs_target
+
+/proc/w6c_never_called_abs_decl()
+    /datum/w6c_abs_target/var/v = 5
+    return 1
+
+/proc/w6c_iso_abs_var_uncalled_proc()
+    var/datum/w6c_abs_target/t = new
+    CHECK_EQ(t.v, 5)
+
+/proc/w6c_iso_nested_include_eof()
+    CHECK_EQ(w6c_eof_lf_marker(), "lf_ok")
+    CHECK_EQ(w6c_eof_nolf_marker(), "nolf_ok")
+
+/datum/w6c_op_log
+    var/list/events = list()
+
+    proc/operator|(other)
+        events += "or:[other]"
+        return src
+
+    proc/operator<<(other)
+        events += "out:[other]"
+        return src
+
+/proc/w6c_iso_overload_or_output_order()
+    var/datum/w6c_op_log/a = new
+    var/r1 = (a | "x" | "y")
+    CHECK_EQ(r1, a)
+    CHECK_EQ(a.events.Join(","), "or:x,or:y")
+    var/datum/w6c_op_log/b = new
+    var/r2 = (b << "p" | "q")
+    CHECK_EQ(r2, b)
+    CHECK_EQ(b.events.Join(","), "out:p,or:q")
+
+/proc/w6c_iso_datum_name_initial()
+    var/obj/w6c_named_movable/o = new
+    CHECK_EQ(o.init_seen, "movable_declared")
+    del o
+
+/proc/w6c_iso_include_file_macro_eof()
+    CHECK_EQ(replacetext(w6c_file_macro_lf(), "\\", "/"), "w6c/file_macro/with_lf.dm")
+    CHECK_EQ(replacetext(w6c_file_macro_nolf(), "\\", "/"), "w6c/file_macro/no_lf.dm")
+
+/proc/w6c_iso_rand_seed_pick_245k()
+    rand_seed(48)
+    var/list/choices = list("a", "b", "c", "d", "e")
+    var/valid = 1
+    var/count = 0
+    for(var/i = 1 to 245381)
+        var/got = pick(choices)
+        if(!(got in choices))
+            valid = 0
+            break
+        count++
+    CHECK_EQ(valid, 1)
+    CHECK_EQ(count, 245381)
+
+/proc/w6c_iso_nested_only_include_rel()
+    CHECK_EQ(w6c_rel_only_lf(), "child_rel_lf")
+    CHECK_EQ(w6c_rel_only_nolf(), "child_rel_nolf")

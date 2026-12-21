@@ -1,0 +1,5 @@
+#define VEC list
+/world/New()
+    var/VEC/d[2]
+    world.log << "len=[d.len]"
+    del(world)

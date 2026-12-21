@@ -1,0 +1,2 @@
+/atom/proc/Uncross(atom/movable/o)
+	return 1
