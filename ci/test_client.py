@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import json
 import os
@@ -777,6 +778,132 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(res_bad.returncode, 2, res_bad.stdout + res_bad.stderr)
+
+    def test_wine_client_evaluate_output_verbose_and_trace_reconciliation(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("_naptime_test_wine_client", wc_path)
+        self.assertIsNotNone(spec)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        # 1. Genuine bare non-verbose PASS output
+        bare_pass = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            "4 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        code, trimmed, err = wc.evaluate_output(bare_pass, "516.1693", list_only=False, verbose=False, trace=False)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIsNotNone(trimmed)
+
+        # 2. Genuine verbose + trace PASS output
+        good_verbose_trace = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            "CHECK client/skin/round_trip skin.dme:132 PASS\n"
+            "PASS client/skin/round_trip\n"
+            "CHECK client/skin/winget/json skin.dme:161 PASS\n"
+            "PASS client/skin/winget/json\n"
+            "CHECK client/skin/winget/json_dm skin.dme:171 PASS\n"
+            "PASS client/skin/winget/json_dm\n"
+            "CHECK client/skin/winset/minimized_maximized skin.dme:187 PASS\n"
+            "PASS client/skin/winset/minimized_maximized\n"
+            "4 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "4 checks  0 mismatches  0 exceptions\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        code, trimmed, err = wc.evaluate_output(good_verbose_trace, "516.1693", list_only=False, verbose=True, trace=True)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIsNotNone(trimmed)
+
+        # 3. Genuine verbose + trace XFAIL output (failing CHECK matches XFAIL + 1 mismatches)
+        good_xfail_trace = (
+            "naptime  DM 515.1637  DD 515.1637  MS Windows\n"
+            "CHECK client/skin/winget/json skin.dme:161 PASS\n"
+            "CHECK client/skin/winget/json skin.dme:165 FAIL\n"
+            "XFAIL client/skin/winget/json\n"
+            '  skin.dme:165  nt_skin_cap_last expected "a" got "b"\n'
+            "0 passed  0 failed  0 errors  1 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "2 checks  1 mismatches  0 exceptions\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        code, _, err = wc.evaluate_output(good_xfail_trace, "515.1637", list_only=False, verbose=True, trace=True)
+        self.assertEqual((code, err), (0, ""))
+
+        # 4. Empty/no-match selection preserved cleanly in both bare and verbose+trace modes
+        no_match_bare = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            "ERROR selection  no cases\n"
+            "0 passed  0 failed  1 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT ERROR\n"
+            "DONE\n"
+        )
+        code, trimmed, err = wc.evaluate_output(no_match_bare, "516.1693", list_only=False, verbose=False, trace=False)
+        self.assertEqual((code, err), (2, ""))
+        self.assertTrue(trimmed.endswith("RESULT ERROR\nDONE\n"))
+
+        no_match_verbose = no_match_bare.replace(
+            "RESULT ERROR\n",
+            "0 checks  0 mismatches  0 exceptions\nRESULT ERROR\n",
+        )
+        code, trimmed, err = wc.evaluate_output(no_match_verbose, "516.1693", list_only=False, verbose=True, trace=True)
+        self.assertEqual((code, err), (2, ""))
+        self.assertTrue(trimmed.endswith("RESULT ERROR\nDONE\n"))
+
+        # 5. Mutation 1: dropped verbose PASS row + dropped check totals rejected under verbose=True
+        mut_dropped = good_verbose_trace.replace("PASS client/skin/round_trip\n", "").replace(
+            "4 checks  0 mismatches  0 exceptions\n", ""
+        )
+        code, _, err = wc.evaluate_output(mut_dropped, "516.1693", list_only=False, verbose=True, trace=True)
+        self.assertEqual(code, 2)
+        self.assertIn("check totals", err)
+
+        mut_dropped_row = good_verbose_trace.replace("PASS client/skin/round_trip\n", "")
+        code, _, err = wc.evaluate_output(mut_dropped_row, "516.1693", list_only=False, verbose=True, trace=True)
+        self.assertEqual(code, 2)
+        self.assertIn("PASS rows", err)
+
+        # 6. Mutation 2: CHECK ... FAIL (and CHECK ... ERROR) paired with PASS case rejected
+        mut_check_fail = good_verbose_trace.replace(
+            "CHECK client/skin/round_trip skin.dme:132 PASS",
+            "CHECK client/skin/round_trip skin.dme:132 FAIL",
+            1,
+        )
+        code, _, err = wc.evaluate_output(mut_check_fail, "516.1693", list_only=False, verbose=True, trace=True)
+        self.assertEqual(code, 2)
+        self.assertIn("mismatches", err)
+
+        mut_check_fail_forged = mut_check_fail.replace(
+            "4 checks  0 mismatches  0 exceptions",
+            "4 checks  1 mismatches  0 exceptions",
+        )
+        code, _, err = wc.evaluate_output(mut_check_fail_forged, "516.1693", list_only=False, verbose=True, trace=True)
+        self.assertEqual(code, 2)
+        self.assertIn("despite failing CHECK", err)
+
+        mut_check_err = good_verbose_trace.replace(
+            "CHECK client/skin/round_trip skin.dme:132 PASS",
+            "CHECK client/skin/round_trip skin.dme:132 ERROR",
+            1,
+        )
+        code, _, err = wc.evaluate_output(mut_check_err, "516.1693", list_only=False, verbose=True, trace=True)
+        self.assertEqual(code, 2)
+        self.assertTrue(err)
+
+        # 7. Listing summary accepted only when list_only=True
+        listing = (
+            "naptime  DM 515.1637  DD 515.1637  MS Windows\n"
+            "client/skin/round_trip\n"
+            "1 cases\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        self.assertEqual(wc.evaluate_output(listing, "515.1637", list_only=True)[0::2], (0, ""))
+        code, _, err = wc.evaluate_output(listing, "515.1637", list_only=False)
+        self.assertEqual(code, 2)
+        self.assertIn("listing summary", err)
 
 
 if __name__ == "__main__":

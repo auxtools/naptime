@@ -54,6 +54,7 @@ LIST_ROW_RE = re.compile(r"^([a-z0-9_/]+)(?:  .*)?$")
 STATUS_ROW_RE = re.compile(
     r"^(PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)(?:  (.*))?$"
 )
+CHECK_ROW_RE = re.compile(r"^CHECK (\S+) (.+:\d+) (PASS|FAIL|ERROR)$")
 RESULT_RE = re.compile(r"^RESULT (PASS|FAIL|ERROR|NEUTRAL)$")
 PORT_COLLISION_RE = re.compile(
     r"Unable to open port|Address already in use|Could not bind|port .* in use",
@@ -653,7 +654,17 @@ def collect_daemon_output(suite_dir, suite, dd_stdout_path):
     return normalize_output("\n".join(parts))
 
 
-def evaluate_output(output_text, expected_build, list_only=False):
+def parse_param_flag(params, name):
+    for part in (params or "").split("&"):
+        if not part or "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        if key == name and value and value != "0":
+            return True
+    return False
+
+
+def evaluate_output(output_text, expected_build, list_only=False, verbose=False, trace=False):
     """Validate transcript structure, mode, identity, diagnostics, rows, summary, and verdict.
 
     Returns (exit_code, trimmed_transcript_or_None, error_message_if_malformed).
@@ -756,11 +767,17 @@ def evaluate_output(output_text, expected_build, list_only=False):
             return 2, trimmed, "received listing summary when execution was requested"
         sum_idx, sum_match = full_summary_hits[0]
         trailing = body_lines[sum_idx + 1 :]
-        is_verbose_transcript = False
-        if len(trailing) == 1 and CHECKS_SUMMARY_RE.fullmatch(trailing[0]):
-            is_verbose_transcript = True
+        checks_match = None
+        if len(trailing) == 1:
+            checks_match = CHECKS_SUMMARY_RE.fullmatch(trailing[0])
+            if not checks_match:
+                return 2, trimmed, f"unexpected lines after summary: {trailing[0]}"
         elif trailing:
             return 2, trimmed, f"unexpected lines after summary: {trailing[0]}"
+
+        if verbose and checks_match is None:
+            return 2, trimmed, "verbose run missing check totals line"
+        require_all_rows = bool(verbose or checks_match is not None)
 
         counts = dict(
             zip(
@@ -788,8 +805,22 @@ def evaluate_output(output_text, expected_build, list_only=False):
 
         observed = {k: 0 for k in counts}
         grouped_skips = {"UNSUPPORTED": 0, "UNAVAILABLE": 0}
-        seen_case_ids = set()
+        case_status = {}
+        check_rows = []
+        check_counts = {"PASS": 0, "FAIL": 0, "ERROR": 0}
+        case_check_states = {}
         for row in body_lines[:sum_idx]:
+            if row.startswith("CHECK "):
+                cm = CHECK_ROW_RE.fullmatch(row)
+                if not cm:
+                    return 2, trimmed, f"malformed CHECK row: {row}"
+                cid, _site, cstate = cm.groups()
+                if cid in case_status:
+                    return 2, trimmed, f"CHECK row appeared after result for {cid}"
+                check_rows.append((cid, cstate))
+                check_counts[cstate] += 1
+                case_check_states.setdefault(cid, set()).add(cstate)
+                continue
             sm = STATUS_ROW_RE.fullmatch(row)
             if not sm:
                 continue
@@ -797,9 +828,9 @@ def evaluate_output(output_text, expected_build, list_only=False):
             if status in grouped_skips and token.isdigit():
                 grouped_skips[status] += int(token)
                 continue
-            if token in seen_case_ids:
+            if token in case_status:
                 return 2, trimmed, f"duplicate result ID: {token}"
-            seen_case_ids.add(token)
+            case_status[token] = status
             observed[status] += 1
 
         # Always-printed statuses must match summary counts exactly in both verbose and non-verbose runs.
@@ -825,8 +856,8 @@ def evaluate_output(output_text, expected_build, list_only=False):
                     trimmed,
                     f"grouped {status} count {grp_n} exceeds summary count {counts[status]}",
                 )
-        # In verbose transcripts, every status must reconcile exactly with the summary.
-        if is_verbose_transcript:
+        # In verbose runs, every status must reconcile exactly with the summary.
+        if require_all_rows:
             for status, expected_n in counts.items():
                 if observed[status] != expected_n:
                     return (
@@ -834,6 +865,50 @@ def evaluate_output(output_text, expected_build, list_only=False):
                         trimmed,
                         f"verbose transcript has {observed[status]} {status} rows but summary reports {expected_n}",
                     )
+
+        executed_cases = counts["PASS"] + counts["FAIL"] + counts["XFAIL"] + counts["XPASS"]
+        if trace and executed_cases > 0 and not check_rows:
+            return 2, trimmed, "trace run missing CHECK rows"
+        if trace or check_rows:
+            if checks_match is not None:
+                total_checks, total_mismatches, total_exceptions = map(int, checks_match.groups())
+                if len(check_rows) != total_checks:
+                    return (
+                        2,
+                        trimmed,
+                        f"observed {len(check_rows)} CHECK rows but check totals report {total_checks}",
+                    )
+                if check_counts["FAIL"] != total_mismatches:
+                    return (
+                        2,
+                        trimmed,
+                        f"observed {check_counts['FAIL']} failing CHECK rows but check totals report {total_mismatches} mismatches",
+                    )
+                if check_counts["ERROR"] > total_exceptions:
+                    return (
+                        2,
+                        trimmed,
+                        f"observed {check_counts['ERROR']} error CHECK rows exceeding {total_exceptions} exceptions",
+                    )
+            for cid, states in case_check_states.items():
+                if "FAIL" in states or "ERROR" in states:
+                    st = case_status.get(cid)
+                    if st in ("PASS", "XPASS"):
+                        return (
+                            2,
+                            trimmed,
+                            f"case {cid} reported {st} despite failing CHECK",
+                        )
+                    if counts["FAIL"] == 0 and counts["ERROR"] == 0 and counts["XFAIL"] == 0:
+                        return (
+                            2,
+                            trimmed,
+                            f"failing CHECK for {cid} contradicts summary counts",
+                        )
+            if trace and require_all_rows:
+                for cid, st in case_status.items():
+                    if st in ("PASS", "FAIL", "XFAIL", "XPASS") and cid not in case_check_states:
+                        return 2, trimmed, f"trace run missing CHECK rows for {cid}"
 
     exit_map = {"PASS": 0, "FAIL": 1, "ERROR": 2, "NEUTRAL": 3}
     return exit_map[verdict], trimmed, ""
@@ -1399,7 +1474,11 @@ def main(argv=None):
                     print(failure_reason, file=sys.stderr)
                 else:
                     exit_code, trimmed_output, eval_err = evaluate_output(
-                        output_text, args.build, list_only=args.list_only
+                        output_text,
+                        args.build,
+                        list_only=args.list_only,
+                        verbose=parse_param_flag(args.params, "verbose"),
+                        trace=parse_param_flag(args.params, "trace"),
                     )
                     if eval_err:
                         failure_reason = eval_err
