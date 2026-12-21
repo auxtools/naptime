@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import importlib.util
 import io
 import json
@@ -664,10 +666,29 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         # Deterministic VC++ runtime + d3dx9_43 extraction + display & artifact wiring
         self.assertIn("vc_redist.x86.exe", text)
         self.assertIn("osslsigncode verify", text)
-        self.assertNotIn("osslsigncode verify -in \"$redist\" -CAfile /etc/ssl/certs/ca-certificates.crt 2>&1 || true", text)
+        self.assertIn("-CAfile ci/microsoft-authenticode-roots.pem", text)
+        self.assertIn("-TSA-CAfile ci/microsoft-authenticode-roots.pem", text)
+        self.assertNotIn("-CAfile /etc/ssl/certs/ca-certificates.crt", text)
+        self.assertIn("grep -qx 'Timestamp Server Signature verification: ok'", text)
         self.assertIn("grep -qx 'Signature verification: ok'", text)
         self.assertNotIn("Signature verification: ok|Succeeded", text)
         self.assertIn("Signer #0:", text)
+
+        roots_pem = (report.ROOT / "ci" / "microsoft-authenticode-roots.pem").read_text(encoding="utf-8")
+        pem_blocks = re.findall(
+            r"-----BEGIN CERTIFICATE-----\s+([A-Za-z0-9+/=\s]+?)\s+-----END CERTIFICATE-----",
+            roots_pem,
+        )
+        root_hashes = {hashlib.sha256(base64.b64decode(block)).hexdigest() for block in pem_blocks}
+        self.assertEqual(
+            root_hashes,
+            {
+                # Microsoft Root Certificate Authority 2011
+                "847df6a78497943f27fc72eb93f9a637320a02b561d0a91b09e87a7807ed7c61",
+                # Microsoft Root Certificate Authority 2010
+                "df545bf919a2439c36983b54cdfc903dfa4f37d3996d8d84b4c31eec6f3c163e",
+            },
+        )
         self.assertIn('"$install_status" != 194', text)
         self.assertNotIn('"$install_status" != 3010', text)
         self.assertIn("Wine builtin DLL", text)

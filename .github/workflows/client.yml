@@ -83,7 +83,9 @@ jobs:
               --output "$redist" "https://aka.ms/vs/17/release/vc_redist.x86.exe"
           fi
           sig_file="$RUNNER_TEMP/vcredist/osslsigncode.log"
-          if ! osslsigncode verify -in "$redist" -CAfile /etc/ssl/certs/ca-certificates.crt > "$sig_file" 2>&1; then
+          if ! osslsigncode verify -in "$redist" \
+            -CAfile ci/microsoft-authenticode-roots.pem \
+            -TSA-CAfile ci/microsoft-authenticode-roots.pem > "$sig_file" 2>&1; then
             cat "$sig_file" >&2
             echo "VC++ redistributable Authenticode verification failed" >&2
             exit 1
@@ -93,6 +95,11 @@ jobs:
           if [[ -z "$cur_digest" || "$cur_digest" != "$calc_digest" ]]; then
             cat "$sig_file" >&2
             echo "VC++ redistributable Authenticode digest check failed" >&2
+            exit 1
+          fi
+          if ! grep -qx 'Timestamp Server Signature verification: ok' "$sig_file"; then
+            cat "$sig_file" >&2
+            echo "VC++ redistributable timestamp signature verification line missing" >&2
             exit 1
           fi
           if ! grep -qx 'Signature verification: ok' "$sig_file"; then
