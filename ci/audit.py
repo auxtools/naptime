@@ -17,11 +17,27 @@ GENERATED = {
 }
 
 
-def read_sources(root):
+def _client_dme_paths(root, client_suite=None):
+    client_dir = root / "client"
+    if not client_dir.is_dir():
+        return []
+    if client_suite:
+        target = client_dir / f"{client_suite}.dme"
+        return [target] if target.is_file() else []
+    return [p for p in sorted(client_dir.glob("*.dme")) if p.name != "interactive.dme"]
+
+
+def read_sources(root, client=False, client_suite=None):
     sites = {}
     targets = defaultdict(set)
     bodies = defaultdict(set)
-    for path in [*root.glob("tests/*.dm"), *root.glob("isolated/*.dme"), *root.glob("isolated/*.dm")]:
+    if client:
+        paths = _client_dme_paths(root, client_suite)
+        if not client_suite and (root / "client").is_dir():
+            paths.extend(p for p in sorted((root / "client").glob("*.dm")) if p.name != "interactive.dm")
+    else:
+        paths = [*root.glob("tests/*.dm"), *root.glob("isolated/*.dme"), *root.glob("isolated/*.dm")]
+    for path in paths:
         source = path.read_text(encoding="utf-8")
         registrations = re.findall(r'\b(?:test|\w+_TEST)\("([^"]+)", (/proc/\w+)', source)
         local = {}
@@ -38,7 +54,7 @@ def read_sources(root):
             if re.match(r"\s*CHECK_(EQ|VALUE|CALL)\(", line):
                 sites[f"{path.relative_to(root).as_posix()}:{n}"] = owner
     duplicates = {tuple(sorted(ids)) for ids in [*targets.values(), *bodies.values()] if len(ids) > 1}
-    return sites, set().union(*targets.values()), duplicates
+    return sites, set().union(*targets.values()) if targets else set(), duplicates
 
 
 def failure_rules(source):
@@ -47,31 +63,46 @@ def failure_rules(source):
         return Counter()
     body = handler[1]
     ids = re.findall(r'if\(id == "([^"]+)"', body)
-    for group in re.findall(r'^        if\((".*")\)$', body, re.M):
+    for group in re.findall(r'^(?:        |\t\t)if\((".*")\)$', body, re.M):
         ids.extend(re.findall(r'"([^"]+)"', group))
     if not ids and "return list(" in body:
         ids = set(re.findall(r'\btest\("([^"]+)"', source))
     return Counter(ids)
 
 
-def all_failure_rules(root):
+def all_failure_rules(root, client=False, client_suite=None):
     rules = Counter()
-    for path in [root / "compat/known.dm", *root.glob("isolated/*.dme")]:
+    if client:
+        paths = _client_dme_paths(root, client_suite)
+    else:
+        paths = [root / "compat/known.dm", *root.glob("isolated/*.dme")]
+    for path in paths:
         rules.update(failure_rules(path.read_text(encoding="utf-8")))
     return rules
 
 
-def audit(logs, sources, require_mapped):
+def audit(logs, sources, require_mapped, client=False, client_suite=None):
     root = report.ROOT
-    sites, registered, duplicates = read_sources(root)
     try:
-        catalog = report.catalog()
+        catalog = report.client_catalog() if client else report.catalog()
     except ValueError as exc:
         print(exc)
         return 1
+    if client and client_suite:
+        available_suites = {case["suite"] for case in catalog.values()}
+        if client_suite not in available_suites:
+            print(f"Unknown client suite  {client_suite}")
+            return 1
+        catalog = {k: v for k, v in catalog.items() if v["suite"] == client_suite}
+    if client:
+        sites, registered, duplicates = read_sources(root, client=True, client_suite=client_suite)
+        rules = all_failure_rules(root, client=True, client_suite=client_suite)
+    else:
+        sites, registered, duplicates = read_sources(root)
+        rules = all_failure_rules(root)
     hits, executed, listed, blocked = set(), set(), set(), set()
     issues = []
-    for case, n in all_failure_rules(root).items():
+    for case, n in rules.items():
         if n > 1:
             issues.append(f"Duplicate failure rule  {case}")
         if case not in registered:
@@ -85,7 +116,8 @@ def audit(logs, sources, require_mapped):
             issues.append(f"Bad run  {path}")
             continue
         try:
-            _, rows = report.parse(text, "windows" if lines[0].endswith("MS Windows") else "linux")
+            platform = "wine" if client else ("windows" if lines[0].endswith("MS Windows") else "linux")
+            _, rows = report.parse(text, platform, require_daemon=client)
             for case in rows.keys() - catalog.keys():
                 issues.append(f"Unknown result  {case}  {path}")
         except ValueError as exc:
@@ -103,9 +135,9 @@ def audit(logs, sources, require_mapped):
                     issues.append(f"Bad check  {line}  {path}")
                     continue
                 case, site, state = match.groups()
-                site = site.replace("\\", "/")
+                site = site.replace("\\", "/").removeprefix("./")
                 if "/" not in site:
-                    site = "isolated/" + site
+                    site = ("client/" if client else "isolated/") + site
                 failed += state == "FAIL"
                 errors += state == "ERROR"
                 traced.add(case)
@@ -113,7 +145,7 @@ def audit(logs, sources, require_mapped):
                     bad.add(case)
                 if case in ids:
                     issues.append(f"Late check  {case}  {path}")
-                if case in GENERATED and site.startswith("isolated/" + GENERATED[case][0] + ":"):
+                if not client and case in GENERATED and site.startswith("isolated/" + GENERATED[case][0] + ":"):
                     generated[case].add(site)
                 elif site not in sites or sites[site] not in (case, None):
                     issues.append(f"Wrong site  {case}  {site}  {path}")
@@ -147,9 +179,10 @@ def audit(logs, sources, require_mapped):
         for case in traced:
             if ids.get(case) not in ("PASS", "XFAIL", "XPASS") or (case in bad and ids[case] != "XFAIL"):
                 issues.append(f"Wrong result  {case}  {path}")
-        for case, (_, size) in GENERATED.items():
-            if ids.get(case) in ("PASS", "XPASS") and len(generated[case]) != size:
-                issues.append(f"Missing generated checks  {case}  {path}")
+        if not client:
+            for case, (_, size) in GENERATED.items():
+                if ids.get(case) in ("PASS", "XPASS") and len(generated[case]) != size:
+                    issues.append(f"Missing generated checks  {case}  {path}")
         runtime = "  DD " in lines[0] and registered.intersection(ids)
         if runtime:
             for case in sorted(runtime - traced):
@@ -197,5 +230,9 @@ if __name__ == "__main__":
     parser.add_argument("logs", nargs="+", type=Path, help="Logs from --verbose --trace runs")
     parser.add_argument("--sources", action="append", type=Path, default=[], help="Check a TSV index of case IDs")
     parser.add_argument("--require-mapped", action="store_true", help="Require an index entry for every case")
+    parser.add_argument("--client", action="store_true", help="Audit automated client suites only")
+    parser.add_argument("--client-suite", default=None, help="Restrict client audit to one suite")
     args = parser.parse_args()
-    raise SystemExit(audit(args.logs, args.sources, args.require_mapped))
+    if args.client_suite and not args.client:
+        parser.error("--client-suite requires --client")
+    raise SystemExit(audit(args.logs, args.sources, args.require_mapped, args.client, args.client_suite))

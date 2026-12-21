@@ -7,18 +7,21 @@ usage() {
 Run naptime in a temporary directory.
 
 ./run.sh [options]
-  -h, --help        Show this help and exit.
-  --suite NAME      Run an isolated suite instead of the main suite.
-                    Use diagnostics, progress, compiler_projects, or a .dme name in isolated/.
-  --build VERSION   Run a build listed in builds.txt using BYOND_ROOT.
-  --filter PREFIX   Select cases equal to PREFIX or starting with PREFIX/.
-  --exact           Match only the case named by --filter.
-  --seed N          Shuffle main-suite order using an integer from 0 to 32767.
-                    The stack check always runs first.
-  --list            List selected case IDs and forum links without running tests.
-  --verbose         Print every case result and check totals.
-  --trace           Print each individual check with file, line, and outcome.
-  --wine            Run Windows BYOND binaries under Wine on Linux.
+  -h, --help            Show this help and exit.
+  --suite NAME          Run an isolated suite instead of the main suite.
+                        Use diagnostics, progress, compiler_projects, or a .dme name in isolated/.
+  --client              Run automated Dream Seeker client suites in client/ under Wine and Xvfb.
+  --client-suite NAME   Run a single automated client suite (requires --client).
+  --interactive         Run the interactive Dream Seeker client suite (reserved).
+  --build VERSION       Run a build listed in builds.txt using BYOND_ROOT.
+  --filter PREFIX       Select cases equal to PREFIX or starting with PREFIX/.
+  --exact               Match only the case named by --filter.
+  --seed N              Shuffle main-suite order using an integer from 0 to 32767.
+                        The stack check always runs first.
+  --list                List selected case IDs and forum links without running tests.
+  --verbose             Print every case result and check totals.
+  --trace               Print each individual check with file, line, and outcome.
+  --wine                Run Windows BYOND binaries under Wine on Linux.
 
 Use BYOND on PATH or set BYOND_BIN. For --build, put the binaries in
 $BYOND_ROOT/<build>/<linux|windows>/byond/bin.
@@ -33,6 +36,7 @@ Examples
   ./run.sh --filter pointers --verbose
   ./run.sh --build 515.1637 --seed 42
   ./run.sh --suite strings --list
+  ./run.sh --client --client-suite skin --verbose
 HELP
 }
 
@@ -42,13 +46,18 @@ fail() {
 }
 
 platform=linux
+host_windows=0
 launcher=()
 if [[ $OSTYPE == msys* || $OSTYPE == mingw* || ${OS:-} == Windows_NT ]]; then
     platform=windows
+    host_windows=1
     export PATH="/usr/bin:$PATH"
 fi
 
 world=naptime
+client_mode=0
+client_suite=
+interactive_mode=0
 build=
 filter=
 params=
@@ -58,8 +67,10 @@ while (( $# )); do
     case $option in
         -h|--help) usage; exit 0 ;;
         --wine) platform=windows; launcher=(wine); continue ;;
+        --client) client_mode=1; continue ;;
+        --interactive) interactive_mode=1; continue ;;
         --list|--trace|--verbose|--exact) params+="${option#--}=1&"; continue ;;
-        --suite|--build|--filter|--seed) [[ -n ${1:-} && $1 != --* ]] || fail "Missing value for $option" ;;
+        --suite|--client-suite|--build|--filter|--seed) [[ -n ${1:-} && $1 != --* ]] || fail "Missing value for $option" ;;
         *) fail "Unknown option $option. Try --help." ;;
     esac
     case $option in
@@ -69,15 +80,32 @@ while (( $# )); do
             [[ $1 =~ ^[a-z0-9_]+$ && ($1 == diagnostics || $1 == progress || $1 == compiler_projects || -f isolated/$1.dme) ]] ||
                 fail "Unknown suite $1"
             world=isolated/$1 ;;
+        --client-suite)
+            [[ $1 =~ ^[a-z0-9_]+$ ]] || fail "Unknown client suite $1"
+            client_suite=$1 ;;
         --seed)
             [[ $1 =~ ^(0|[1-9][0-9]{0,4})$ ]] && (( $1 <= 32767 )) || fail "Use a seed from 0 to 32767"
             params+="seed=$1&" ;;
     esac
     shift
 done
-[[ $world == naptime || $params != *seed=* ]] || fail "Only the main suite supports --seed"
+if (( interactive_mode )); then
+    fail "Interactive client mode is not yet implemented."
+fi
+[[ -z $client_suite || $client_mode == 1 ]] || fail "--client-suite requires --client"
+[[ $client_mode == 0 || $world == naptime ]] || fail "Cannot combine --suite with --client"
+[[ ($world == naptime && $client_mode == 0) || $params != *seed=* ]] || fail "Only the main suite supports --seed"
 [[ -z $filter || $filter =~ ^[a-z0-9_/]+$ ]] || fail "Invalid filter"
 [[ $params != *exact=1* || -n $filter ]] || fail "--exact requires --filter"
+if (( client_mode )); then
+    if [[ -n $client_suite ]] && [[ $client_suite == interactive || ! -f client/$client_suite.dme ]]; then
+        fail "Unknown client suite $client_suite"
+    fi
+    if (( host_windows )); then
+        fail "Client mode on native Windows is not yet supported."
+    fi
+    platform=windows
+fi
 
 bin=${BYOND_BIN:-}
 if [[ -n $build ]]; then
@@ -86,6 +114,41 @@ if [[ -n $build ]]; then
     bin="$BYOND_ROOT/$build/$platform/byond/bin"
 fi
 if [[ -n $bin ]]; then bin=$(cd "$bin" && pwd) || exit 2; fi
+
+if (( client_mode )); then
+    [[ -f client/wine_client.py ]] || fail "Missing client/wine_client.py"
+    python_bin=${PYTHON:-python3}
+    command -v "$python_bin" >/dev/null 2>&1 || fail "Missing Python interpreter $python_bin"
+    client_suites=()
+    if [[ -n $client_suite ]]; then
+        client_suites=("$client_suite")
+    else
+        for dme in client/*.dme; do
+            [[ -f $dme ]] || continue
+            name=$(basename "$dme" .dme)
+            [[ $name == interactive ]] && continue
+            client_suites+=("$name")
+        done
+    fi
+    (( ${#client_suites[@]} )) || fail "No automated client suites found in client/"
+    client_params="${params}filter=$filter"
+    client_exit=0
+    for suite_name in "${client_suites[@]}"; do
+        cmd=("$python_bin" client/wine_client.py --suite "$suite_name" --repo-root "$PWD" --params "$client_params")
+        [[ -n $bin ]] && cmd+=(--bin-dir "$bin")
+        [[ -n $build ]] && cmd+=(--build "$build")
+        [[ $params == *list=1* ]] && cmd+=(--list)
+        status=0
+        "${cmd[@]}" || status=$?
+        case $status in
+            0) ;;
+            1) (( client_exit != 2 )) && client_exit=1 ;;
+            3) (( client_exit == 0 )) && client_exit=3 ;;
+            *) client_exit=2 ;;
+        esac
+    done
+    exit "$client_exit"
+fi
 if [[ $platform == windows ]]; then
     compiler=("${launcher[@]}" "${bin:+$bin/}dm.exe")
     daemon=("${launcher[@]}" "${bin:+$bin/}dd.exe")
