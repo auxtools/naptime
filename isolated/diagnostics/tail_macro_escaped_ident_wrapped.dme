@@ -1,0 +1,3 @@
+#define ESC_WRAP(msg) "[msg]"
+/proc/check_macro_escaped_ident_wrapped()
+	return ESC_WRAP("["[\asdf]"]")

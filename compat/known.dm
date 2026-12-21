@@ -642,6 +642,10 @@
                 return list("le_pow_opt_popped(p) expected \"mul\" got \"pow:2\"")
         if("compiler/procs/global_override_order")
             return list("w6a_glob_ovr_rt() expected \"B\" got \"A\"")
+        if("compiler/scope/global_through_null_parent")
+            return list(\
+                "z_err expected \"\" got \"Cannot read null.x\"",\
+                "z_val expected 42 got null")
         if("compiler/scope/list")
             if(DM_BUILD < 1686)
                 return list("islist(single) expected 1 got 0")
@@ -720,6 +724,10 @@
         if("flow/post_reads", "flow/ternary")
             if(DM_BUILD <= 1672)
                 return list("Cannot read null.val")
+        if("flow/iteration/as_color_command_text")
+            return list(\
+                "color_vals.Join(\",\") expected \"alpha,beta\" got \"alpha,7,obj,beta\"",\
+                "cmd_vals.Join(\",\") expected \"alpha,beta\" got \"alpha,7,obj,beta\"")
         if("flow/iteration/index_expr_guard")
             return list(\
                 "visits expected 3 got 4",\
@@ -1306,6 +1314,29 @@
             return list(\
                 "err_null expected \"Division by zero\" got null",\
                 "res_null expected \"unset\" got 0")
+        if("operators/arithmetic/zero_div_null")
+            if(DM_VERSION < 516 || (DM_VERSION == 516 && DM_BUILD < 1673))
+                return list(\
+                    "res_lit expected null got 0",\
+                    "isnum(res_lit) expected 0 got 1",\
+                    "err_lit expected \"Undefined operation: 0 / null\" got null",\
+                    "res_n_lt_s expected null got 0",\
+                    "err_n_lt_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null",\
+                    "res_n_gt_s expected null got 0",\
+                    "err_n_gt_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null",\
+                    "res_n_le_s expected null got 1",\
+                    "err_n_le_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null",\
+                    "res_n_ge_s expected null got 1",\
+                    "err_n_ge_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null")
+            return list(\
+                "res_n_lt_s expected null got 0",\
+                "err_n_lt_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null",\
+                "res_n_gt_s expected null got 0",\
+                "err_n_gt_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null",\
+                "res_n_le_s expected null got 1",\
+                "err_n_le_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null",\
+                "res_n_ge_s expected null got 1",\
+                "err_n_ge_s expected \"type mismatch: cannot compare \\\"\\\" to 0\" got null")
         if("operators/assign/shift")
             if(DM_BUILD < 1690)
                 return list(\

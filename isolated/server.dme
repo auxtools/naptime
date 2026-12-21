@@ -15,10 +15,18 @@
         return list("world.sleep_offline expected 0 got 1")
     if(id == "server/offline/sleep_write")
         return list(\
-            "before expected 0 got 1",\
+            "srv_sleep_before_parent expected 1 got 0",\
+            "srv_sleep_after_parent expected 1 got 0",\
+            "srv_sleep_disabled_startup expected 0 got 1",\
+            "!!srv_sleep_large_startup expected 1 got 0",\
+            "srv_sleep_restored expected 0 got 1",\
+            "before_one expected 0 got 1",\
             "!!after_one expected 1 got 0",\
+            "before_large expected 0 got 1",\
             "!!after_large expected 1 got 0",\
             "after_zero expected 0 got 1")
+    if(id == "server/profile/sendmaps_json")
+        return list("istext(raw_mixed) expected 1 got 0")
     return null
 
 var/first_tick
@@ -30,6 +38,11 @@ var/datum/shutdown_probe/probe
 var/srv_world_new_entries = 0
 var/srv_global_call_hits = 0
 var/srv_mob_call_hits = 0
+var/srv_sleep_before_parent
+var/srv_sleep_after_parent
+var/srv_sleep_disabled_startup
+var/srv_sleep_large_startup
+var/srv_sleep_restored
 
 /datum/shutdown_probe
     Del()
@@ -45,6 +58,17 @@ var/srv_mob_call_hits = 0
     srv_world_new_entries++
     if(srv_world_new_entries > 1)
         return
+    world.sleep_offline = 1
+    srv_sleep_before_parent = world.sleep_offline
+    ..()
+    world.sleep_offline = 1
+    srv_sleep_after_parent = world.sleep_offline
+    world.sleep_offline = 0
+    srv_sleep_disabled_startup = world.sleep_offline
+    world.sleep_offline = 9001
+    srv_sleep_large_startup = world.sleep_offline
+    world.sleep_offline = 0
+    srv_sleep_restored = world.sleep_offline
     nt_start()
     probe = new
     test("server/shell/safe", /proc/check_server_shell_safe)
@@ -85,16 +109,32 @@ var/srv_mob_call_hits = 0
     CHECK_EQ(world.sleep_offline, 0)
 
 /proc/check_server_offline_sleep_write()
-    var/before = world.sleep_offline
+    CHECK_EQ(srv_sleep_before_parent, 1)
+    CHECK_EQ(srv_sleep_after_parent, 1)
+    CHECK_EQ(srv_sleep_disabled_startup, 0)
+    CHECK_EQ(!!srv_sleep_large_startup, 1)
+    CHECK_EQ(!!srv_sleep_large_startup != !!srv_sleep_disabled_startup, 1)
+    CHECK_EQ(!!srv_sleep_large_startup == !!srv_sleep_after_parent, 1)
+    CHECK_EQ(srv_sleep_restored, 0)
+
+    // Separate runtime 0 -> 1 trial
+    var/before_one = world.sleep_offline
     world.sleep_offline = 1
     var/after_one = world.sleep_offline
+    world.sleep_offline = 0
+    // Separate runtime 0 -> 9001 trial with disabled readback captured first
+    var/before_large = world.sleep_offline
     world.sleep_offline = 9001
     var/after_large = world.sleep_offline
     world.sleep_offline = 0
     var/after_zero = world.sleep_offline
-    CHECK_EQ(before, 0)
+    CHECK_EQ(before_one, 0)
     CHECK_EQ(!!after_one, 1)
+    CHECK_EQ(!!after_one != !!before_one, 1)
+    CHECK_EQ(before_large, 0)
     CHECK_EQ(!!after_large, 1)
+    CHECK_EQ(!!after_large != !!before_large, 1)
+    CHECK_EQ(!!after_large == !!after_one, 1)
     CHECK_EQ(after_zero, 0)
 
 /proc/check_server_offline_status()
@@ -149,24 +189,32 @@ var/srv_mob_call_hits = 0
     CHECK_EQ(first_tick, 0)
 
 /proc/check_server_profile_sendmaps_json()
+    // Start with the known named form and wait for SendMaps data to accumulate.
     world.Profile(PROFILE_START, type = "sendmaps")
     sleep(1)
     var/list/ref_list = world.Profile(PROFILE_REFRESH, type = "sendmaps")
     sleep(1)
     var/raw_named = world.Profile(PROFILE_REFRESH, type = "sendmaps", format = "json")
+    sleep(1)
+    var/raw_pos = world.Profile(PROFILE_REFRESH, "sendmaps", "json")
+    sleep(1)
+    var/raw_mixed = world.Profile(PROFILE_START, type = "sendmaps", "json")
     world.Profile(PROFILE_STOP, type = "sendmaps")
+
     CHECK_EQ(islist(ref_list), 1)
     CHECK_EQ(islist(ref_list) && ref_list.len >= 3, 1)
     if(islist(ref_list) && ref_list.len >= 3)
         CHECK_EQ(ref_list[1], "name")
         CHECK_EQ(ref_list[2], "value")
         CHECK_EQ(ref_list[3], "calls")
+
+    // Fully named JSON form: strict decode, separate name/unit fields, and missing-comma rejection (2674071).
     CHECK_EQ(istext(raw_named), 1)
     CHECK_EQ(length(raw_named) > 0, 1)
     var/list/decoded_named = null
     var/err_named = null
     try
-        decoded_named = json_decode(raw_named)
+        decoded_named = json_decode(raw_named, JSON_STRICT)
     catch(var/exception/e1)
         err_named = trimtext(e1.name)
     CHECK_EQ(err_named, null)
@@ -176,10 +224,74 @@ var/srv_mob_call_hits = 0
         var/list/entry = decoded_named[1]
         CHECK_EQ(islist(entry), 1)
         if(islist(entry))
+            CHECK_EQ("name" in entry, 1)
+            CHECK_EQ("unit" in entry, 1)
             CHECK_EQ(entry["name"], "SendMaps")
             CHECK_EQ(entry["unit"], "s")
             CHECK_EQ(isnum(entry["value"]), 1)
             CHECK_EQ(isnum(entry["calls"]), 1)
+    var/broken_json = replacetext(raw_named, "\"name\":\"SendMaps\",\"unit\":\"s\"", "\"name\":\"SendMaps\"\"unit\":\"s\"", 1, 0)
+    CHECK_EQ(broken_json != raw_named, 1)
+    var/broken_rejected = 0
+    var/broken_res = null
+    try
+        broken_res = json_decode(broken_json, JSON_STRICT)
+    catch(var/exception/e_broken)
+        broken_rejected = istype(e_broken)
+    CHECK_EQ(broken_rejected, 1)
+    CHECK_EQ(broken_res, null)
+
+    // Positional form with SendMaps data already collected (2674072).
+    CHECK_EQ(istext(raw_pos), 1)
+    CHECK_EQ(length(raw_pos) > 0, 1)
+    var/list/decoded_pos = null
+    var/err_pos = null
+    try
+        decoded_pos = json_decode(raw_pos, JSON_STRICT)
+    catch(var/exception/e2)
+        err_pos = trimtext(e2.name)
+    CHECK_EQ(err_pos, null)
+    CHECK_EQ(islist(decoded_pos) && decoded_pos.len > 0, 1)
+    if(islist(decoded_pos) && decoded_pos.len > 0)
+        var/list/pos_entry = decoded_pos[1]
+        CHECK_EQ(islist(pos_entry), 1)
+        if(islist(pos_entry))
+            CHECK_EQ(pos_entry["name"], "SendMaps")
+            CHECK_EQ(pos_entry["unit"], "s")
+            CHECK_EQ(isnum(pos_entry["value"]), 1)
+            CHECK_EQ(isnum(pos_entry["calls"]), 1)
+
+    // Reported mixed form: world.Profile(PROFILE_START, type = "sendmaps", "json") (2674072).
+    CHECK_EQ(istext(raw_mixed), 1)
+    if(istext(raw_mixed))
+        var/list/decoded_mixed = null
+        var/err_mixed = null
+        try
+            decoded_mixed = json_decode(raw_mixed, JSON_STRICT)
+        catch(var/exception/e3)
+            err_mixed = trimtext(e3.name)
+        CHECK_EQ(err_mixed, null)
+        CHECK_EQ(islist(decoded_mixed) && decoded_mixed.len > 0, 1)
+        if(islist(decoded_mixed) && decoded_mixed.len > 0)
+            var/list/mixed_entry = decoded_mixed[1]
+            CHECK_EQ(islist(mixed_entry), 1)
+            if(islist(mixed_entry))
+                CHECK_EQ(mixed_entry["name"], "SendMaps")
+                CHECK_EQ(mixed_entry["unit"], "s")
+                CHECK_EQ(isnum(mixed_entry["value"]), 1)
+                CHECK_EQ(isnum(mixed_entry["calls"]), 1)
+    else
+        // Require the exact observed SendMaps list shape so null, a number, or an unrelated/empty list fails.
+        CHECK_EQ(islist(raw_mixed), 1)
+        var/list/mixed_list = islist(raw_mixed) ? raw_mixed : null
+        CHECK_EQ(islist(mixed_list) && mixed_list.len >= 6, 1)
+        if(islist(mixed_list) && mixed_list.len >= 6)
+            CHECK_EQ(mixed_list[1], "name")
+            CHECK_EQ(mixed_list[2], "value")
+            CHECK_EQ(mixed_list[3], "calls")
+            CHECK_EQ(mixed_list[4], "SendMaps")
+            CHECK_EQ(isnum(mixed_list[5]), 1)
+            CHECK_EQ(isnum(mixed_list[6]), 1)
 
 /proc/nt_srv_valid_global(a, b)
     srv_global_call_hits++

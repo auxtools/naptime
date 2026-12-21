@@ -1,0 +1,8 @@
+/proc/my_proc()
+	return "global"
+/datum/proc/my_proc()
+	return "datum"
+/proc/check_untyped_safe_dot()
+	var/datum/x = new()
+	var/y = x
+	y?.my_proc()

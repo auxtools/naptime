@@ -276,12 +276,13 @@ match_diagnostics_re_file() {
     elif (( $# == 2 )); then
         { [[ ${actual_diags[0]} =~ $1 ]] && [[ ${actual_diags[1]} =~ $2 ]]; } ||
         { [[ ${actual_diags[0]} =~ $2 ]] && [[ ${actual_diags[1]} =~ $1 ]]; }
-    elif (( $# == 3 )); then
-        local -a used=(0 0 0)
-        local p i matched
-        for p in "$1" "$2" "$3"; do
+    elif (( $# == 3 || $# == 4 )); then
+        local -a used=()
+        local n=$# i matched p
+        for ((i = 0; i < n; i++)); do used+=(0); done
+        for p in "$@"; do
             matched=0
-            for i in 0 1 2; do
+            for ((i = 0; i < n; i++)); do
                 if (( ! used[i] )) && [[ ${actual_diags[i]} =~ $p ]]; then
                     used[i]=1
                     matched=1
@@ -381,22 +382,33 @@ match_diagnostics_locked_re_file() {
     fi
 }
 
-check_single_line_file() {
-    local file=$1 expected=$2
+read_single_line_file() {
+    local file=$1
+    single_line_value=
     [[ -f $file ]] || return 1
-    local raw_bytes stripped_bytes nl_count
-    raw_bytes=$(wc -c < "$file")
-    stripped_bytes=$(tr -d '\0' < "$file" | wc -c)
+    local raw_bytes stripped_bytes nl_count cr_count
+    raw_bytes=$(LC_ALL=C wc -c < "$file")
+    stripped_bytes=$(LC_ALL=C tr -d '\0' < "$file" | LC_ALL=C wc -c)
     [[ $raw_bytes == "$stripped_bytes" ]] || return 1
-    nl_count=$(tr -cd '\n' < "$file" | wc -c)
-    if (( nl_count > 1 )); then return 1; fi
+    nl_count=$(LC_ALL=C tr -cd '\n' < "$file" | LC_ALL=C wc -c)
+    cr_count=$(LC_ALL=C tr -cd '\r' < "$file" | LC_ALL=C wc -c)
+    if (( nl_count > 1 || cr_count > 1 || (cr_count == 1 && nl_count == 0) )); then return 1; fi
     if (( nl_count == 1 )); then
-        [[ $(tail -c 1 "$file" | wc -l) == 1 ]] || return 1
+        [[ $(tail -c 1 "$file" | LC_ALL=C wc -l) == 1 ]] || return 1
     fi
     local line=
     IFS= read -r line < "$file" || true
-    line=${line%$'\r'}
-    [[ $line == "$expected" ]]
+    if (( cr_count == 1 )); then
+        [[ $line == *$'\r' ]] || return 1
+        line=${line%$'\r'}
+    fi
+    single_line_value=$line
+}
+
+check_single_line_file() {
+    local file=$1 expected=$2
+    read_single_line_file "$file" || return 1
+    [[ $single_line_value == "$expected" ]]
 }
 
 merge_naptime_logs() {

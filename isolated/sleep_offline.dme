@@ -8,27 +8,52 @@
     if(id == "server/offline/sleep_true")
         return list(\
             "sleep_initial expected 1 got 0",\
-            "sleep_after_zero expected 0 got 1",\
-            "sleep_after_one expected 1 got 0")
+            "sleep_disabled_for_one expected 0 got 1",\
+            "sleep_before_parent expected 1 got 0",\
+            "sleep_after_parent expected 1 got 0",\
+            "sleep_disabled_for_large expected 0 got 1",\
+            "!!sleep_after_large expected 1 got 0",\
+            "sleep_after_zero expected 0 got 1")
     return null
 
 var/sleep_initial
+var/sleep_disabled_for_one
+var/sleep_before_parent
+var/sleep_after_parent
+var/sleep_disabled_for_large
+var/sleep_after_large
 var/sleep_after_zero
-var/sleep_after_one
 
 /world/New()
     sleep_initial = world.sleep_offline
+    // Separate 0 -> 1 trial around ..()
+    world.sleep_offline = 0
+    sleep_disabled_for_one = world.sleep_offline
+    world.sleep_offline = 1
+    sleep_before_parent = world.sleep_offline
+    ..()
+    world.sleep_offline = 1
+    sleep_after_parent = world.sleep_offline
+    // Separate 0 -> 9001 trial with disabled readback captured first
+    world.sleep_offline = 0
+    sleep_disabled_for_large = world.sleep_offline
+    world.sleep_offline = 9001
+    sleep_after_large = world.sleep_offline
+    // Restore 0 before yielding
     world.sleep_offline = 0
     sleep_after_zero = world.sleep_offline
-    world.sleep_offline = 1
-    sleep_after_one = world.sleep_offline
-    world.sleep_offline = 0
     nt_start()
-    test("server/offline/sleep_true", /proc/check_server_offline_sleep_true, 2947345)
+    test("server/offline/sleep_true", /proc/check_server_offline_sleep_true, list(2947345, 2575184))
     finish()
     del(world)
 
 /proc/check_server_offline_sleep_true()
     CHECK_EQ(sleep_initial, 1)
+    CHECK_EQ(sleep_disabled_for_one, 0)
+    CHECK_EQ(sleep_before_parent, 1)
+    CHECK_EQ(sleep_after_parent, 1)
+    CHECK_EQ(sleep_disabled_for_large, 0)
+    CHECK_EQ(!!sleep_after_large, 1)
+    CHECK_EQ(!!sleep_after_large != !!sleep_disabled_for_large, 1)
+    CHECK_EQ(!!sleep_after_large == !!sleep_before_parent, 1)
     CHECK_EQ(sleep_after_zero, 0)
-    CHECK_EQ(sleep_after_one, 1)

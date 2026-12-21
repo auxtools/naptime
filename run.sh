@@ -116,7 +116,7 @@ before_build() {
 compiled=0
 case $world in
     isolated/files) params+="scratch=1&" ;;
-    isolated/incremental|isolated/diagnostics|isolated/while|isolated/progress|isolated/compiler_projects) source "$world.sh" ;;
+    isolated/incremental|isolated/diagnostics|isolated/while|isolated/progress|isolated/compiler_projects|isolated/flist_accented) source "$world.sh" ;;
     isolated/peer)
         if [[ $params != *list=1* ]]; then compile_world isolated/peer/child 30; fi ;;
     isolated/http)

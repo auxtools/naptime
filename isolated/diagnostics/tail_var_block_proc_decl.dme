@@ -1,0 +1,6 @@
+/turf
+	var
+		New()
+		Del()
+		Billy()
+		Mandy(mob/M)

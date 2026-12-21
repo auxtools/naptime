@@ -1294,6 +1294,17 @@
     CHECK_EQ(isnull(res_dyn), 1)
     CHECK_EQ(err_dyn, "Undefined operation: 0 / null")
     CHECK_EQ(ne_div_helper(0, 2), 0)
+#if DM_VERSION < 516 || (DM_VERSION == 516 && DM_BUILD < 1673)
+    var/res_lit
+    var/err_lit
+    try
+        res_lit = 0 / null
+    catch(var/exception/e_lit)
+        err_lit = trimtext(e_lit.name)
+    CHECK_EQ(res_lit, res_dyn)
+    CHECK_EQ(isnum(res_lit), isnum(res_dyn))
+    CHECK_EQ(err_lit, err_dyn)
+#endif
     var/n = null
     var/z = 0
     CHECK_EQ(n < z, 0)
@@ -1304,6 +1315,63 @@
     CHECK_EQ(z <= n, 1)
     CHECK_EQ(n >= z, 1)
     CHECK_EQ(z >= n, 1)
+    var/s = ""
+    var/res_n_lt_s
+    var/err_n_lt_s
+    try
+        res_n_lt_s = (n < s)
+    catch(var/exception/e3)
+        err_n_lt_s = trimtext(e3.name)
+    var/res_s_gt_n
+    var/err_s_gt_n
+    try
+        res_s_gt_n = (s > n)
+    catch(var/exception/e4)
+        err_s_gt_n = trimtext(e4.name)
+    CHECK_EQ(res_n_lt_s, res_s_gt_n)
+    CHECK_EQ(err_n_lt_s, err_s_gt_n)
+    var/res_n_gt_s
+    var/err_n_gt_s
+    try
+        res_n_gt_s = (n > s)
+    catch(var/exception/e5)
+        err_n_gt_s = trimtext(e5.name)
+    var/res_s_lt_n
+    var/err_s_lt_n
+    try
+        res_s_lt_n = (s < n)
+    catch(var/exception/e6)
+        err_s_lt_n = trimtext(e6.name)
+    CHECK_EQ(res_n_gt_s, res_s_lt_n)
+    CHECK_EQ(err_n_gt_s, err_s_lt_n)
+    var/res_n_le_s
+    var/err_n_le_s
+    try
+        res_n_le_s = (n <= s)
+    catch(var/exception/e7)
+        err_n_le_s = trimtext(e7.name)
+    var/res_s_ge_n
+    var/err_s_ge_n
+    try
+        res_s_ge_n = (s >= n)
+    catch(var/exception/e8)
+        err_s_ge_n = trimtext(e8.name)
+    CHECK_EQ(res_n_le_s, res_s_ge_n)
+    CHECK_EQ(err_n_le_s, err_s_ge_n)
+    var/res_n_ge_s
+    var/err_n_ge_s
+    try
+        res_n_ge_s = (n >= s)
+    catch(var/exception/e9)
+        err_n_ge_s = trimtext(e9.name)
+    var/res_s_le_n
+    var/err_s_le_n
+    try
+        res_s_le_n = (s <= n)
+    catch(var/exception/e10)
+        err_s_le_n = trimtext(e10.name)
+    CHECK_EQ(res_n_ge_s, res_s_le_n)
+    CHECK_EQ(err_n_ge_s, err_s_le_n)
 
 /proc/ne_bits_width_24bit()
     var/x = 1
