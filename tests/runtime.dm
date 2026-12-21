@@ -739,6 +739,11 @@ var/nt_scope_value = "global"
     CHECK_EQ(call(m, "run right")("sp"), "proc:sp")
     CHECK_EQ(m.proc_hits, 4)
 
+    CHECK_EQ(hascall(m, "run_right"), 1)
+    CHECK_EQ(call(m, "run_right")(), "proc:def")
+    CHECK_EQ(m.proc_hits, 5)
+    CHECK_EQ(m.verb_hits, 0)
+
     CHECK_EQ(hascall(m, "plain"), 1)
     CHECK_EQ(call(m, "plain")("p"), "plain:p")
 
@@ -966,6 +971,17 @@ var/nt_scope_value = "global"
     CHECK_EQ(err_oob, "list index out of bounds")
     CHECK_EQ(ok.len, 1)
 
+var/list/nt_img_override_log
+
+/datum/proc/nt_img_override_probe()
+    if(islist(nt_img_override_log))
+        nt_img_override_log += "datum"
+
+/image/nt_img_override_probe()
+    if(islist(nt_img_override_log))
+        nt_img_override_log += "image"
+    ..()
+
 /image/nt_ref_sub
     proc/nt_img_only()
         return "img_only"
@@ -987,6 +1003,13 @@ var/nt_scope_value = "global"
     CHECK_EQ(locate("\ref[sub]"), sub)
     CHECK_EQ(locate("\ref[ma]"), ma)
     CHECK_EQ(sub.nt_img_only(), "img_only")
+    nt_img_override_log = list()
+    im.nt_img_override_probe()
+    CHECK_EQ(nt_img_override_log.Join(","), "image,datum")
+    nt_img_override_log = list()
+    sub.nt_img_override_probe()
+    CHECK_EQ(nt_img_override_log.Join(","), "image,datum")
+    nt_img_override_log = null
     del im
     del sub
     del ma

@@ -1,0 +1,2 @@
+/mob/proc/tail_bad_param_ref(a.b.c.d)
+	return a.b.c.d

@@ -412,6 +412,7 @@
     del host
 
 /proc/nt_loop_hardlist_iter(datum/subject)
+    var/entry = refcount(subject)
     var/list/temp = list(subject)
     var/seen = 0
     for(var/x in temp)
@@ -421,6 +422,7 @@
     temp = null
     for(var/y in list())
         seen += 0
+    CHECK_EQ(refcount(subject) - entry, 0)
     return seen
 
 /proc/test_objects_lifetime_loop_hardlist()

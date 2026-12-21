@@ -485,7 +485,7 @@ def catalog():
                     raise ValueError(f"Standalone proc mismatch for {name}: expected {STANDALONE[name]['proc']}, registered {proc}")
                 cases[name]["standalone"] = build_standalone(name, file, STANDALONE[name], ROOT)
 
-    for suite in ("diagnostics", "logging", "progress", "world_del", "compiler_projects"):
+    for suite in ("diagnostics", "flist_accented", "logging", "progress", "world_del", "compiler_projects"):
         script = f"isolated/{suite}.sh"
         for line in (ROOT / script).read_text(encoding="utf-8").splitlines():
             if line.startswith("probe "):

@@ -44,6 +44,7 @@
 #include "tests/preventive_dynamic_call.dm"
 #include "tests/preventive_regex_throw.dm"
 #include "tests/preventive_constfold.dm"
+#include "tests/compiler_tail.dm"
 
 /world/New()
     nt_start()
@@ -97,6 +98,7 @@
     register_preventive_dynamic_call()
     register_preventive_regex_throw()
     register_preventive_constfold()
+    register_compiler_tail()
     if(nt_queue)
         for(var/i = nt_queue.len, i > 1, i--)
             seed = (109 * seed + 1021) % 32768

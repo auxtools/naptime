@@ -1,0 +1,33 @@
+/world/visibility = 0
+
+/proc/nt_fa_sorted_join(list/items)
+    if(!islist(items))
+        return "NOT_LIST"
+    var/list/copy = items.Copy()
+    var/n = copy.len
+    for(var/i = 1 to n)
+        for(var/j = i + 1 to n)
+            if(copy[j] < copy[i])
+                var/tmp = copy[i]
+                copy[i] = copy[j]
+                copy[j] = tmp
+    var/out = ""
+    for(var/k = 1 to n)
+        if(k > 1)
+            out += ","
+        out += "[copy[k]]"
+    return out
+
+/world/New()
+    var/version = "DM [DM_VERSION].[DM_BUILD]  DD [world.byond_version].[world.byond_build]"
+    text2file(version, "complete.log")
+    var/has_a = fexists("savefiles/alpha.txt")
+    var/has_b = fexists("savefiles/beta.txt")
+    var/copied = 0
+    if(has_a)
+        copied = fcopy(file("savefiles/alpha.txt"), "savefiles/copy.txt")
+    var/has_c = fexists("savefiles/copy.txt")
+    var/list/entries = flist("savefiles/")
+    var/joined = nt_fa_sorted_join(entries)
+    text2file("has_a=[has_a] has_b=[has_b] copied=[copied] has_c=[has_c] names=[joined]", "result.log")
+    del(world)

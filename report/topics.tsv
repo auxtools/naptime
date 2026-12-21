@@ -152,6 +152,7 @@ assignment/unary_fields	/operator/++ /operator/--
 assignment/untyped_colon_logical	/operator/:
 assignment/untyped_colon_logical/builtin	/operator/&&= /operator/: /operator/||=
 assignment/untyped_colon_logical/safe	/operator/%3f: /operator/&&= /operator/||=
+atoms/locs/locate_refcount_integrity	/atom/movable/var/locs
 atoms/locs/repeated_read	/atom/movable/var/locs
 calls/arglist/new	/proc/arglist
 calls/arglist/new_default	/datum/proc/New /proc/arglist /proc/new
@@ -324,6 +325,16 @@ compiler/diagnostic/switch_text_hi	/proc/switch
 compiler/diagnostic/switch_text_lo	/proc/switch
 compiler/diagnostic/switch_var_hi	/proc/switch
 compiler/diagnostic/switch_var_lo	/proc/switch
+compiler/diagnostic/tail_if_long_macro_branches	/DM/preprocessor/define /DM/preprocessor/if
+compiler/diagnostic/tail_if_longer_alias_control	/DM/preprocessor/define /DM/preprocessor/if
+compiler/diagnostic/tail_macro_chain_bare	/DM/preprocessor/define
+compiler/diagnostic/tail_macro_escaped_ident_wrapped	/DM/preprocessor/define
+compiler/diagnostic/tail_param_undef_body_ref	/proc/arguments
+compiler/diagnostic/tail_param_valid_control	/proc/arguments
+compiler/diagnostic/tail_path_cross_root_explicit	/operator/path/%2e
+compiler/diagnostic/tail_path_cross_root_override	/operator/path/%2e
+compiler/diagnostic/tail_safe_untyped_dot_same_name	/operator/%3f%2e
+compiler/diagnostic/tail_var_block_proc_decl	/proc /var
 compiler/diagnostic/use_before_decl	/var
 compiler/diagnostic/var_block_new	/proc /var
 compiler/diagnostic/vars_same_name_as_next_type	/var
@@ -436,6 +447,7 @@ compiler/diagnostic/w6c_valid_parent_control	/DM/statements/return
 compiler/diagnostic/warning	/DM/preprocessor/warn
 compiler/diagnostic/warning_quote	/DM/preprocessor/warn
 compiler/diagnostic/xref	/operator/path/%2e /proc/new
+compiler/diagnostic/zero_div_null_lit	/DM/null /operator//
 compiler/division/default	/operator//
 compiler/division/global	/operator// /var
 compiler/division/macro_member	/DM/preprocessor/define /operator//
@@ -461,6 +473,7 @@ compiler/limits/overrides_initial	/proc/initial /var
 compiler/limits/return_slot	/proc/return /proc/var/%2e
 compiler/limits/return_slot_uninit	/var
 compiler/lists/area_path_initializers	/area /proc/list
+compiler/lists/area_path_initializers_twin	/area /proc/list
 compiler/lists/macro_key_assoc	/list/associations /proc/list
 compiler/lists/paren_len	/list/var/len /operator/%2e
 compiler/macro/assert_list_index	/operator/[] /proc/ASSERT
@@ -484,6 +497,7 @@ compiler/macro/raw_string_arg	/DM/preprocessor/define
 compiler/macro/raw_string_define_interp	/DM/preprocessor/define
 compiler/macro/string_commas_arg	/DM/preprocessor/define
 compiler/macro/string_concat_savefile	/DM/preprocessor/define /savefile
+compiler/macro/string_concat_savefile_literal	/DM/preprocessor/define /savefile
 compiler/macro/stringify	/DM/preprocessor/define
 compiler/macro/stringify_paste_order	/DM/preprocessor/define
 compiler/macro/trailing_slash_typepath	/DM/preprocessor/define /proc/typesof
@@ -517,6 +531,7 @@ compiler/preprocessor/skipped_raw_string	/DM/preprocessor/if
 compiler/procs/global_override_order	/proc
 compiler/projects/comparison_controls	/DM/text/macros /var
 compiler/projects/const_mixed_add	/operator/+
+compiler/projects/global_string_literal_bytes	/DM/text /var
 compiler/projects/keyword_type_path_controls	/proc
 compiler/projects/keyword_type_path_unsafe_calls	/proc
 compiler/projects/legacy_cp1252_a9	/proc/text2ascii_char
@@ -524,8 +539,10 @@ compiler/projects/legacy_western_e9	/proc/text2ascii_char
 compiler/projects/lib_rsc_archive	/DM/preprocessor/include /icon
 compiler/projects/linux_dir_resource_collision	/DM/preprocessor/FILE_DIR /icon
 compiler/projects/list_initializers_limit	/list
+compiler/projects/macro_chain_variants	/DM/preprocessor/define
 compiler/projects/map_rows_limit	/DM/preprocessor/include
 compiler/projects/mdme_and_skin	/DM/preprocessor/include
+compiler/projects/mixed_indent_entered	/DM/syntax
 compiler/projects/nested_raw_bracket_runtime	/DM/text/macros
 compiler/projects/override_before_def_paired	/proc
 compiler/projects/subproject_icon_collision	/DM/preprocessor/FILE_DIR /icon
@@ -546,6 +563,7 @@ compiler/savefile/dir_find	/list/proc/Find /savefile/var/dir
 compiler/scope/const_parent_flags	/datum/var/parent_type /operator/::
 compiler/scope/cross_type_override	/operator/::
 compiler/scope/global_through_null	/var/global
+compiler/scope/global_through_null_parent	/var/global
 compiler/scope/inheritance	/operator/::
 compiler/scope/list	/operator/::
 compiler/src/reassign_var_key	/proc/var/src
@@ -555,6 +573,7 @@ compiler/stddef/pixel_scale_constant	/atom/var/appearance_flags
 compiler/strings/global_literal	/var /var/static
 compiler/strings/ordered	/DM/text
 compiler/strings/raw_first_interp	/DM/text
+compiler/switch/dedented_after_else	/proc/switch
 compiler/syntax/c	/DM/preprocessor/pragma/syntax /proc/break /proc/for/loop /proc/switch
 compiler/ternary/colon	/operator/%3f
 compiler/ternary/colon_index	/operator/%3f /operator/:
@@ -609,6 +628,7 @@ database/transactions	/database /database/proc/Error /database/query/proc/Error 
 database/types	/database/query/proc/Execute /database/query/proc/GetColumn /database/query/proc/GetRowData
 files/flist/prefix	/proc/fdel /proc/flist /proc/text2file
 files/list/accented_dir	/proc/ascii2text /proc/fcopy /proc/fdel /proc/fexists /proc/flist
+files/list/accented_parent	/proc/fcopy /proc/fexists /proc/flist
 files/newlines/text_and_log	/proc/fdel /proc/fexists /proc/file /proc/file2text /proc/text2file /world/var/log /world/var/system_type
 files/text/bom	/proc/file2text /{notes}/Unicode
 files/text/bom_filename	/proc/fcopy /proc/file2text /proc/text2ascii
@@ -630,6 +650,8 @@ flow/for_iterator_places	/operator/%3f%2e /proc/for/list
 flow/if_else_joins	/proc/if
 flow/iteration/as	/proc/for/list
 flow/iteration/as_anything	/proc/for/list
+flow/iteration/as_anything_identities	/proc/for/list
+flow/iteration/as_color_command_text	/proc/for/list
 flow/iteration/catch	/proc/for/list /proc/throw /proc/try
 flow/iteration/catch_arith_clause	/proc/for /proc/try
 flow/iteration/catch_arith_range	/proc/for /proc/try
@@ -720,6 +742,7 @@ json/decode/strict_vs_permissive	/proc/json_decode
 json/decode/trailing_whitespace	/proc/file2text /proc/json_decode /proc/text2file
 json/duplicate_keys	/proc/json_decode /proc/json_encode
 json/edges	/proc/json_decode /proc/json_encode
+json/encode/mixed_null_key	/proc/json_decode /proc/json_encode
 json/encode/mixed_numeric_keys	/proc/json_decode /proc/json_encode
 json/encode/nested_depth	/proc/json_encode
 json/encode/unicode_valid	/proc/ascii2text /proc/json_decode /proc/json_encode /{notes}/Unicode
@@ -1128,6 +1151,7 @@ operators/safe/mixed_index	/operator/%3f%2e /operator/[]
 operators/safe/null_stack_loop	/operator/%3f%2e
 operators/safe/same_name_proc	/operator/%3f%2e /operator/%3f:
 operators/safe/typed_proc_dispatch	/operator/%3f%2e
+operators/safe/untyped_same_name_proc	/operator/%3f%2e /operator/%3f:
 operators/step/reference	/operator/++ /operator/-- /operator/overload
 operators/step/statement	/operator/++ /operator/-- /operator/overload
 operators/step/statement_datum	/operator/++

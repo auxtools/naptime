@@ -1,0 +1,7 @@
+#define SHORT 0
+#define LONGER_ALIAS_NAME SHORT
+#if LONGER_ALIAS_NAME == 0
+var/if_ctrl_ok = 1
+#else
+#error ctrl wrong branch
+#endif

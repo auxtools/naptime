@@ -464,6 +464,30 @@ w6c_run_expect() {
     return 0
 }
 
+w6c_run_expect_log() {
+    local dir=$1 dme=$2 want=$3 timeout_s=${4:-30}
+    local dmb="${dme%.dme}.dmb"
+    if [[ $dme == *.mdme ]]; then dmb="$dme.dmb"; fi
+    w6c_err=
+    cd "$dir"
+    compile "$dme"
+    local rc=0
+    w6c_clean_compile "$dmb" || rc=$?
+    if (( rc != 0 )); then
+        cd "$PROJ_HOME"
+        return "$rc"
+    fi
+    run_project_daemon "$dmb" "$timeout_s"
+    rc=0
+    check_naptime_log_marker '^OUT=' "$want" "$(dirname "$dmb")" || rc=$?
+    cd "$PROJ_HOME"
+    if (( rc != 0 )); then
+        w6c_err=$dd_err
+        return "$rc"
+    fi
+    return 0
+}
+
 w6c_make_png() {
     "$PY" - "$@" <<'PY'
 import struct, sys, zlib
@@ -1407,7 +1431,7 @@ DM
     for pair in "c98056_src|OUT=10,20,10" "c98056_ren|OUT=10,20,10" "c2552825_plain|OUT=1:93" "c2552825_esc|OUT=1:93" "c2552825_nested|OUT=1:93"; do
         sub=${pair%%|*}
         want=${pair#*|}
-        rc=0; w6c_run_expect "$d/$sub" p.dme "$want" || rc=$?
+        rc=0; w6c_run_expect_log "$d/$sub" p.dme "$want" || rc=$?
         if (( rc == 2 )); then record ERROR "$sub: $w6c_err"; return; fi
         if (( rc != 0 )); then record FAIL "$sub: $w6c_err"; return; fi
     done
@@ -1762,5 +1786,161 @@ select_case compiler/projects/keyword_type_path_controls 2588075 && check_keywor
 select_case compiler/projects/keyword_type_path_unsafe_calls 2588075 && check_keyword_type_path_unsafe_calls
 select_case compiler/projects/unique_strings_limit 1315764 && check_unique_strings_limit
 select_case compiler/projects/list_initializers_limit 2580022 && check_list_initializers_limit
+check_global_string_literal_bytes() {
+    local d="$PROJ_ROOT/global_string_literal_bytes"
+    mkdir -p "$d/unique_quoted" "$d/unique_brace" "$d/repeated_brace"
+    cat > "$d/unique_quoted/p.dme" <<'DM'
+var/test1 = "asdf"
+/world
+    visibility = 0
+/world/New()
+    text2file("OUT=[length(test1)]:[text2ascii(test1,1)],[text2ascii(test1,2)],[text2ascii(test1,3)],[text2ascii(test1,4)]", "naptime.log")
+    del(world)
+DM
+    cat > "$d/unique_brace/p.dme" <<'DM'
+var/test1 = {"qwer"}
+/world
+    visibility = 0
+/world/New()
+    text2file("OUT=[length(test1)]:[text2ascii(test1,1)],[text2ascii(test1,2)],[text2ascii(test1,3)],[text2ascii(test1,4)]", "naptime.log")
+    del(world)
+DM
+    cat > "$d/repeated_brace/p.dme" <<'DM'
+var/test1 = {"zxcv"}
+var/test2 = {"zxcv"}
+/world
+    visibility = 0
+/world/New()
+    text2file("OUT=[length(test1)]:[text2ascii(test1,1)],[text2ascii(test1,2)],[text2ascii(test1,3)],[text2ascii(test1,4)]|[length(test2)]:[text2ascii(test2,1)],[text2ascii(test2,2)],[text2ascii(test2,3)],[text2ascii(test2,4)]", "naptime.log")
+    del(world)
+DM
+    local pair sub want rc=0
+    for pair in \
+        "unique_quoted|OUT=4:97,115,100,102" \
+        "unique_brace|OUT=4:113,119,101,114" \
+        "repeated_brace|OUT=4:122,120,99,118|4:122,120,99,118"; do
+        sub=${pair%%|*}
+        want=${pair#*|}
+        rc=0; w6c_run_expect_log "$d/$sub" p.dme "$want" || rc=$?
+        if (( rc == 2 )); then record ERROR "$sub: $w6c_err"; return; fi
+        if (( rc != 0 )); then record FAIL "$sub: $w6c_err"; return; fi
+    done
+    record PASS
+}
+
+check_mixed_indent_entered() {
+    local d="$PROJ_ROOT/mixed_indent_entered"
+    mkdir -p "$d/blank_above" "$d/stmt_above"
+    "$PY" - "$d" <<'PY'
+import os, sys
+d = sys.argv[1]
+open(os.path.join(d, "blank_above", "p.dme"), "wb").write(
+    b"/world\n\tvisibility = 0\n/world/New()\n\tvar/list/m = list()\n\tif(1)\n\t\tm += \"a\"\n\n \t\tm += \"b\"\n\tm += \"c\"\n\ttext2file(\"OUT=[m.Join(\",\")]\", \"naptime.log\")\n\tdel(world)\n"
+)
+open(os.path.join(d, "stmt_above", "p.dme"), "wb").write(
+    b"/world\n\tvisibility = 0\n/world/New()\n\tvar/list/m = list()\n\tif(1)\n\t\tm += \"a\"\n\t\tm += \"a2\"\n \t\tm += \"b\"\n\tm += \"c\"\n\ttext2file(\"OUT=[m.Join(\",\")]\", \"naptime.log\")\n\tdel(world)\n"
+)
+PY
+    local pair sub want rc=0
+    for pair in "blank_above|OUT=a,b,c" "stmt_above|OUT=a,a2,b,c"; do
+        sub=${pair%%|*}
+        want=${pair#*|}
+        cd "$d/$sub"
+        compile p.dme
+        if (( status == 124 || status >= 128 && status != 255 )); then
+            cd "$PROJ_HOME"; record ERROR "$sub: compiler exited $status"; return
+        fi
+        if [[ $status == 255 && ! -s p.dmb ]] &&
+           match_diagnostics_re p '1 error, 0 warnings' '^p\.dme:8:error: (inconsistent indentation|bad indentation|mixed (spaces and tabs|indentation))$'; then
+            cd "$PROJ_HOME"
+            continue
+        fi
+        if [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
+            run_project_daemon p.dmb 30
+            rc=0; check_naptime_log_marker '^OUT=' "$want" . || rc=$?
+            cd "$PROJ_HOME"
+            if (( rc == 2 )); then record ERROR "$sub: $dd_err"; return; fi
+            if (( rc != 0 )); then record FAIL "$sub: $dd_err"; return; fi
+            continue
+        fi
+        cd "$PROJ_HOME"
+        record FAIL "$sub: unexpected compile outcome (status $status)"
+        return
+    done
+    record PASS
+}
+
+check_macro_chain_variants() {
+    local d="$PROJ_ROOT/macro_chain_variants"
+    mkdir -p "$d/bare" "$d/quoted"
+    cat > "$d/bare/p.dme" <<'DM'
+#define CONCAT(A, B) A##B
+#define _APPLY(x) "[x]", _APPLY
+#define _APPLY_END
+#define INVOKE(SEQ) CONCAT(_APPLY##SEQ, _END)
+/world
+    visibility = 0
+/world/New()
+    var/a = "a"
+    var/b = "b"
+    var/list/out = list(INVOKE((1)(2)(a)(b)))
+    text2file("OUT=[out.len]:[out.Join(",")]:[istext(out[1])][istext(out[2])][istext(out[3])][istext(out[4])]", "naptime.log")
+    del(world)
+DM
+    cat > "$d/quoted/p.dme" <<'DM'
+#define CONCAT(A, B) A##B
+#define _APPLY(x) "[x]", _APPLY
+#define _APPLY_END
+#define INVOKE(SEQ) CONCAT(_APPLY##SEQ, _END)
+/world
+    visibility = 0
+/world/New()
+    var/list/out = list(INVOKE((1)(2)("a")("b")))
+    text2file("OUT=[out.len]:[out.Join(",")]:[istext(out[1])][istext(out[2])][istext(out[3])][istext(out[4])]", "naptime.log")
+    del(world)
+DM
+    local sub xfail_hits=0 xpass_hits=0 rc=0 err_line brace_line
+    for sub in bare quoted; do
+        if [[ $sub == bare ]]; then err_line=10; brace_line=8; else err_line=8; brace_line=8; fi
+        cd "$d/$sub"
+        compile p.dme
+        if (( status == 124 || status >= 128 && status != 255 )); then
+            cd "$PROJ_HOME"; record ERROR "$sub: compiler exited $status"; return
+        fi
+        if [[ $status == 255 && ! -s p.dmb ]] &&
+           match_diagnostics p '4 errors, 0 warnings' \
+               "p.dme:${err_line}:error: _END: missing comma ',' or right-paren ')'" \
+               "p.dme:${err_line}:error: _END: expected end of statement" \
+               "p.dme:${err_line}:error: ): expected }" \
+               "p.dme:${brace_line}:error: location of top-most unmatched {"; then
+            xfail_hits=$((xfail_hits+1))
+            cd "$PROJ_HOME"
+            continue
+        fi
+        if [[ $status == 0 && -s p.dmb ]] && match_diagnostics p '0 errors, 0 warnings'; then
+            run_project_daemon p.dmb 30
+            rc=0; check_naptime_log_marker '^OUT=' "OUT=4:1,2,a,b:1111" . || rc=$?
+            cd "$PROJ_HOME"
+            if (( rc == 2 )); then record ERROR "$sub: $dd_err"; return; fi
+            if (( rc != 0 )); then record FAIL "$sub: $dd_err"; return; fi
+            xpass_hits=$((xpass_hits+1))
+            continue
+        fi
+        cd "$PROJ_HOME"
+        record FAIL "$sub: unexpected compile outcome (status $status)"
+        return
+    done
+    if (( xfail_hits == 2 )); then
+        record XFAIL "_END: missing comma ',' or right-paren ')'"
+    elif (( xpass_hits == 2 )); then
+        record XPASS
+    else
+        record FAIL "mixed macro_chain outcomes (xfail=$xfail_hits xpass=$xpass_hits)"
+    fi
+}
+
 select_case compiler/projects/map_rows_limit 2429224 && check_map_rows_limit
+select_case compiler/projects/global_string_literal_bytes 2766027 && check_global_string_literal_bytes
+select_case compiler/projects/mixed_indent_entered 2970135 && check_mixed_indent_entered
+select_case compiler/projects/macro_chain_variants 2976632 && check_macro_chain_variants
 finish_checks

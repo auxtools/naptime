@@ -1,0 +1,8 @@
+#define CONCAT(A, B) A##B
+#define _APPLY(x) "[x]", _APPLY
+#define _APPLY_END
+#define INVOKE(SEQ) CONCAT(_APPLY##SEQ, _END)
+/proc/check_macro_chain_bare()
+	var/a = "a"
+	var/b = "b"
+	return list(INVOKE((1)(2)(a)(b)))

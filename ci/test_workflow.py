@@ -55,6 +55,8 @@ class WorkflowTests(unittest.TestCase):
             ("unsafe keyword type-path runtime calls on 515.1637 through 516.1693 (6 compiled, 0 rejected)", "516.1693", "516.1694"),
             ("compiler crashes above 65535 list initializers on Windows 515.1637 through 516.1693", "515.1637", "516.1694"),
             ("compiler crashes above 65535 list initializers on Windows 515.1637 through 516.1693", "516.1693", "516.1694"),
+            ("unsafe alist xor on 516.1648 through 516.1693", "516.1648", "516.1694"),
+            ("unsafe alist xor on 516.1648 through 516.1693", "516.1693", "516.1694"),
             ("unsafe map resize on Windows 516.1678", "516.1678", "516.1679"),
         ]:
             with self.subTest(reason=reason):

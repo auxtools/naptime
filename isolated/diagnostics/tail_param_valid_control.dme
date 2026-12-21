@@ -1,0 +1,2 @@
+/mob/proc/tail_good_param(var/mob/m)
+	return m

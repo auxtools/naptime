@@ -42,10 +42,10 @@
 #else
     unsupported("alist/operators/sets", "requires 516")
 #endif
-#if DM_BUILD >= 1691
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD > 1693)
     test("alist/operators/xor", /proc/ce_alist_operators_xor)
-#elif DM_BUILD >= 1648
-    skip("alist/operators/xor", "unsafe alist references before 516.1691")
+#elif DM_VERSION == 516 && DM_BUILD >= 1648
+    skip("alist/operators/xor", "unsafe alist xor on 516.1648 through 516.1693")
 #else
     unsupported("alist/operators/xor", "requires 516")
 #endif
@@ -713,7 +713,7 @@
     CHECK_EQ(sum, 6)
 #endif
 
-#if DM_BUILD >= 1691
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD > 1693)
 /proc/ce_alist_operators_xor()
     var/alist/a1 = alist("a" = 1, "b" = 2, 10 = "ten")
     var/alist/a2 = alist("b" = 9, "c" = 3)
@@ -804,6 +804,9 @@
     catch(var/exception/e2)
         colon_err = trimtext(e2.name)
     CHECK_EQ(istext(colon_err) && length(colon_err) > 0, 1)
+    plain["fresh"] = 7
+    CHECK_EQ(plain["fresh"], 7)
+    CHECK_EQ(plain["icon_state"], "ok")
 
 /proc/ce_lists_special_locate_ref()
     var/list/plain = list("ctrl")
@@ -853,7 +856,9 @@
 
 /proc/ce_lists_chain_keyed_member()
     var/list/holder = list("cat" = new /datum/ce_cat)
+    var/datum/ce_cat/orig = holder["cat"]
     holder["cat"].items["meow"] += "mew"
+    CHECK_EQ(holder["cat"] == orig, 1)
     CHECK_EQ(istype(holder["cat"], /datum/ce_cat), 1)
     var/list/meow = holder["cat"].items["meow"]
     CHECK_EQ(meow.len, 1)

@@ -70,7 +70,7 @@ probe() {
         cat log
         exit 2
     fi
-    local result=FAIL
+    local result=FAIL reason=
     case $1 in
         pragma_ignore|pragma_compat)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=PASS; fi ;;
@@ -97,9 +97,25 @@ probe() {
                 if grep -Fq '0 errors, 0 warnings' log; then result=XPASS
                 elif grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL; fi
             fi ;;
-        path_operator|indent|indent_control|for_dot_newline|builtin_type|global_as_value|call_number_paren|dup_param|param_dotted|param_call|param_double_call|param_world_member|proc_invalid_modifier|proc_invalid_modifier_static|proc_invalid_modifier_const)
+        path_operator|indent|indent_control|for_dot_newline|builtin_type|global_as_value|call_number_paren|dup_param|proc_invalid_modifier|proc_invalid_modifier_static|proc_invalid_modifier_const)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fq '0 errors, 0 warnings' log; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Eq '[12] errors?, 0 warnings' log; then result=XPASS; fi ;;
+        param_dotted|param_call|param_double_call|param_world_member)
+            local param_tok
+            case $1 in
+                param_dotted) param_tok='a\.b\.c\.d|\.' ;;
+                param_call) param_tok='src\.Login\(\)|src\.Login|\.|[()]' ;;
+                param_double_call) param_tok='src\.Move\(\)\(\)|src\.Move\(\)|src\.Move|\.|[()]' ;;
+                param_world_member) param_tok='world\.contents|\.' ;;
+            esac
+            local param_re="^$1\\.dme:1:error: ((${param_tok}): (bad argument definition|invalid (argument|parameter)( name| definition)?|unexpected token|missing comma ',' or right-paren '\\)')|bad argument definition|invalid (argument|parameter)( name| definition)?)$"
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && {
+                match_diagnostics_re "$1" '1 error, 0 warnings' "$param_re" ||
+                { match_diagnostics_re "$1" '2 errors, 0 warnings' "$param_re" "$param_re" && diagnostics_are_distinct log; }
+            }; then
+                result=XPASS
+            fi ;;
         call_number)
             if [[ $status == 0 && -s $1.dmb ]] && grep -Fxq "$1.dme:$expected" log && grep -Fq '0 errors, 1 warning' log; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:2:error" log; then result=XPASS; fi ;;
@@ -875,6 +891,82 @@ PY
             elif ((number < first && status == 0)) && [[ -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then
                 result=XFAIL
             fi ;;
+        tail_param_valid_control|tail_if_longer_alias_control|tail_path_cross_root_explicit)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=PASS; fi ;;
+        tail_safe_untyped_dot_same_name)
+            if [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then result=PASS; fi ;;
+        tail_param_undef_body_ref)
+            local ref_param_re="^$1\\.dme:1:error: ((a\\.b\\.c\\.d|\\.): (bad argument definition|invalid (argument|parameter)( name| definition)?|unexpected token|missing comma ',' or right-paren '\\)')|bad argument definition|invalid (argument|parameter)( name| definition)?)$"
+            local ref_body_re="^$1\\.dme:2:error: returna\\.b\\.c\\.d: undefined var$"
+            if [[ $status == 255 && ! -s $1.dmb ]]; then
+                if match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                    result=XFAIL
+                elif match_diagnostics_re "$1" '1 error, 0 warnings' "$ref_param_re" ||
+                   { match_diagnostics_re "$1" '2 errors, 0 warnings' "$ref_param_re" "$ref_param_re" && diagnostics_are_distinct log; } ||
+                   match_diagnostics_re "$1" '2 errors, 0 warnings' "$ref_param_re" "$ref_body_re"; then
+                    result=XPASS
+                fi
+            fi ;;
+        path_cross_root|tail_path_cross_root_override)
+            if [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                result=XFAIL
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then
+                run_project_daemon "$1.dmb" 30
+                local cr_rc=0
+                check_naptime_log_marker '^PATH=' 'PATH=/datum/proc/cross_root_target:1' . || cr_rc=$?
+                rm -f dd.log dd.out dd.out.raw naptime.log
+                if (( cr_rc == 0 )); then result=XPASS
+                elif (( cr_rc == 2 )); then result=ERROR; reason=$dd_err
+                fi
+            fi ;;
+        tail_macro_escaped_ident_wrapped)
+            if [[ $status == 255 && ! -s $1.dmb ]] && ! grep -aFq 'aasdf' log &&
+               match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                result=PASS
+            fi ;;
+        tail_if_long_macro_branches)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then
+                result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '4 errors, 0 warnings' \
+                   "$1.dme:$expected" \
+                   "$1.dme:6:error: #error short wrong branch" \
+                   "$1.dme:10:error: unexpected token: HING" \
+                   "$1.dme:13:error: #error long wrong branch"; then
+                result=XFAIL
+            fi ;;
+        tail_var_block_proc_decl)
+            local vb_msg='(bad variable definition|invalid variable( name| definition)?|missing =|unexpected token|proc definition not allowed( in var( block)?)?)'
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then
+                result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] && {
+                match_diagnostics_re "$1" '1 error, 0 warnings' \
+                    "^$1\\.dme:3:error: ((New|New\\(\\)|\\(): ${vb_msg}|bad variable definition|proc definition not allowed( in var( block)?)?)$" ||
+                match_diagnostics_re "$1" '4 errors, 0 warnings' \
+                    "^$1\\.dme:3:error: ((New|New\\(\\)|\\(): ${vb_msg}|bad variable definition|proc definition not allowed( in var( block)?)?)$" \
+                    "^$1\\.dme:4:error: ((Del|Del\\(\\)|\\(): ${vb_msg}|bad variable definition|proc definition not allowed( in var( block)?)?)$" \
+                    "^$1\\.dme:5:error: ((Billy|Billy\\(\\)|\\(): ${vb_msg}|bad variable definition|proc definition not allowed( in var( block)?)?)$" \
+                    "^$1\\.dme:6:error: ((Mandy|Mandy\\(mob/M\\)|\\(): ${vb_msg}|bad variable definition|proc definition not allowed( in var( block)?)?)$"
+            }; then
+                result=XPASS
+            fi ;;
+        tail_macro_chain_bare)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then
+                result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics "$1" '4 errors, 0 warnings' \
+                   "$1.dme:$expected" \
+                   "$1.dme:8:error: _END: expected end of statement" \
+                   "$1.dme:8:error: ): expected }" \
+                   "$1.dme:6:error: location of top-most unmatched {"; then
+                result=XFAIL
+            fi ;;
+        zero_div_null_lit)
+            if [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then
+                if ((number < first)); then result=XPASS; else result=PASS; fi
+            elif ((number < first && status == 0)) && [[ -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then
+                result=XFAIL
+            fi ;;
         *)
             if [[ $status == 255 && ! -s $1.dmb ]] && grep -Fq "$1.dme:$expected" log && grep -Fq '1 error,' log; then
                 if ((number < first)); then result=XPASS; else result=PASS; fi
@@ -882,7 +974,6 @@ PY
                 result=XFAIL
             fi ;;
     esac
-    local reason=
     if [[ $result == XFAIL ]]; then
         reason=$(grep -am1 -E ':[0-9]+:(error|warning)' log || true)
         if [[ -z $reason && $1 == executor_args ]]; then reason="Compiler wrote header $header"
@@ -1109,4 +1200,15 @@ probe w6c_kw_global_sub_ovr 1637 '8:error: returnsrc: undefined type: /obj/sub' 
 probe w6c_kw_static_sub_ovr 1637 '8:error: returnsrc: undefined type: /obj/sub' 2588075
 probe w6c_kw_global_newproc_typed 1637 '7:error: a.mine: undefined proc' 2588075
 probe w6c_kw_static_newproc_typed 1637 '7:error: a.mine: undefined proc' 2588075
+probe tail_param_valid_control 1637 '' 83489
+probe tail_param_undef_body_ref 1637 '2:error: returna.b.c.d: undefined var' 83489
+probe tail_if_long_macro_branches 1637 '3:error: unexpected token: G' 2404042
+probe tail_if_longer_alias_control 1637 '' 2404042
+probe tail_macro_escaped_ident_wrapped 1637 '3:error: asdf: undefined var' 2561405
+probe tail_path_cross_root_override 1637 '7:error: return/mob/living.proc/cross_root_target: undefined type path' 2965208
+probe tail_path_cross_root_explicit 1637 '' 2965208
+probe tail_var_block_proc_decl 1637 '3:error' 1992328
+probe tail_macro_chain_bare 1637 "8:error: _END: missing comma ',' or right-paren ')'" 2976632
+probe tail_safe_untyped_dot_same_name 1637 '8:error: y.my_proc: undefined proc' 2665357
+probe zero_div_null_lit 1673 '1:error: null: attempted division by zero' 2415946
 finish_checks

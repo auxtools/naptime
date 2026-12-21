@@ -51,6 +51,7 @@
     test("json/unicode/cyrillic", /proc/check_te_json_unicode_cyrillic, 2648073)
     test("json/unicode/codepoints_roundtrip", /proc/check_te_json_unicode_codepoints_roundtrip, 2517569)
     test("json/encode/mixed_numeric_keys", /proc/check_te_json_encode_mixed_numeric_keys, 2459160)
+    test("json/encode/mixed_null_key", /proc/check_te_json_encode_mixed_null_key, 2459160)
     test("json/encode/vars_object", /proc/check_te_json_encode_vars_object, 2370368)
     test("json/encode/nested_depth", /proc/check_te_json_encode_nested_depth, 2988195)
     test("json/decode/trailing_whitespace", /proc/check_te_json_decode_trailing_whitespace, 2305098)
@@ -763,6 +764,15 @@ var/te_regex_cb_seen_usr
     CHECK_EQ(text_ctrl["test"], 123)
     CHECK_EQ("2" in text_ctrl, 1)
 
+/proc/check_te_json_encode_mixed_null_key()
+    var/list/mixed = list("test" = 123, null)
+    var/encoded = json_encode(mixed)
+    CHECK_EQ(copytext(encoded, 1, 2), "{")
+    CHECK_EQ(findtext(encoded, "null:"), 0)
+    var/list/decoded = json_decode(encoded, JSON_STRICT)
+    CHECK_EQ(islist(decoded), 1)
+    CHECK_EQ(decoded["test"], 123)
+
 /mob/te_json_vars_mob
     var/custom_score = 73
 
@@ -945,7 +955,7 @@ var/te_regex_cb_seen_usr
     var/s_bad = "/nonexistent_type_xyz"
     CHECK_EQ(text2path(s_datum), /datum)
     CHECK_EQ(text2path(s_bad), null)
-    CHECK_EQ(ispath(text2path(s_world)), 0)
+    CHECK_EQ(text2path(s_world), null)
     CHECK_EQ(text2path(s_list), /list)
 
 /proc/te_json_err_check(raw, flags)
@@ -974,10 +984,20 @@ var/te_regex_cb_seen_usr
     CHECK_EQ(islist(nan_l) && nan_l.len == 1 && isnum(nan_l[1]) && nan_l[1] != nan_l[1], 1)
     CHECK_EQ(te_json_err_check("\[NaN\]", JSON_STRICT), "ERR")
     var/list/pinf_l = json_decode("\[Infinity\]")
-    CHECK_EQ(islist(pinf_l) && pinf_l.len == 1 && isnum(pinf_l[1]) && pinf_l[1] > 1e30, 1)
+    CHECK_EQ(islist(pinf_l) && pinf_l.len == 1 && isnum(pinf_l[1]), 1)
+#if DM_VERSION != 516 || DM_BUILD != 1670
+    CHECK_EQ(isinf(pinf_l[1]) && pinf_l[1] > 0, 1)
+#else
+    CHECK_EQ(pinf_l[1] > 1e30, 1)
+#endif
     CHECK_EQ(te_json_err_check("\[Infinity\]", JSON_STRICT), "ERR")
     var/list/ninf_l = json_decode("\[-Infinity\]")
-    CHECK_EQ(islist(ninf_l) && ninf_l.len == 1 && isnum(ninf_l[1]) && ninf_l[1] < -1e30, 1)
+    CHECK_EQ(islist(ninf_l) && ninf_l.len == 1 && isnum(ninf_l[1]), 1)
+#if DM_VERSION != 516 || DM_BUILD != 1670
+    CHECK_EQ(isinf(ninf_l[1]) && ninf_l[1] < 0, 1)
+#else
+    CHECK_EQ(ninf_l[1] < -1e30, 1)
+#endif
     CHECK_EQ(te_json_err_check("\[-Infinity\]", JSON_STRICT), "ERR")
     var/list/sq_l = json_decode("\['a'\]")
     CHECK_EQ(islist(sq_l) && sq_l.len == 1 && sq_l[1] == "a", 1)

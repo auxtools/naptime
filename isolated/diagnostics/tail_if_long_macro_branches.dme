@@ -1,0 +1,14 @@
+#define SHORTTHING 0
+#define STUFF SHORTTHING
+#if STUFF == 0
+var/if_short_ok = 1
+#else
+#error short wrong branch
+#endif
+#define LONGER_NAME_OF_THING 0
+#define LONGER_STUFF LONGER_NAME_OF_THING
+#if LONGER_STUFF == 0
+var/if_long_ok = 1
+#else
+#error long wrong branch
+#endif
