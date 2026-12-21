@@ -1,0 +1,41 @@
+macro "macro"
+
+window "mainwindow"
+	elem "mainwindow"
+		type = MAIN
+		pos = 0,0
+		size = 160x160
+		anchor1 = none
+		anchor2 = none
+		is-default = true
+		saved-params = ""
+		title = "naptime-rendering"
+		titlebar = true
+		statusbar = false
+		can-close = true
+		can-minimize = true
+		can-resize = false
+		is-pane = false
+		can-scroll = none
+	elem "map"
+		type = MAP
+		pos = 0,0
+		size = 160x160
+		anchor1 = none
+		anchor2 = none
+		is-default = true
+		saved-params = ""
+		icon-size = 32
+		zoom = 1
+		zoom-mode = normal
+		letterbox = false
+		text-mode = false
+	elem "sentinel"
+		type = LABEL
+		pos = 0,0
+		size = 1x1
+		anchor1 = none
+		anchor2 = none
+		is-visible = false
+		saved-params = ""
+		text = "naptime-render-ready"

@@ -122,6 +122,22 @@ if (( client_mode )); then
     client_suites=()
     if [[ -n $client_suite ]]; then
         client_suites=("$client_suite")
+    elif [[ -n $filter ]]; then
+        route_cmd=("$python_bin" -m ci.report client-suites --filter "$filter")
+        [[ $params == *exact=1* ]] && route_cmd+=(--exact)
+        route_err=$(mktemp)
+        route_status=0
+        routed=$("${route_cmd[@]}" 2>"$route_err") || route_status=$?
+        if (( route_status != 0 )); then
+            cat "$route_err" >&2
+            rm -f "$route_err"
+            exit 2
+        fi
+        rm -f "$route_err"
+        while IFS= read -r suite_line; do
+            [[ -n $suite_line ]] && client_suites+=("$suite_line")
+        done <<< "$routed"
+        (( ${#client_suites[@]} )) || fail "ERROR selection  no cases"
     else
         for dme in client/*.dme; do
             [[ -f $dme ]] || continue

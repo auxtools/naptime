@@ -500,6 +500,28 @@ def _mark_exact(cases):
             parent = parent.rpartition("/")[0]
 
 
+def _client_suite_sources(dme_path):
+    """Return [dme_path, ...local #include "*.dm" files...] in deterministic order."""
+    paths = [dme_path]
+    seen = {dme_path.resolve()}
+    queue = [dme_path]
+    while queue:
+        cur = queue.pop(0)
+        text = cur.read_text(encoding="utf-8")
+        for match in re.finditer(r'^\s*#include\s+"([^"]+\.dm)"', text, re.MULTILINE):
+            inc = (cur.parent / match.group(1)).resolve()
+            if inc in seen or not inc.is_file():
+                continue
+            try:
+                inc.relative_to(dme_path.parent.resolve())
+            except ValueError:
+                continue
+            seen.add(inc)
+            paths.append(inc)
+            queue.append(inc)
+    return paths
+
+
 def client_catalog(root=None):
     base = ROOT if root is None else Path(root)
     assets = ASSETS if root is None else base / "report"
@@ -513,41 +535,49 @@ def client_catalog(root=None):
             if path.name == "interactive.dme":
                 continue
             suite = path.stem
-            source = path.read_text(encoding="utf-8")
-            lines = {line.split("(")[0]: i for i, line in enumerate(source.splitlines(), 1) if line.startswith("/proc/")}
-            rel = path.relative_to(base).as_posix()
-            for name, proc, args in registrations(source, path):
-                if proc not in lines:
-                    raise ValueError(f"Missing test target {proc} for {name} in {path}")
-                if name in cases:
-                    raise ValueError(f"Duplicate test {name}")
-                cases[name] = dict(
-                    id=name,
-                    suite=suite,
-                    file=f"{rel}#L{lines[proc]}",
-                    refs=topics.get(name, "").split(),
-                    bugs=list(dm_reports(args, path)),
-                )
-            for lineno, line in enumerate(source.splitlines(), 1):
-                stripped = line.lstrip()
-                if stripped.startswith("//"):
-                    continue
-                for name, args in re.findall(r'\b(?:skip|unsupported|unavailable)\("([^"]+)"(.*)', line):
-                    bugs = dm_reports(_skip_first_arg(args, path), path)
-                    if name not in cases:
-                        cases[name] = dict(
-                            id=name,
-                            suite=suite,
-                            file=f"{rel}#L{lineno}",
-                            refs=topics.get(name, "").split(),
-                            bugs=list(bugs),
-                        )
-                    elif cases[name]["suite"] != suite:
+            suite_files = _client_suite_sources(path)
+            proc_locs = {}
+            for src_path in suite_files:
+                src_text = src_path.read_text(encoding="utf-8")
+                src_rel = src_path.relative_to(base).as_posix()
+                for i, line in enumerate(src_text.splitlines(), 1):
+                    if line.startswith("/proc/"):
+                        proc_locs[line.split("(")[0]] = f"{src_rel}#L{i}"
+            for src_path in suite_files:
+                source = src_path.read_text(encoding="utf-8")
+                rel = src_path.relative_to(base).as_posix()
+                for name, proc, args in registrations(source, src_path):
+                    if proc not in proc_locs:
+                        raise ValueError(f"Missing test target {proc} for {name} in {src_path}")
+                    if name in cases:
                         raise ValueError(f"Duplicate test {name}")
-                    else:
-                        for bug in bugs:
-                            if bug not in cases[name]["bugs"]:
-                                cases[name]["bugs"].append(bug)
+                    cases[name] = dict(
+                        id=name,
+                        suite=suite,
+                        file=proc_locs[proc],
+                        refs=topics.get(name, "").split(),
+                        bugs=list(dm_reports(args, src_path)),
+                    )
+                for lineno, line in enumerate(source.splitlines(), 1):
+                    stripped = line.lstrip()
+                    if stripped.startswith("//"):
+                        continue
+                    for name, args in re.findall(r'\b(?:skip|unsupported|unavailable)\("([^"]+)"(.*)', line):
+                        bugs = dm_reports(_skip_first_arg(args, src_path), src_path)
+                        if name not in cases:
+                            cases[name] = dict(
+                                id=name,
+                                suite=suite,
+                                file=f"{rel}#L{lineno}",
+                                refs=topics.get(name, "").split(),
+                                bugs=list(bugs),
+                            )
+                        elif cases[name]["suite"] != suite:
+                            raise ValueError(f"Duplicate test {name}")
+                        else:
+                            for bug in bugs:
+                                if bug not in cases[name]["bugs"]:
+                                    cases[name]["bugs"].append(bug)
     _mark_exact(cases)
     stale = topics.keys() - cases.keys()
     if stale:
@@ -556,6 +586,19 @@ def client_catalog(root=None):
     if missing:
         raise ValueError(f"Missing report titles: {sorted(missing)}")
     return cases
+
+
+def select_client_suites(filter_prefix="", exact=False, root=None):
+    cases = client_catalog(root)
+    if not filter_prefix:
+        return sorted({case["suite"] for case in cases.values()})
+    prefix = filter_prefix + "/"
+    matched = {
+        case["suite"]
+        for name, case in cases.items()
+        if name == filter_prefix or (not exact and name.startswith(prefix))
+    }
+    return sorted(matched)
 
 
 def catalog(client=False):
@@ -887,9 +930,24 @@ def main():
         logs.add_argument("--" + platform, type=Path, nargs="+", default=[], metavar="LOG")
     logs.add_argument("--client", action="store_true", help="Read saved automated client suite logs")
     logs.add_argument("--client-suite", action="append", default=None, metavar="NAME", help="Select automated client suite")
+    client_suites_cmd = modes.add_parser("client-suites", help="List automated client suites matching a filter")
+    client_suites_cmd.add_argument("--filter", default="", metavar="PREFIX")
+    client_suites_cmd.add_argument("--exact", action="store_true")
     for mode in (run, logs):
         mode.add_argument("-o", "--output", type=Path, default=Path("naptime.html"))
     args = parser.parse_args()
+    if args.mode == "client-suites":
+        if args.exact and not args.filter:
+            parser.error("--exact requires --filter")
+        try:
+            matched = select_client_suites(args.filter, args.exact)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        if not matched:
+            return 2
+        for suite in matched:
+            print(suite)
+        return 0
     if args.output.resolve() == ASSETS / "template.html":
         parser.error("Choose an output other than the report template")
     if args.output.suffix not in (".html", ".json"):
