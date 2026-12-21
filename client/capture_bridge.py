@@ -1012,6 +1012,47 @@ def write_diff_images(
         saved.extend([str(exp_p), str(act_p), str(dif_p)])
         return saved
 
+    if cmp_mode == "not_solid":
+        forb_hex = req.get("forbidden_hex", "")
+        if not forb_hex:
+            return saved
+        try:
+            forb_c = parse_hex_rgb(forb_hex)
+        except ValueError:
+            return saved
+        u1, v1 = dm_rect_to_topdown(x1, y1, w, h, img_h)
+        if u1 < 0 or v1 < 0 or u1 + w > img_w or v1 + h > img_h:
+            return saved
+        act_rgba = crop_rgba(rgba, img_w, u1, v1, w, h)
+        alt_c = (255 - forb_c[0], 255 - forb_c[1], 255 - forb_c[2])
+        exp_rgb = bytearray(w * h * 3)
+        diff_rgb = bytearray(w * h * 3)
+        for p in range(w * h):
+            ai = p * 4
+            oi = p * 3
+            r, g, b, a = act_rgba[ai], act_rgba[ai + 1], act_rgba[ai + 2], act_rgba[ai + 3]
+            same = a == 255 and (r, g, b) != forb_c
+            if same:
+                exp_rgb[oi] = r
+                exp_rgb[oi + 1] = g
+                exp_rgb[oi + 2] = b
+                diff_rgb[oi] = r // 3
+                diff_rgb[oi + 1] = g // 3
+                diff_rgb[oi + 2] = b // 3
+            else:
+                exp_rgb[oi : oi + 3] = bytes(alt_c)
+                diff_rgb[oi] = 0
+                diff_rgb[oi + 1] = 255
+                diff_rgb[oi + 2] = 255
+        exp_p = artifact_dir / f"{tag}_expected.png"
+        act_p = artifact_dir / f"{tag}_actual.png"
+        dif_p = artifact_dir / f"{tag}_diff.png"
+        exp_p.write_bytes(encode_png_rgb(w, h, bytes(exp_rgb)))
+        act_p.write_bytes(encode_png_rgb(w, h, rgba_to_rgb_lossy_vis(act_rgba)))
+        dif_p.write_bytes(encode_png_rgb(w, h, bytes(diff_rgb)))
+        saved.extend([str(exp_p), str(act_p), str(dif_p)])
+        return saved
+
     if cmp_mode == "ring_solid":
         exp_hex = req.get("expected_hex", "")
         if not exp_hex:
@@ -1023,19 +1064,38 @@ def write_diff_images(
             return saved
         if border <= 0:
             return saved
-        u1, v1 = dm_rect_to_topdown(x1, y1, w, h, img_h)
-        if u1 < 0 or v1 < 0 or u1 + w > img_w or v1 + h > img_h:
+        if x1 < 1 or y1 < 1 or x1 + w - 1 > img_w or y1 + h - 1 > img_h:
             return saved
-        act_rgba = crop_rgba(rgba, img_w, u1, v1, w, h)
-        exp_rgb = bytearray(w * h * 3)
-        diff_rgb = bytearray(w * h * 3)
-        for py in range(h):
-            for px in range(w):
-                p = py * w + px
+        # Match nt_region_ring_solid: compare the visible outside perimeter around
+        # (x1..x1+w-1, y1..y1+h-1), clipped to the viewport and excluding corner swatches.
+        cx1 = max(1, x1 - border)
+        cx2 = min(img_w, x1 + w - 1 + border)
+        cy1 = max(1, y1 - border)
+        cy2 = min(img_h, y1 + h - 1 + border)
+        cw = cx2 - cx1 + 1
+        ch = cy2 - cy1 + 1
+        if cw <= 0 or ch <= 0:
+            return saved
+        u1, v1 = dm_rect_to_topdown(cx1, cy1, cw, ch, img_h)
+        if u1 < 0 or v1 < 0 or u1 + cw > img_w or v1 + ch > img_h:
+            return saved
+        act_rgba = crop_rgba(rgba, img_w, u1, v1, cw, ch)
+        exp_rgb = bytearray(cw * ch * 3)
+        diff_rgb = bytearray(cw * ch * 3)
+        for py in range(ch):
+            dm_y = cy2 - py
+            for px in range(cw):
+                dm_x = cx1 + px
+                p = py * cw + px
                 ai = p * 4
                 oi = p * 3
                 r, g, b, a = act_rgba[ai], act_rgba[ai + 1], act_rgba[ai + 2], act_rgba[ai + 3]
-                on_ring = px < border or px >= w - border or py < border or py >= h - border
+                in_inner = (x1 <= dm_x <= x1 + w - 1) and (y1 <= dm_y <= y1 + h - 1)
+                in_swatch = (
+                    (1 <= dm_x <= 8 and img_h - 7 <= dm_y <= img_h)
+                    or (img_w - 7 <= dm_x <= img_w and 1 <= dm_y <= 8)
+                )
+                on_ring = (not in_inner) and (not in_swatch)
                 if on_ring:
                     exp_rgb[oi : oi + 3] = bytes(exp_c)
                     same = a == 255 and (r, g, b) == exp_c
@@ -1055,9 +1115,9 @@ def write_diff_images(
         exp_p = artifact_dir / f"{tag}_expected.png"
         act_p = artifact_dir / f"{tag}_actual.png"
         dif_p = artifact_dir / f"{tag}_diff.png"
-        exp_p.write_bytes(encode_png_rgb(w, h, bytes(exp_rgb)))
-        act_p.write_bytes(encode_png_rgb(w, h, rgba_to_rgb_lossy_vis(act_rgba)))
-        dif_p.write_bytes(encode_png_rgb(w, h, bytes(diff_rgb)))
+        exp_p.write_bytes(encode_png_rgb(cw, ch, bytes(exp_rgb)))
+        act_p.write_bytes(encode_png_rgb(cw, ch, rgba_to_rgb_lossy_vis(act_rgba)))
+        dif_p.write_bytes(encode_png_rgb(cw, ch, bytes(diff_rgb)))
         saved.extend([str(exp_p), str(act_p), str(dif_p)])
         return saved
 

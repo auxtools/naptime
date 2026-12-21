@@ -317,6 +317,8 @@ var/icon/nt_black_turf_icon
     // Verify exact 12x12 white core (core_x1..core_x1+11, core_y1..core_y1+11),
     // non-white outline pixels immediately outside all 4 edges, and black exterior 4px beyond each edge.
     if(!nt_region_solid(I, core_x1, core_y1, 12, 12, "#ffffff", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1, "y1" = core_y1, "w" = 12, "h" = 12, "expected_hex" = "#ffffff")
         return 0
     // Immediate 4 flat mid-edges outside core must NOT be white (catches 1px translation errors on either axis)
     var/mid_x = core_x1 + 5
@@ -332,15 +334,24 @@ var/icon/nt_black_turf_icon
         if(!ep || ep == "#ffffff")
             if(err_out)
                 err_out["summary"] = "core_edge_not_outline_at_([pt[1]],[pt[2]])=[ep]"
+                err_out["cmp"] = list("cmp_mode" = "not_solid", "x1" = pt[1], "y1" = pt[2], "w" = 1, "h" = 1, "forbidden_hex" = "#ffffff")
             return 0
     // Exterior lines 5px outside the 12x12 core (beyond the 3px solid outline + 1px AA skirt) must be solid black
     if(!nt_region_solid(I, core_x1 - 5, core_y1 + 2, 1, 8, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 - 5, "y1" = core_y1 + 2, "w" = 1, "h" = 8, "expected_hex" = "#000000")
         return 0
     if(!nt_region_solid(I, core_x1 + 16, core_y1 + 2, 1, 8, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 + 16, "y1" = core_y1 + 2, "w" = 1, "h" = 8, "expected_hex" = "#000000")
         return 0
     if(!nt_region_solid(I, core_x1 + 2, core_y1 - 5, 8, 1, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 + 2, "y1" = core_y1 - 5, "w" = 8, "h" = 1, "expected_hex" = "#000000")
         return 0
     if(!nt_region_solid(I, core_x1 + 2, core_y1 + 16, 8, 1, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 + 2, "y1" = core_y1 + 16, "w" = 8, "h" = 1, "expected_hex" = "#000000")
         return 0
     return 1
 
@@ -440,13 +451,13 @@ var/icon/nt_black_turf_icon
     var/list/c0_err = list()
     var/base_clk_geom = nt_check_core_and_exterior(I0, clk_core_x, clk_core_y, c0_err)
     if(!base_clk_geom)
-        nt_save_render_failure(C, "[case_tag]_base_clk_geom", c0_err["summary"], "clk_core_and_exterior", list("cmp_mode" = "solid", "x1" = clk_core_x, "y1" = clk_core_y, "w" = 12, "h" = 12, "expected_hex" = "#ffffff"))
+        nt_save_render_failure(C, "[case_tag]_base_clk_geom", c0_err["summary"], "clk_core_and_exterior", c0_err["cmp"])
     CHECK_EQ(base_clk_geom, 1)
 
     var/list/s0_err = list()
     var/base_shf_geom = nt_check_core_and_exterior(I0, shf_core_x, shf_core_y, s0_err)
     if(!base_shf_geom)
-        nt_save_render_failure(C, "[case_tag]_base_shf_geom", s0_err["summary"], "shf_core_and_exterior ox=[ox] oy=[oy]", list("cmp_mode" = "solid", "x1" = shf_core_x, "y1" = shf_core_y, "w" = 12, "h" = 12, "expected_hex" = "#ffffff"))
+        nt_save_render_failure(C, "[case_tag]_base_shf_geom", s0_err["summary"], "shf_core_and_exterior ox=[ox] oy=[oy]", s0_err["cmp"])
     CHECK_EQ(base_shf_geom, 1)
 
     var/list/b_clk_st = list()
@@ -512,13 +523,13 @@ var/icon/nt_black_turf_icon
     var/list/mc_err = list()
     var/mid_clk_geom = nt_check_core_and_exterior(Imid, clk_core_x, clk_core_y, mc_err)
     if(!mid_clk_geom)
-        nt_save_render_failure(C, "[case_tag]_mid_clk_geom", mc_err["summary"], "mid_clk_geom", list("cmp_mode" = "solid", "x1" = clk_core_x, "y1" = clk_core_y, "w" = 12, "h" = 12, "expected_hex" = "#ffffff"))
+        nt_save_render_failure(C, "[case_tag]_mid_clk_geom", mc_err["summary"], "mid_clk_geom", mc_err["cmp"])
     CHECK_EQ(mid_clk_geom, 1)
 
     var/list/ms_err = list()
     var/mid_shf_geom = nt_check_core_and_exterior(Imid, shf_core_x, shf_core_y, ms_err)
     if(!mid_shf_geom)
-        nt_save_render_failure(C, "[case_tag]_mid_shf_geom", ms_err["summary"], "mid_shf_geom ox=[ox] oy=[oy]", list("cmp_mode" = "solid", "x1" = shf_core_x, "y1" = shf_core_y, "w" = 12, "h" = 12, "expected_hex" = "#ffffff"))
+        nt_save_render_failure(C, "[case_tag]_mid_shf_geom", ms_err["summary"], "mid_shf_geom ox=[ox] oy=[oy]", ms_err["cmp"])
     CHECK_EQ(mid_shf_geom, 1)
 
     // Narrow discriminator for 516.1666 (subject stuck on blue) vs solid yellow or missing outline

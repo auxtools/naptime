@@ -20,6 +20,7 @@ def _solid_png(w: int, h: int, rgb: tuple[int, int, int]) -> bytes:
 def _scene_png(
     anchor_rgb: tuple[int, int, int] = (255, 0, 255),
     phase_rgb: tuple[int, int, int] | None = (0, 255, 128),
+    dm_pixels: dict[tuple[int, int], tuple[int, int, int]] | None = None,
 ) -> bytes:
     w = h = 160
     rgb = bytearray(w * h * 3)
@@ -32,7 +33,25 @@ def _scene_png(
             for x in range(w - 8, w):
                 idx = (y * w + x) * 3
                 rgb[idx : idx + 3] = bytes(phase_rgb)
+    if dm_pixels:
+        for (dm_x, dm_y), color in dm_pixels.items():
+            u = dm_x - 1
+            v = h - dm_y
+            idx = (v * w + u) * 3
+            rgb[idx : idx + 3] = bytes(color)
     return capture_bridge.encode_png_rgb(w, h, bytes(rgb))
+
+
+def _count_cyan_diff_pixels(png_path: Path) -> int:
+    decoded = capture_bridge.decode_png_rgba(png_path.read_bytes())
+    assert decoded is not None
+    w, h, rgba = decoded
+    count = 0
+    for p in range(w * h):
+        i = p * 4
+        if (rgba[i], rgba[i + 1], rgba[i + 2]) == (0, 255, 255):
+            count += 1
+    return count
 
 
 class CaptureBridgeProtocolTests(unittest.TestCase):
@@ -397,6 +416,151 @@ class CaptureBridgeSaveArtifactTests(unittest.TestCase):
             self.assertEqual(ack_ring["cmp_present"], "1")
             for suffix in ("crop.png", "raw.png", "expected.png", "actual.png", "diff.png", "meta.txt"):
                 self.assertTrue((art_dir / f"ref_ring_{suffix}").is_file(), suffix)
+
+    def test_ring_solid_outside_perimeter_marks_clipped_and_hud_fault_pixels(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            world_dir = root / "world"
+            art_dir = root / "artifacts"
+            world_dir.mkdir()
+
+            cases = [
+                # Clipped left-edge ring around (1,65,32,32): (33,65) is on the outside perimeter
+                ("clipped_ring", (1, 65, 32, 32), (33, 65), (33, 34)),
+                # HUD ring around (66,140,6,6): (72,140) is on the outside perimeter
+                ("hud_ring", (66, 140, 6, 6), (72, 140), (8, 8)),
+            ]
+            for label, (x1, y1, w, h), fault_pt, exp_dim in cases:
+                ctrl_png = _scene_png()
+                fault_png = _scene_png(dm_pixels={fault_pt: (255, 0, 0)})
+                for variant, png in (("control", ctrl_png), ("fault", fault_png)):
+                    history = {
+                        "1": {
+                            "crop_png": png,
+                            "raw_png": png,
+                            "crop_x": 0,
+                            "crop_y": 0,
+                            "win_w": 160,
+                            "win_h": 160,
+                        }
+                    }
+                    req = {
+                        "seq": "2",
+                        "mode": "save_artifact",
+                        "tag": f"{label}_{variant}",
+                        "fail_seq": "1",
+                        "allow_no_frame": "0",
+                        "cmp_mode": "ring_solid",
+                        "x1": str(x1),
+                        "y1": str(y1),
+                        "w": str(w),
+                        "h": str(h),
+                        "expected_hex": "#000000",
+                    }
+                    ack = capture_bridge.handle_save_artifact(req, world_dir, art_dir, history)
+                    self.assertEqual(ack["status"], "ok")
+                    self.assertEqual(ack["cmp_present"], "1")
+
+                ctrl_diff = art_dir / f"{label}_control_diff.png"
+                fault_diff = art_dir / f"{label}_fault_diff.png"
+                ctrl_act = art_dir / f"{label}_control_actual.png"
+                fault_act = art_dir / f"{label}_fault_actual.png"
+                dec = capture_bridge.decode_png_rgba(fault_diff.read_bytes())
+                self.assertIsNotNone(dec)
+                self.assertEqual((dec[0], dec[1]), exp_dim)
+                self.assertNotEqual(ctrl_act.read_bytes(), fault_act.read_bytes())
+                self.assertNotEqual(ctrl_diff.read_bytes(), fault_diff.read_bytes())
+                self.assertEqual(_count_cyan_diff_pixels(ctrl_diff), 0)
+                self.assertEqual(_count_cyan_diff_pixels(fault_diff), 1)
+
+    def test_core_edge_and_exterior_faults_mark_exact_diff_pixels(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            world_dir = root / "world"
+            art_dir = root / "artifacts"
+            world_dir.mkdir()
+
+            # Edge point (42,80) beside core (43,75): valid blue outline vs failing white
+            edge_ctrl = _scene_png(dm_pixels={(42, 80): (0, 0, 255)})
+            edge_fault = _scene_png(dm_pixels={(42, 80): (255, 255, 255)})
+            for variant, png in (("control", edge_ctrl), ("fault", edge_fault)):
+                history = {
+                    "1": {
+                        "crop_png": png,
+                        "raw_png": png,
+                        "crop_x": 0,
+                        "crop_y": 0,
+                        "win_w": 160,
+                        "win_h": 160,
+                    }
+                }
+                req = {
+                    "seq": "2",
+                    "mode": "save_artifact",
+                    "tag": f"edge_{variant}",
+                    "fail_seq": "1",
+                    "allow_no_frame": "0",
+                    "cmp_mode": "not_solid",
+                    "x1": "42",
+                    "y1": "80",
+                    "w": "1",
+                    "h": "1",
+                    "forbidden_hex": "#ffffff",
+                }
+                ack = capture_bridge.handle_save_artifact(req, world_dir, art_dir, history)
+                self.assertEqual(ack["status"], "ok")
+                self.assertEqual(ack["cmp_present"], "1")
+            self.assertNotEqual(
+                (art_dir / "edge_control_actual.png").read_bytes(),
+                (art_dir / "edge_fault_actual.png").read_bytes(),
+            )
+            self.assertNotEqual(
+                (art_dir / "edge_control_diff.png").read_bytes(),
+                (art_dir / "edge_fault_diff.png").read_bytes(),
+            )
+            self.assertEqual(_count_cyan_diff_pixels(art_dir / "edge_control_diff.png"), 0)
+            self.assertEqual(_count_cyan_diff_pixels(art_dir / "edge_fault_diff.png"), 1)
+
+            # Exterior line (38,77,1,8) beside core (43,75): black control vs red fault at (38,77)
+            ext_ctrl = _scene_png()
+            ext_fault = _scene_png(dm_pixels={(38, 77): (255, 0, 0)})
+            for variant, png in (("control", ext_ctrl), ("fault", ext_fault)):
+                history = {
+                    "1": {
+                        "crop_png": png,
+                        "raw_png": png,
+                        "crop_x": 0,
+                        "crop_y": 0,
+                        "win_w": 160,
+                        "win_h": 160,
+                    }
+                }
+                req = {
+                    "seq": "3",
+                    "mode": "save_artifact",
+                    "tag": f"ext_{variant}",
+                    "fail_seq": "1",
+                    "allow_no_frame": "0",
+                    "cmp_mode": "solid",
+                    "x1": "38",
+                    "y1": "77",
+                    "w": "1",
+                    "h": "8",
+                    "expected_hex": "#000000",
+                }
+                ack = capture_bridge.handle_save_artifact(req, world_dir, art_dir, history)
+                self.assertEqual(ack["status"], "ok")
+                self.assertEqual(ack["cmp_present"], "1")
+            self.assertNotEqual(
+                (art_dir / "ext_control_actual.png").read_bytes(),
+                (art_dir / "ext_fault_actual.png").read_bytes(),
+            )
+            self.assertNotEqual(
+                (art_dir / "ext_control_diff.png").read_bytes(),
+                (art_dir / "ext_fault_diff.png").read_bytes(),
+            )
+            self.assertEqual(_count_cyan_diff_pixels(art_dir / "ext_control_diff.png"), 0)
+            self.assertEqual(_count_cyan_diff_pixels(art_dir / "ext_fault_diff.png"), 1)
 
 
 if __name__ == "__main__":
