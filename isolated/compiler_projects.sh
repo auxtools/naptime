@@ -121,7 +121,7 @@ EOF
         return
     fi
     if [[ $status == 255 && ! -s $proj/main.dmb ]] &&
-       match_diagnostics_re_file "$proj/log" main '1 error, 0 warnings' '^main\.dme:2:error: .*undefined type: /nonexistent_type_xyz$'; then
+       match_diagnostics_re_file "$proj/log" main '1 error, 0 warnings' '^main\.dme:2:error: ((x|/datum/d/var/x): (undefined|unknown) (variable )?type(: /?nonexistent_type_xyz)?|(/?nonexistent_type_xyz): (undefined|unknown) type( path)?)$'; then
         record XPASS
         return
     fi
@@ -399,7 +399,7 @@ EOF
     fi
     if [[ $locked_status == 255 ]] && (( locked_dmb_unchanged == 1 )) &&
        ! grep -aFq 'saving main.dmb' "$proj/locked.log" &&
-       match_diagnostics_locked_re_file "$proj/locked.log" main '1 error, 0 warnings' main.rsc '^(skin\.dmf: cannot find file|main\.dme:1:error: ('\''skin\.dmf'\''|"skin\.dmf"|skin\.dmf): (cannot find file|unable to open .*)|main\.dme:1:error: unable to open "skin\.dmf"\.?)$'; then
+       match_diagnostics_locked_re_file "$proj/locked.log" main '1 error, 0 warnings' main.rsc '^(skin\.dmf: cannot find file|main\.dme:1:error: ('\''skin\.dmf'\''|"skin\.dmf"|skin\.dmf): (cannot find file|unable to open file\.?)|main\.dme:1:error: unable to open "skin\.dmf"\.?)$'; then
         record XPASS
         return
     fi

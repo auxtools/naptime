@@ -1298,6 +1298,35 @@ source isolated/diagnostics.sh
                         with self.subTest(fixture=fixture, kind=kind, cat=cat, body=body):
                             self.assertEqual(run_one(fixture, build, rc, write_dmb, summary, mutated), "FAIL")
 
+    def test_project_nonexistent_type_vars_subject_strictness(self):
+        # w6b_nonexistent_type_vars must accept declaration-of-x recovery and reject member-access/cross-fixture subjects
+        cases = [
+            ("main.dme:2:error: x: undefined type: /nonexistent_type_xyz", "XPASS"),
+            ("main.dme:2:error: /datum/d/var/x: undefined type: /nonexistent_type_xyz", "XPASS"),
+            ("main.dme:2:error: /nonexistent_type_xyz: undefined type", "XPASS"),
+            ("main.dme:2:error: o:x: undefined type: /nonexistent_type_xyz", "FAIL"),
+            ("main.dme:2:error: o.x: undefined type: /nonexistent_type_xyz", "FAIL"),
+            ("main.dme:2:error: value: unknown variable type", "FAIL"),
+            ("main.dme:2:error: findtext: expected 2 to 4 arguments (found 1)", "FAIL"),
+            ("main.dme:2:error: unrelated", "FAIL"),
+        ]
+        for diag_line, expected in cases:
+            with self.subTest(diag=diag_line, expected=expected):
+                dm_spec = {
+                    "main.dme": {
+                        "rc": 255,
+                        "out": (
+                            "DM compiler version 516.1693\n"
+                            "loading main.dme\n"
+                            f"{diag_line}\n"
+                            "main.dmb - 1 error, 0 warnings (0:01)\n"
+                        ),
+                    }
+                }
+                _, out, err = self._run_suite("compiler_projects", "compiler/projects/w6b_nonexistent_type_vars", dm_spec)
+                self.assertEqual(err, "")
+                self.assertEqual(self._case_status(out, "compiler/projects/w6b_nonexistent_type_vars"), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
