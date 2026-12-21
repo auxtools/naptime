@@ -960,9 +960,9 @@ def run_dd_and_client(
                 if not failure_reason:
                     if dd_proc.returncode != 0:
                         failure_reason = f"dd.exe exited with code {dd_proc.returncode}"
-                    elif ds_proc is not None and ds_proc.returncode not in (0, None):
+                    elif ds_proc is not None and ds_proc.returncode is not None and ds_proc.returncode < 0:
                         failure_reason = (
-                            f"dreamseeker.exe exited with code {ds_proc.returncode}"
+                            f"dreamseeker.exe terminated by signal {-ds_proc.returncode}"
                         )
         return failure_reason, False
     finally:
