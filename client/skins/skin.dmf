@@ -1,0 +1,59 @@
+macro "macro"
+
+window "default"
+	elem "default"
+		type = MAIN
+		pos = 40,40
+		size = 480x360
+		title = "Naptime Skin"
+		is-default = true
+		is-visible = true
+		can-resize = true
+		can-minimize = true
+		is-maximized = false
+		is-minimized = false
+	elem "map"
+		type = MAP
+		pos = 0,0
+		size = 480x240
+		is-default = true
+	elem "skin_input"
+		type = INPUT
+		pos = 0,240
+		size = 480x30
+		text = "skin-sentinel"
+	elem "btn_json"
+		type = BUTTON
+		pos = 0,270
+		size = 120x30
+		text = "JSON"
+		command = "nt-skin-capture \"[[skin_input.text as json]]\""
+	elem "btn_jsondm"
+		type = BUTTON
+		pos = 120,270
+		size = 120x30
+		text = "JSONDM"
+		command = "nt-skin-capture \"[[skin_input.text as json-dm]]\""
+	elem "skin_label"
+		type = LABEL
+		pos = 240,270
+		size = 240x30
+		text = "label-sentinel"
+		is-visible = true
+
+window "clone_src"
+	elem "clone_src"
+		type = MAIN
+		pos = 80,80
+		size = 240x160
+		title = "Clone Source"
+		is-visible = false
+		can-resize = true
+		can-minimize = true
+		is-maximized = false
+		is-minimized = false
+	elem "clone_label"
+		type = LABEL
+		pos = 0,0
+		size = 240x30
+		text = "clone-sentinel"

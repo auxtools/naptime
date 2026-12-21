@@ -54,17 +54,17 @@ def unused(data, known):
     return sorted(known.keys() - observed)
 
 
-def write(data, summary=None):
+def write(data, summary=None, output=Path("changes.tsv"), client=False):
     rows = list(transitions(data))
-    for case in unused(data, all_failure_rules(Path(__file__).resolve().parents[1])):
+    for case in unused(data, all_failure_rules(Path(__file__).resolve().parents[1], client=client)):
         rows.append(("", case, "", "", "unused rule", "No matching failure in the matrix"))
-    with Path("changes.tsv").open("w", encoding="utf-8", newline="") as stream:
+    with Path(output).open("w", encoding="utf-8", newline="") as stream:
         table = csv.writer(stream, delimiter="\t", lineterminator="\n")
         table.writerow(["platform", "case", "previous", "build", "change", "detail"])
         table.writerows(rows)
     if summary:
         with Path(summary).open("a", encoding="utf-8") as stream:
-            print("### Latest results", file=stream)
+            print("### Latest client results" if client else "### Latest results", file=stream)
             for platform, matrix in data["platforms"].items():
                 version = next((v for v in reversed(data["versions"]) if v not in matrix["missing"]), None)
                 if not version:
@@ -76,4 +76,4 @@ def write(data, summary=None):
             for kind in ("unused rule", "review skip", "lost support"):
                 if reviews[kind]:
                     print(f"- {kind} · {reviews[kind]}", file=stream)
-            print("\nSee `changes.tsv` for observed boundaries and skip reviews.", file=stream)
+            print(f"\nSee `{Path(output).name}` for observed boundaries and skip reviews.", file=stream)

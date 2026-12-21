@@ -1,0 +1,679 @@
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+import zipfile
+
+from ci import audit, matrix, report
+
+
+SAMPLE_SKIN_DME = """\
+#include "../framework/runner.dm"
+#include "../framework/client.dm"
+
+/proc/known_failures(id)
+    if(id == "client/skin/winget/json" && DM_VERSION == 515 && DM_BUILD == 1637)
+        return list("raw expected \\"ok\\" got \\"dup\\"")
+    return null
+
+/proc/nt_client_register()
+    test("client/skin/round_trip", /proc/test_round_trip)
+    test("client/skin/winget", /proc/test_winget_parent)
+    test("client/skin/winget/json", /proc/test_winget_json, 2924046)
+#if DM_VERSION >= 516
+    test("client/skin/future_only", /proc/test_future_only, 2924046)
+#else
+    unsupported("client/skin/future_only", "requires 516", 2924046)
+#endif
+
+/proc/test_round_trip()
+    CHECK_EQ(1, 1)
+
+/proc/test_winget_parent()
+    CHECK_EQ(2, 2)
+
+/proc/test_winget_json()
+    CHECK_EQ("ok", "ok")
+
+/proc/test_future_only()
+    CHECK_EQ(3, 3)
+"""
+
+
+def make_client_log(version, entries, checks=None, result=None, system="MS Windows", extra_lines=()):
+    lines = [f"naptime  DM {version}  DD {version}  {system}"]
+    lines.extend(extra_lines)
+    counts = {k: 0 for k in report.STATES}
+    check_total = 0
+    mismatches = 0
+    exceptions = 0
+    checks_by_case = checks or {}
+    for case_id, status, reason, details in entries:
+        for site, cstate in checks_by_case.get(case_id, ()):
+            lines.append(f"CHECK {case_id} {site} {cstate}")
+            check_total += 1
+            if cstate == "FAIL":
+                mismatches += 1
+            elif cstate == "ERROR":
+                exceptions += 1
+        counts[status] += 1
+        lines.append(f"{status} {case_id}" + (f"  {reason}" if reason else ""))
+        for detail in details:
+            lines.append(f"  {detail}")
+    summary = (
+        "{PASS} passed  {FAIL} failed  {ERROR} errors  {XFAIL} known  "
+        "{XPASS} unexpected passes  {SKIP} skipped  {UNSUPPORTED} unsupported  "
+        "{UNAVAILABLE} unavailable"
+    ).format(**counts)
+    lines.append(summary)
+    if checks is not None:
+        lines.append(f"{check_total} checks  {mismatches} mismatches  {exceptions} exceptions")
+    if result is None:
+        states = {report.STATES[status] for _, status, _, _ in entries}
+        result = report.verdict(states)
+    lines.append(f"RESULT {result}")
+    lines.append("DONE")
+    return "\n".join(lines) + "\n"
+
+
+def setup_fake_client_repo(root: Path, skin_source=SAMPLE_SKIN_DME, reports_extra=()):
+    (root / "client").mkdir(parents=True, exist_ok=True)
+    (root / "report").mkdir(parents=True, exist_ok=True)
+    (root / "client" / "skin.dme").write_text(skin_source, encoding="utf-8")
+    report_lines = ["2924046\twinget as json function has an odd return for strings"]
+    report_lines.extend(reports_extra)
+    (root / "report" / "reports.tsv").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+    (root / "report" / "topics.tsv").write_text("headless/only/case\t#topic\n", encoding="utf-8")
+
+
+class ClientCatalogTests(unittest.TestCase):
+    def test_headless_catalog_invariance(self):
+        headless = report.catalog()
+        self.assertEqual(len(headless), 1516)
+        self.assertFalse(any(case["file"].startswith("client/") for case in headless.values()))
+
+    def test_client_catalog_discovers_and_excludes_interactive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            (root / "client" / "interactive.dme").write_text(
+                '/proc/nt_client_register()\n    test("client/interactive/manual", /proc/manual)\n'
+                "/proc/manual()\n    CHECK_EQ(1, 1)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "browser.dme").write_text(
+                '/proc/nt_client_register()\n'
+                '    unavailable("client/browser/webview", "requires WebView2", 2924046)\n',
+                encoding="utf-8",
+            )
+            cases = report.client_catalog(root)
+            self.assertEqual(
+                set(cases),
+                {
+                    "client/skin/round_trip",
+                    "client/skin/winget",
+                    "client/skin/winget/json",
+                    "client/skin/future_only",
+                    "client/browser/webview",
+                },
+            )
+            self.assertNotIn("client/interactive/manual", cases)
+            self.assertEqual(cases["client/skin/winget/json"]["suite"], "skin")
+            self.assertEqual(cases["client/skin/winget/json"]["bugs"], ["2924046"])
+            self.assertTrue(cases["client/skin/winget/json"]["file"].startswith("client/skin.dme#L"))
+            self.assertTrue(cases["client/skin/winget"].get("exact"))
+            self.assertNotIn("exact", cases["client/skin/winget/json"])
+            self.assertEqual(cases["client/browser/webview"]["suite"], "browser")
+            self.assertEqual(cases["client/browser/webview"]["bugs"], ["2924046"])
+            self.assertEqual(cases["client/browser/webview"]["file"], "client/browser.dme#L2")
+
+    def test_client_catalog_rejects_invalid_registrations_and_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # Missing target proc
+            setup_fake_client_repo(
+                root,
+                '/proc/nt_client_register()\n    test("client/skin/missing", /proc/does_not_exist)\n',
+            )
+            with self.assertRaisesRegex(ValueError, "Missing test target"):
+                report.client_catalog(root)
+
+            # Duplicate test ID
+            setup_fake_client_repo(
+                root,
+                '/proc/nt_client_register()\n'
+                '    test("client/skin/dup", /proc/a)\n'
+                '    test("client/skin/dup", /proc/b)\n'
+                "/proc/a()\n    CHECK_EQ(1, 1)\n"
+                "/proc/b()\n    CHECK_EQ(2, 2)\n",
+            )
+            with self.assertRaisesRegex(ValueError, "Duplicate test"):
+                report.client_catalog(root)
+
+            # Missing report title in reports.tsv
+            setup_fake_client_repo(
+                root,
+                '/proc/nt_client_register()\n'
+                '    test("client/skin/bad_bug", /proc/a, 9999999)\n'
+                "/proc/a()\n    CHECK_EQ(1, 1)\n",
+            )
+            with self.assertRaisesRegex(ValueError, "Missing report titles"):
+                report.client_catalog(root)
+
+            # Unknown topic link in optional client_topics.tsv
+            setup_fake_client_repo(root)
+            (root / "report" / "client_topics.tsv").write_text("client/skin/stale\t#winset\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unknown topic links"):
+                report.client_catalog(root)
+
+            # Registration after directive
+            (root / "report" / "client_topics.tsv").unlink()
+            setup_fake_client_repo(
+                root,
+                '#endif test("client/skin/bad", /proc/a)\n/proc/a()\n    CHECK_EQ(1, 1)\n',
+            )
+            with self.assertRaisesRegex(ValueError, "Registration after a directive"):
+                report.client_catalog(root)
+
+    def test_report_2924046_registered_in_reports_tsv(self):
+        titles = report.lookup("reports.tsv")
+        self.assertIn("2924046", titles)
+        self.assertIn("winget", titles["2924046"])
+
+
+class ClientReportTests(unittest.TestCase):
+    def test_client_logs_assemble_and_cli_validation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            cases = report.client_catalog(root)
+            log_1637 = make_client_log(
+                "515.1637",
+                [
+                    ("client/skin/round_trip", "PASS", "", ()),
+                    ("client/skin/winget", "PASS", "", ()),
+                    ("client/skin/winget/json", "XFAIL", "", ('skin.dme:26  raw expected "ok" got "dup"',)),
+                    ("client/skin/future_only", "UNSUPPORTED", "requires 516", ()),
+                ],
+            )
+            log_1638 = make_client_log(
+                "515.1638",
+                [
+                    ("client/skin/round_trip", "PASS", "", ()),
+                    ("client/skin/winget", "PASS", "", ()),
+                    ("client/skin/winget/json", "PASS", "", ()),
+                    ("client/skin/future_only", "UNAVAILABLE", "missing runtime", ()),
+                ],
+            )
+            p1 = root / "515.1637-skin.log"
+            p2 = root / "515.1638-skin.log"
+            p1.write_text(log_1637, encoding="utf-8")
+            p2.write_text(log_1638, encoding="utf-8")
+
+            out_html = root / "client.html"
+            out_json = root / "client.json"
+            with (
+                patch("ci.report.client_catalog", return_value=cases),
+                patch("ci.report.lookup", return_value={"2924046": "winget as json function has an odd return for strings"}),
+                patch.object(sys, "argv", ["ci.report", "logs", "--client", "--wine", str(p1), str(p2), "-o", str(out_html)]),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(report.main(), 0)
+            with (
+                patch("ci.report.client_catalog", return_value=cases),
+                patch("ci.report.lookup", return_value={"2924046": "winget as json function has an odd return for strings"}),
+                patch.object(sys, "argv", ["ci.report", "logs", "--client", "--wine", str(p1), str(p2), "-o", str(out_json)]),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(report.main(), 0)
+
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(payload["versions"], ["515.1637", "515.1638"])
+            self.assertEqual(list(payload["platforms"]), ["wine"])
+            self.assertIn("2924046", payload["reports"])
+            html_payload = out_html.read_text(encoding="utf-8").split('type="application/json">')[1].split("</script>")[0]
+            self.assertEqual(json.loads(html_payload), payload)
+
+            # Reject --linux in logs --client
+            with (
+                patch.object(sys, "argv", ["ci.report", "logs", "--client", "--linux", str(p1), "-o", str(out_json)]),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as ctx,
+            ):
+                report.main()
+            self.assertEqual(ctx.exception.code, 2)
+
+            # Reject --client-suite without --client
+            with (
+                patch.object(sys, "argv", ["ci.report", "logs", "--client-suite", "skin", "--wine", str(p1), "-o", str(out_json)]),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as ctx,
+            ):
+                report.main()
+            self.assertEqual(ctx.exception.code, 2)
+
+            # Reject --platform linux in run --client
+            with (
+                patch.object(sys, "argv", ["ci.report", "run", "--client", "--platform", "linux", "-o", str(out_json)]),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as ctx,
+            ):
+                report.main()
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_invalid_client_logs_rejected(self):
+        # XFAIL missing details
+        bad_xfail = make_client_log("515.1637", [("client/skin/winget/json", "XFAIL", "", ())])
+        with self.assertRaisesRegex(ValueError, "Missing failure details"):
+            report.parse(bad_xfail, "wine")
+
+        # UNAVAILABLE with unexpected details
+        bad_unavail = make_client_log("515.1637", [("client/skin/winget/json", "UNAVAILABLE", "missing", ("extra detail",))])
+        with self.assertRaisesRegex(ValueError, "Unexpected failure details"):
+            report.parse(bad_unavail, "wine")
+
+        # UNIX log passed as wine
+        unix_log = make_client_log("515.1637", [("client/skin/round_trip", "PASS", "", ())], system="UNIX")
+        with self.assertRaisesRegex(ValueError, "Wrong platform"):
+            report.parse(unix_log, "wine")
+
+        # Unexpected runtime error diagnostic
+        diag_log = make_client_log(
+            "515.1637",
+            [("client/skin/round_trip", "PASS", "", ())],
+            extra_lines=("runtime error: bad client state",),
+        )
+        with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
+            report.parse(diag_log, "wine")
+
+
+class ClientMatrixTests(unittest.TestCase):
+    def test_client_default_and_full_builds(self):
+        default_builds = list(matrix.builds("wine", full=False, client=True))
+        self.assertEqual(default_builds[:4], ["515.1637", "515.1638", "515.1645", "515.1646"])
+        self.assertEqual(default_builds[-1], matrix.VERSIONS[-1])
+        self.assertEqual(len(default_builds), len(set(default_builds)))
+
+        full_builds = list(matrix.builds("wine", full=True, client=True))
+        self.assertGreater(len(full_builds), len(default_builds))
+        self.assertEqual(full_builds[0], "515.1637")
+        self.assertEqual(full_builds[-1], matrix.VERSIONS[-1])
+
+        with self.assertRaisesRegex(ValueError, "only wine"):
+            list(matrix.builds("linux", full=False, client=True))
+
+    def test_combine_client_gates_and_outputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            cases = report.client_catalog(root)
+            builds_list = ["515.1637", "515.1638"]
+
+            def write_logs(entries_by_build):
+                log_dir = root / "results" / "client" / "wine"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                for ver, entries in entries_by_build.items():
+                    (log_dir / f"{ver}-skin.log").write_text(make_client_log(ver, entries), encoding="utf-8")
+
+            ok_1637 = [
+                ("client/skin/round_trip", "PASS", "", ()),
+                ("client/skin/winget", "PASS", "", ()),
+                ("client/skin/winget/json", "XFAIL", "", ('skin.dme:26  raw expected "ok" got "dup"',)),
+                ("client/skin/future_only", "UNSUPPORTED", "requires 516", ()),
+            ]
+            ok_1638 = [
+                ("client/skin/round_trip", "PASS", "", ()),
+                ("client/skin/winget", "PASS", "", ()),
+                ("client/skin/winget/json", "PASS", "", ()),
+                ("client/skin/future_only", "UNSUPPORTED", "requires 516", ()),
+            ]
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                write_logs({"515.1637": ok_1637, "515.1638": ok_1638})
+                with (
+                    patch("ci.report.client_catalog", return_value=cases),
+                    patch("ci.report.lookup", return_value={"2924046": "winget as json function has an odd return for strings"}),
+                    patch("ci.matrix.builds", return_value=iter(builds_list)),
+                ):
+                    self.assertEqual(matrix.combine(full=False, client=True), 0)
+                self.assertTrue((root / "naptime-client.html").is_file())
+                self.assertTrue((root / "naptime-client.json").is_file())
+                self.assertTrue((root / "changes-client.tsv").is_file())
+
+                # Wholly unavailable skin suite must NOT pass green
+                all_unavail = [(cid, "UNAVAILABLE", "missing display", ()) for cid in sorted(cases)]
+                write_logs({"515.1637": all_unavail, "515.1638": ok_1638})
+                with (
+                    patch("ci.report.client_catalog", return_value=cases),
+                    patch("ci.report.lookup", return_value={"2924046": "winget as json function has an odd return for strings"}),
+                    patch("ci.matrix.builds", return_value=iter(builds_list)),
+                    redirect_stdout(io.StringIO()) as out,
+                ):
+                    code = matrix.combine(full=False, client=True)
+                self.assertEqual(code, 1)
+                self.assertIn("wholly unavailable", out.getvalue())
+
+                # Unexpected pass returns neutral (3) so gate flags it
+                xpass_1637 = [
+                    ("client/skin/round_trip", "PASS", "", ()),
+                    ("client/skin/winget", "PASS", "", ()),
+                    ("client/skin/winget/json", "XPASS", "", ()),
+                    ("client/skin/future_only", "UNSUPPORTED", "requires 516", ()),
+                ]
+                write_logs({"515.1637": xpass_1637, "515.1638": ok_1638})
+                with (
+                    patch("ci.report.client_catalog", return_value=cases),
+                    patch("ci.report.lookup", return_value={"2924046": "winget as json function has an odd return for strings"}),
+                    patch("ci.matrix.builds", return_value=iter(builds_list)),
+                ):
+                    self.assertEqual(matrix.combine(full=False, client=True), 3)
+
+                # Missing log returns incomplete (2)
+                (root / "results" / "client" / "wine" / "515.1638-skin.log").unlink()
+                write_logs({"515.1637": ok_1637})
+                with (
+                    patch("ci.report.client_catalog", return_value=cases),
+                    patch("ci.report.lookup", return_value={"2924046": "winget as json function has an odd return for strings"}),
+                    patch("ci.matrix.builds", return_value=iter(builds_list)),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(matrix.combine(full=False, client=True), 2)
+            finally:
+                os.chdir(prev_cwd)
+
+    def test_run_client_invokes_trace_and_rejects_unavailable_skin_and_xpass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected_cases = {"client/skin/round_trip", "client/skin/winget/json"}
+            ok_log = make_client_log(
+                "515.1637",
+                [
+                    ("client/skin/round_trip", "PASS", "", ()),
+                    ("client/skin/winget/json", "XFAIL", "", ('skin.dme:26  raw expected "ok" got "dup"',)),
+                ],
+            )
+            unavail_log = make_client_log(
+                "515.1637",
+                [
+                    ("client/skin/round_trip", "UNAVAILABLE", "missing display", ()),
+                    ("client/skin/winget/json", "UNAVAILABLE", "missing display", ()),
+                ],
+            )
+            xpass_log = make_client_log(
+                "515.1637",
+                [
+                    ("client/skin/round_trip", "PASS", "", ()),
+                    ("client/skin/winget/json", "XPASS", "", ()),
+                ],
+            )
+            seen_cmds = []
+
+            def fake_run(cmd, cwd, capture_output, timeout):
+                seen_cmds.append(cmd)
+                return fake_run.reply
+
+            with patch("ci.matrix.subprocess.run", side_effect=fake_run):
+                fake_run.reply = subprocess.CompletedProcess([], 0, ok_log.encode(), b"")
+                self.assertTrue(matrix.run_client("515.1637", "skin", root, expected_cases))
+                self.assertIn("--client", seen_cmds[-1])
+                self.assertIn("--client-suite", seen_cmds[-1])
+                self.assertIn("--verbose", seen_cmds[-1])
+                self.assertIn("--trace", seen_cmds[-1])
+
+                fake_run.reply = subprocess.CompletedProcess([], 3, unavail_log.encode(), b"")
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertFalse(matrix.run_client("515.1637", "skin", root, expected_cases))
+                self.assertIn("wholly unavailable", out.getvalue())
+
+                fake_run.reply = subprocess.CompletedProcess([], 3, xpass_log.encode(), b"")
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertFalse(matrix.run_client("515.1637", "skin", root, expected_cases))
+                self.assertIn("unexpected pass", out.getvalue())
+
+    def test_extract_d3dx9_from_byond_cab(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            zip_path = root / "516.1693_byond.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("byond/directx/Jun2010_d3dx9_43_x86.cab", b"FAKECAB")
+                zf.writestr("byond/directx/Jun2010_D3DCompiler_43_x86.cab", b"FAKECOMP")
+
+            def fake_cabextract(cmd, check=True):
+                out_dir = Path(cmd[cmd.index("-d") + 1])
+                (out_dir / "d3dx9_43.dll").write_bytes(b"MZ-D3DX9")
+                (out_dir / "D3DCompiler_43.dll").write_bytes(b"MZ-COMP")
+                return subprocess.CompletedProcess(cmd, 0)
+
+            dest = root / "system32"
+            with (
+                patch("ci.matrix.download_archive", return_value=zip_path),
+                patch("ci.matrix.subprocess.run", side_effect=fake_cabextract),
+            ):
+                result = matrix.extract_d3dx9(dest, "516.1693")
+            self.assertEqual(result, dest / "d3dx9_43.dll")
+            self.assertEqual((dest / "d3dx9_43.dll").read_bytes(), b"MZ-D3DX9")
+            self.assertEqual((dest / "d3dcompiler_43.dll").read_bytes(), b"MZ-COMP")
+
+
+class ClientAuditTests(unittest.TestCase):
+    def test_client_audit_passes_with_bare_and_windows_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            cases = report.client_catalog(root)
+            sites, _, _ = audit.read_sources(root, client=True)
+            # Determine exact CHECK_EQ line numbers in SAMPLE_SKIN_DME
+            by_owner = {}
+            for site, owner in sites.items():
+                by_owner.setdefault(owner, []).append(site.split(":", 1)[1])
+
+            log_515 = root / "515.1637-skin.log"
+            log_515.write_text(
+                make_client_log(
+                    "515.1637",
+                    [
+                        ("client/skin/round_trip", "PASS", "", ()),
+                        ("client/skin/winget", "PASS", "", ()),
+                        ("client/skin/winget/json", "XFAIL", "", ('skin.dme:26  raw expected "ok" got "dup"',)),
+                        ("client/skin/future_only", "UNSUPPORTED", "requires 516", ()),
+                    ],
+                    checks={
+                        "client/skin/round_trip": [(f"skin.dme:{by_owner['client/skin/round_trip'][0]}", "PASS")],
+                        "client/skin/winget": [(f"client\\skin.dme:{by_owner['client/skin/winget'][0]}", "PASS")],
+                        "client/skin/winget/json": [(f"skin.dme:{by_owner['client/skin/winget/json'][0]}", "FAIL")],
+                    },
+                ),
+                encoding="utf-8",
+            )
+            log_516 = root / "516.1693-skin.log"
+            log_516.write_text(
+                make_client_log(
+                    "516.1693",
+                    [
+                        ("client/skin/round_trip", "PASS", "", ()),
+                        ("client/skin/winget", "PASS", "", ()),
+                        ("client/skin/winget/json", "PASS", "", ()),
+                        ("client/skin/future_only", "PASS", "", ()),
+                    ],
+                    checks={
+                        "client/skin/round_trip": [(f"skin.dme:{by_owner['client/skin/round_trip'][0]}", "PASS")],
+                        "client/skin/winget": [(f"client\\skin.dme:{by_owner['client/skin/winget'][0]}", "PASS")],
+                        "client/skin/winget/json": [(f"skin.dme:{by_owner['client/skin/winget/json'][0]}", "PASS")],
+                        "client/skin/future_only": [(f"skin.dme:{by_owner['client/skin/future_only'][0]}", "PASS")],
+                    },
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = audit.audit([log_515, log_516], [], False, client=True)
+                self.assertEqual(code, 0, out.getvalue())
+                self.assertIn("4/4 cases  4/4 static assertion sites", out.getvalue())
+
+    def test_client_audit_rejects_bad_traces_and_rules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bad_dme = SAMPLE_SKIN_DME.replace(
+                'if(id == "client/skin/winget/json"',
+                'if(id == "client/skin/unknown_rule"',
+            )
+            setup_fake_client_repo(root, skin_source=bad_dme)
+            cases = report.client_catalog(root)
+            sites, _, _ = audit.read_sources(root, client=True)
+            by_owner = {}
+            for site, owner in sites.items():
+                by_owner.setdefault(owner, []).append(site.split(":", 1)[1])
+
+            # Wrong site attribution + missing future_only execution
+            log_bad = root / "bad.log"
+            log_bad.write_text(
+                make_client_log(
+                    "516.1693",
+                    [
+                        ("client/skin/round_trip", "PASS", "", ()),
+                        ("client/skin/winget", "PASS", "", ()),
+                        ("client/skin/winget/json", "PASS", "", ()),
+                        ("client/skin/future_only", "UNAVAILABLE", "missing", ()),
+                    ],
+                    checks={
+                        # Wrong owner line!
+                        "client/skin/round_trip": [(f"skin.dme:{by_owner['client/skin/winget'][0]}", "PASS")],
+                        "client/skin/winget": [(f"skin.dme:{by_owner['client/skin/winget'][0]}", "PASS")],
+                        "client/skin/winget/json": [(f"skin.dme:{by_owner['client/skin/winget/json'][0]}", "PASS")],
+                    },
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = audit.audit([log_bad], [], False, client=True)
+                self.assertEqual(code, 1)
+                text = out.getvalue()
+                self.assertIn("Unknown failure rule  client/skin/unknown_rule", text)
+                self.assertIn("Wrong site  client/skin/round_trip", text)
+                self.assertIn("Always skipped  client/skin/future_only", text)
+                self.assertIn("Unreached  client/skin.dme:", text)
+
+            # Late check after result line
+            setup_fake_client_repo(root)
+            cases = report.client_catalog(root)
+            late_log = root / "late.log"
+            late_log.write_text(
+                "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                "PASS client/skin/round_trip\n"
+                f"CHECK client/skin/round_trip skin.dme:{by_owner['client/skin/round_trip'][0]} PASS\n"
+                "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                "1 checks  0 mismatches  0 exceptions\n"
+                "RESULT PASS\n"
+                "DONE\n",
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = audit.audit([late_log], [], False, client=True)
+                self.assertEqual(code, 1)
+                self.assertIn("Late check  client/skin/round_trip", out.getvalue())
+
+
+class ClientWorkflowAndCliTests(unittest.TestCase):
+    def test_client_workflow_structure(self):
+        workflow_path = report.ROOT / ".github" / "workflows" / "client.yml"
+        self.assertTrue(workflow_path.is_file())
+        text = workflow_path.read_text(encoding="utf-8")
+        test_yml = (report.ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+
+        # Triggers and path filters
+        self.assertIn("pull_request:", text)
+        for path_filter in (
+            "client/**",
+            "framework/client.dm",
+            "run.sh",
+            "ci/**",
+            "report/**",
+            ".github/workflows/client.yml",
+        ):
+            self.assertIn(path_filter, text)
+        self.assertIn("workflow_dispatch:", text)
+        self.assertIn("full:", text)
+        self.assertIn("suite:", text)
+
+        # Read-only permissions and Ubuntu 24.04 Wine stack
+        self.assertIn("contents: read", text)
+        self.assertIn("persist-credentials: false", text)
+        self.assertIn("runs-on: ubuntu-24.04", text)
+        for pkg in ("wine", "wine32:i386", "xvfb", "xauth", "xdotool", "imagemagick", "cabextract", "osslsigncode"):
+            self.assertIn(pkg, text)
+
+        # Deterministic VC++ runtime + d3dx9_43 extraction + display & artifact wiring
+        self.assertIn("vc_redist.x86.exe", text)
+        self.assertIn("osslsigncode verify", text)
+        self.assertIn("prepare-d3dx9", text)
+        self.assertIn("d3dx9_43.dll", text)
+        self.assertIn("mfc140u.dll", text)
+        self.assertIn("msvcp140.dll", text)
+        self.assertIn("vcruntime140.dll", text)
+        self.assertIn("NAPTIME_CLIENT_USE_EXISTING_DISPLAY=1", text)
+        self.assertIn("NAPTIME_CLIENT_ARTIFACTS:", text)
+        self.assertIn("xvfb-run -a", text)
+        self.assertIn("python3 -m ci.matrix", text)
+        self.assertIn("python3 -m ci.audit", text)
+        self.assertIn("if: always()", text)
+
+        # Every action uses pinned commit SHA matching test.yml (no floating @v tags)
+        uses = re.findall(r"uses:\s*([^\s]+)", text)
+        self.assertTrue(uses)
+        for action in uses:
+            self.assertRegex(action, r"@([0-9a-f]{40})$", f"Unpinned action: {action}")
+            self.assertIn(action, test_yml, f"Action SHA should match test.yml: {action}")
+
+        # Must not reference publish.yml or naptime-site
+        self.assertNotIn("publish.yml", text)
+        self.assertNotIn("naptime-site", text)
+
+    def test_run_sh_client_argument_validation(self):
+        run_sh = report.ROOT / "run.sh"
+        cases = [
+            (["--client-suite", "skin"], "--client-suite requires --client"),
+            (["--client", "--client-suite", "interactive"], "Unknown client suite"),
+            (["--client", "--client-suite", "does_not_exist"], "Unknown client suite"),
+            (["--client", "--suite", "strings"], "Cannot combine --suite with --client"),
+            (["--client", "--seed", "1"], "Only the main suite supports --seed"),
+            (["--interactive"], "Interactive client mode is not yet implemented"),
+            (["--client", "--exact"], "--exact requires --filter"),
+        ]
+        for argv, expected_err in cases:
+            with self.subTest(argv=argv):
+                res = subprocess.run(
+                    ["bash", str(run_sh), *argv],
+                    cwd=report.ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn(expected_err, res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,1025 @@
+#!/usr/bin/env python3
+"""Run a Dream Seeker client suite under Wine and Xvfb."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+REQUIRED_DLLS = (
+    "mfc140u.dll",
+    "msvcp140.dll",
+    "vcruntime140.dll",
+    "d3dx9_43.dll",
+)
+
+CACHEDIR_TAG_CONTENT = (
+    "Signature: 8a477f597d28d172789f06886806bc55\n"
+    "# This file is a directory cache tag created by naptime.\n"
+)
+
+HUB_NOISE_RE = re.compile(
+    r"^The BYOND hub reports that port [0-9]+ is not reachable\.$"
+)
+DIAGNOSTIC_RE = re.compile(r"^(?:BUG:|runtime error:)", re.M)
+SUMMARY_RE = re.compile(
+    r"^([0-9]+ passed .* unavailable|[0-9]+ cases)$", re.M
+)
+PORT_COLLISION_RE = re.compile(
+    r"Unable to open port|Address already in use|Could not bind|port .* in use",
+    re.I,
+)
+
+
+class _SignalAbort(BaseException):
+    def __init__(self, signum):
+        super().__init__(f"interrupted by signal {signum}")
+        self.signum = signum
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Compile and run a naptime client suite under Wine and Xvfb."
+    )
+    parser.add_argument("--suite", required=True, help="Client suite name (client/<suite>.dme)")
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=Path(__file__).resolve().parents[1],
+        help="Path to the naptime repository root",
+    )
+    parser.add_argument(
+        "--bin-dir",
+        type=Path,
+        default=None,
+        help="Path to Windows BYOND bin directory containing dm.exe, dd.exe, dreamseeker.exe",
+    )
+    parser.add_argument("--build", default="", help="Expected BYOND version (e.g. 515.1637)")
+    parser.add_argument("--params", default="", help="Query-style -params string")
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        dest="list_only",
+        help="List cases headlessly without Xvfb or Dream Seeker",
+    )
+    parser.add_argument("--compile-timeout", type=int, default=60)
+    parser.add_argument("--startup-timeout", type=int, default=30)
+    parser.add_argument("--run-timeout", type=int, default=90)
+    parser.add_argument("--client-timeout", type=int, default=45)
+    parser.add_argument("--artifacts-dir", type=Path, default=None)
+    parser.add_argument(
+        "--save-artifacts",
+        choices=("on-failure", "always", "never"),
+        default="on-failure",
+    )
+    return parser.parse_args()
+
+
+def ensure_cachedir_tag(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    tag = directory / "CACHEDIR.TAG"
+    if not tag.exists():
+        tag.write_text(CACHEDIR_TAG_CONTENT, encoding="utf-8")
+
+
+def resolve_local_root(repo_root):
+    dev_env = os.environ.get("NAPTIME_DEV")
+    if dev_env:
+        candidate = Path(dev_env).resolve() / "local"
+        if candidate.is_dir():
+            return candidate
+    for ancestor in repo_root.resolve().parents:
+        candidate = ancestor / "local"
+        if candidate.is_dir() and (ancestor / "CLIENT-PLAN.md").is_file():
+            return candidate
+    parent_local = repo_root.resolve().parent / "local"
+    if parent_local.is_dir():
+        return parent_local
+    return None
+
+
+def resolve_artifacts_dir(explicit, repo_root):
+    if explicit is not None:
+        return explicit.resolve()
+    env_dir = os.environ.get("NAPTIME_CLIENT_ARTIFACTS")
+    if env_dir:
+        return Path(env_dir).resolve()
+    local_root = resolve_local_root(repo_root)
+    if local_root is not None:
+        return local_root / "client-artifacts"
+    return (Path.cwd() / "client-artifacts").resolve()
+
+
+def resolve_scratch_base(repo_root):
+    env_tmp = os.environ.get("NAPTIME_WINE_TMPDIR")
+    if env_tmp:
+        path = Path(env_tmp).resolve()
+        ensure_cachedir_tag(path)
+        return path
+    local_root = resolve_local_root(repo_root)
+    if local_root is not None:
+        path = local_root / "client-scratch"
+        ensure_cachedir_tag(path)
+        return path
+    return None
+
+
+def find_wine():
+    wine = shutil.which("wine")
+    if not wine:
+        raise RuntimeError("wine executable not found on PATH")
+    return wine
+
+
+def find_wineserver(wine_path):
+    sibling = Path(wine_path).with_name("wineserver")
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
+    return shutil.which("wineserver")
+
+
+def byond_exe(bin_dir, name):
+    if bin_dir is not None:
+        candidate = bin_dir / name
+        if not candidate.is_file():
+            raise RuntimeError(f"Missing BYOND binary: {candidate}")
+        return str(candidate)
+    found = shutil.which(name)
+    if found:
+        return found
+    return name
+
+
+def allocate_ephemeral_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def should_use_existing_display():
+    flag = os.environ.get("NAPTIME_CLIENT_USE_EXISTING_DISPLAY")
+    if flag == "0":
+        return False
+    if flag == "1":
+        return bool(os.environ.get("DISPLAY"))
+    if not os.environ.get("DISPLAY"):
+        return False
+    if "xvfb-run" in os.environ.get("XAUTHORITY", ""):
+        return True
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return True
+    return False
+
+
+def base_wine_env(prefix, display=None, dll_overrides=None, clear_xauthority=False):
+    env = dict(os.environ)
+    env["WINEPREFIX"] = str(prefix)
+    env["WINEARCH"] = "win32"
+    env.setdefault("WINEDEBUG", "-all")
+    if dll_overrides is not None:
+        env["WINEDLLOVERRIDES"] = dll_overrides
+    if display is None:
+        env.pop("DISPLAY", None)
+    else:
+        env["DISPLAY"] = display
+    if clear_xauthority:
+        env.pop("XAUTHORITY", None)
+    return env
+
+
+def dll_search_dirs(original_wineprefix):
+    dirs = []
+    env_dirs = os.environ.get("NAPTIME_WINE_DLL_DIR", "")
+    for item in env_dirs.split(os.pathsep):
+        if item:
+            dirs.append(Path(item))
+    home = os.environ.get("HOME")
+    if home:
+        dirs.append(
+            Path(home)
+            / ".local/share/wineprefixes/auxtools-dev/drive_c/windows/system32"
+        )
+    if original_wineprefix:
+        dirs.append(Path(original_wineprefix) / "drive_c/windows/system32")
+    unique = []
+    seen = set()
+    for d in dirs:
+        key = str(d)
+        if key not in seen:
+            seen.add(key)
+            unique.append(d)
+    return unique
+
+
+def find_case_insensitive(directory, filename):
+    exact = directory / filename
+    if exact.is_file():
+        return exact
+    if not directory.is_dir():
+        return None
+    target = filename.lower()
+    try:
+        for entry in directory.iterdir():
+            if entry.name.lower() == target and entry.is_file():
+                return entry
+    except OSError:
+        return None
+    return None
+
+
+def isolate_wine_documents(prefix):
+    """Replace Wine user Documents symlinks with private directories inside prefix."""
+    users_dir = prefix / "drive_c/users"
+    if not users_dir.is_dir():
+        return
+    for user_dir in users_dir.iterdir():
+        if not user_dir.is_dir() or user_dir.is_symlink():
+            continue
+        for doc_name in ("Documents", "My Documents"):
+            doc_path = user_dir / doc_name
+            if doc_path.is_symlink():
+                doc_path.unlink()
+                doc_path.mkdir(parents=True, exist_ok=True)
+            elif not doc_path.exists() and doc_name == "Documents":
+                doc_path.mkdir(parents=True, exist_ok=True)
+
+
+def prepare_wine_prefix(
+    prefix,
+    wine_path,
+    wineserver_path,
+    original_wineprefix,
+    need_client_dlls,
+    display=None,
+    clear_xauthority=False,
+):
+    template = os.environ.get("NAPTIME_WINE_TEMPLATE_PREFIX")
+    if template and (Path(template) / "system.reg").is_file():
+        shutil.copytree(template, prefix, symlinks=True)
+    else:
+        prefix.mkdir(parents=True, exist_ok=True)
+        init_env = base_wine_env(
+            prefix,
+            display=display,
+            dll_overrides="mscoree=d;mshtml=d",
+            clear_xauthority=clear_xauthority,
+        )
+        wineboot = shutil.which("wineboot")
+        cmd = [wineboot, "--init"] if wineboot else [wine_path, "wineboot", "--init"]
+        res = subprocess.run(
+            cmd,
+            env=init_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            timeout=45,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"wineboot --init failed (exit {res.returncode}):\n{res.stdout}")
+        if wineserver_path:
+            subprocess.run([wineserver_path, "-w"], env=init_env, timeout=30, check=False)
+
+    isolate_wine_documents(prefix)
+
+    if not need_client_dlls:
+        return
+
+    system32 = prefix / "drive_c/windows/system32"
+    system32.mkdir(parents=True, exist_ok=True)
+    search_dirs = dll_search_dirs(original_wineprefix)
+    missing = []
+    for dll in REQUIRED_DLLS:
+        if find_case_insensitive(system32, dll) is not None:
+            continue
+        found = None
+        for d in search_dirs:
+            found = find_case_insensitive(d, dll)
+            if found is not None:
+                break
+        if found is None:
+            missing.append(dll)
+        else:
+            shutil.copy2(found, system32 / dll)
+    if missing:
+        searched = ", ".join(str(d) for d in search_dirs) or "(none)"
+        raise RuntimeError(
+            f"Missing required Dream Seeker DLLs: {', '.join(missing)}. "
+            f"Searched: {searched}. Set NAPTIME_WINE_DLL_DIR or NAPTIME_WINE_TEMPLATE_PREFIX."
+        )
+
+
+def start_xvfb(log_path, timeout=15):
+    xvfb = shutil.which("Xvfb")
+    if not xvfb:
+        raise RuntimeError("Xvfb executable not found on PATH")
+    r_fd, w_fd = os.pipe()
+    os.set_inheritable(w_fd, True)
+    log_file = open(log_path, "wb")
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [xvfb, "-displayfd", str(w_fd), "-screen", "0", "1024x768x24", "-nolisten", "tcp"],
+            stdout=log_file,
+            stderr=log_file,
+            pass_fds=(w_fd,),
+        )
+        os.close(w_fd)
+        w_fd = -1
+        buf = b""
+        deadline = time.monotonic() + timeout
+        while b"\n" not in buf:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"Timed out waiting for Xvfb display after {timeout}s")
+            ready, _, _ = select.select([r_fd], [], [], min(0.25, remaining))
+            if ready:
+                chunk = os.read(r_fd, 64)
+                if not chunk:
+                    break
+                buf += chunk
+            elif proc.poll() is not None:
+                break
+        display_text = buf.decode("ascii", errors="replace").strip()
+        if not display_text.isdigit() or proc.poll() is not None:
+            log_file.flush()
+            xvfb_err = Path(log_path).read_text(encoding="utf-8", errors="replace")
+            raise RuntimeError(f"Xvfb failed to start (display={display_text!r}):\n{xvfb_err}")
+        return proc, f":{display_text}", log_file
+    except Exception:
+        if w_fd >= 0:
+            os.close(w_fd)
+        if proc is not None and proc.poll() is None:
+            terminate_process(proc)
+        log_file.close()
+        raise
+    finally:
+        if r_fd >= 0:
+            os.close(r_fd)
+
+
+def terminate_process(proc, grace=5):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            return
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def kill_wineserver(wineserver_path, prefix):
+    if not wineserver_path:
+        return
+    env = base_wine_env(prefix, display=None)
+    try:
+        subprocess.run(
+            [wineserver_path, "-k"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def capture_x11_window(display, output_png):
+    """Attempt a bounded X11 window (or root fallback) capture before teardown."""
+    import_bin = shutil.which("import")
+    if not import_bin or not display:
+        return False
+    env = dict(os.environ, DISPLAY=display)
+    target = "root"
+    xdotool = shutil.which("xdotool")
+    if xdotool:
+        try:
+            res = subprocess.run(
+                [xdotool, "search", "--onlyvisible", "--name", "."],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            wins = [w.strip() for w in res.stdout.splitlines() if w.strip().isdigit()]
+            if wins:
+                target = wins[-1]
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        res = subprocess.run(
+            [import_bin, "-window", target, str(output_png)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0 and output_png.is_file() and output_png.stat().st_size > 0:
+            return True
+        if target != "root":
+            res = subprocess.run(
+                [import_bin, "-window", "root", str(output_png)],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            return res.returncode == 0 and output_png.is_file() and output_png.stat().st_size > 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+def read_ready_port(ready_path):
+    if not ready_path.is_file():
+        return None
+    try:
+        raw = ready_path.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    if "\n" not in raw and "\r" not in raw:
+        return None
+    line = raw.splitlines()[0].strip() if raw.splitlines() else ""
+    if not line.isdigit():
+        raise RuntimeError(f"Invalid port in {ready_path.name}: {line!r}")
+    port = int(line)
+    if not (1 <= port <= 65535):
+        raise RuntimeError(f"Out-of-range port in {ready_path.name}: {port}")
+    return port
+
+
+def normalize_output(raw_text):
+    lines = []
+    for line in raw_text.replace("\r\n", "\n").replace("\r", "\n").splitlines():
+        if HUB_NOISE_RE.match(line):
+            continue
+        lines.append(line)
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def collect_daemon_output(suite_dir, suite, dd_stdout_path):
+    """Collect DD transcript once, including 516.1665 file-backed naptime.log."""
+    self_log = suite_dir / f"{suite}.log"
+    naptime_log = suite_dir / "naptime.log"
+    parent_naptime_log = suite_dir.parent / "naptime.log"
+
+    primary_text = ""
+    if self_log.is_file() and self_log.stat().st_size > 0:
+        primary_text = self_log.read_text(encoding="utf-8-sig", errors="replace")
+    elif dd_stdout_path.is_file() and dd_stdout_path.stat().st_size > 0:
+        primary_text = dd_stdout_path.read_text(encoding="utf-8-sig", errors="replace")
+
+    parts = [primary_text] if primary_text else []
+
+    # Include 516.1665 file-backed naptime.log at most once (only if not already in primary).
+    for extra_log in (naptime_log, parent_naptime_log):
+        if extra_log.is_file() and extra_log.stat().st_size > 0:
+            extra_text = extra_log.read_text(encoding="utf-8-sig", errors="replace")
+            if extra_text and extra_text not in primary_text:
+                parts.append(extra_text)
+            break
+
+    # Also capture any engine diagnostics emitted only to dd.stdout.log when -logself was used.
+    if (
+        self_log.is_file()
+        and self_log.stat().st_size > 0
+        and dd_stdout_path.is_file()
+        and dd_stdout_path.stat().st_size > 0
+    ):
+        stdout_text = dd_stdout_path.read_text(encoding="utf-8-sig", errors="replace")
+        if "naptime  DM " not in primary_text and "naptime  DM " in stdout_text:
+            parts.append(stdout_text)
+        else:
+            extra_diags = [
+                line
+                for line in stdout_text.replace("\r\n", "\n").splitlines()
+                if DIAGNOSTIC_RE.match(line) and line not in primary_text
+            ]
+            if extra_diags:
+                parts.append("\n".join(extra_diags))
+
+    return normalize_output("\n".join(parts))
+
+
+def evaluate_output(output_text, expected_build):
+    expected_header = (
+        f"naptime  DM {expected_build}  DD {expected_build}  "
+        if expected_build
+        else "naptime  DM "
+    )
+    if expected_header not in output_text:
+        return 2, None, "missing naptime header"
+    lines = output_text.splitlines()
+    start_idx = None
+    for i, line in enumerate(lines):
+        if line.startswith("naptime  DM "):
+            start_idx = i
+            break
+    if start_idx is None:
+        return 2, None, "missing naptime header line"
+    trimmed_lines = lines[start_idx:]
+    trimmed = "\n".join(trimmed_lines) + "\n"
+    if DIAGNOSTIC_RE.search(trimmed):
+        return 2, trimmed, "unexpected BUG: or runtime error: diagnostic"
+    summary_matches = SUMMARY_RE.findall(trimmed)
+    if len(summary_matches) != 1:
+        return 2, trimmed, f"expected 1 summary line, found {len(summary_matches)}"
+    if not trimmed_lines or trimmed_lines[-1] != "DONE":
+        return 2, trimmed, "missing DONE marker"
+    if len(trimmed_lines) < 2:
+        return 2, trimmed, "missing RESULT line"
+    result_line = trimmed_lines[-2]
+    if result_line == "RESULT PASS":
+        return 0, trimmed, ""
+    if result_line == "RESULT FAIL":
+        return 1, trimmed, ""
+    if result_line == "RESULT NEUTRAL":
+        return 3, trimmed, ""
+    return 2, trimmed, f"unexpected result line: {result_line}"
+
+
+def extract_selected_case(params, output_text):
+    for part in params.split("&"):
+        if part.startswith("filter=") and len(part) > 7:
+            return part.split("=", 1)[1]
+    last_case = None
+    for line in output_text.splitlines():
+        m = re.match(r"^(?:CHECK|PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)", line)
+        if m:
+            last_case = m.group(1)
+    return last_case
+
+
+def save_failure_artifacts(
+    artifacts_root,
+    suite,
+    build,
+    exit_code,
+    reason,
+    params,
+    output_text,
+    workdir,
+    prefix,
+    extra_files,
+):
+    ensure_cachedir_tag(artifacts_root)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    tag = f"{suite}-{build or 'default'}-{stamp}-{os.getpid()}"
+    dest = artifacts_root / tag
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, src in extra_files.items():
+        if src is not None and Path(src).is_file() and Path(src).stat().st_size > 0:
+            shutil.copy2(src, dest / name)
+
+    shots_dest = dest / "screenshots"
+    shot_sources = []
+    if prefix is not None:
+        shot_sources.extend((prefix / "drive_c/users").glob("*/Documents/BYOND/screenshots/*.png"))
+    if workdir is not None:
+        shot_sources.extend(workdir.rglob("*.png"))
+    copied_shots = []
+    for i, shot in enumerate(shot_sources):
+        if not shot.is_file():
+            continue
+        shots_dest.mkdir(exist_ok=True)
+        out_name = shot.name if not (shots_dest / shot.name).exists() else f"{i}_{shot.name}"
+        shutil.copy2(shot, shots_dest / out_name)
+        copied_shots.append(out_name)
+
+    meta = {
+        "suite": suite,
+        "build": build or None,
+        "exit_code": exit_code,
+        "reason": reason,
+        "params": params,
+        "selected_case": extract_selected_case(params, output_text or ""),
+        "screenshots": copied_shots,
+    }
+    (dest / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return dest
+
+
+def copy_workspace(repo_root, workdir):
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.dmb", "*.rsc")
+    for sub in ("framework", "compat", "client"):
+        src = repo_root / sub
+        if src.is_dir():
+            shutil.copytree(src, workdir / sub, ignore=ignore)
+
+
+def build_params_string(base_params, client_timeout, expected_build, list_only):
+    parts = [p for p in base_params.split("&") if p]
+    keys = {p.split("=", 1)[0] for p in parts}
+    if list_only and "list" not in keys:
+        parts.append("list=1")
+    if not list_only and "client_timeout" not in keys:
+        parts.append(f"client_timeout={client_timeout}")
+    if expected_build and "expect_build" not in keys:
+        parts.append(f"expect_build={expected_build}")
+    return "&".join(parts)
+
+
+def run_dd_and_client(
+    suite,
+    suite_dir,
+    wine_path,
+    dd_exe,
+    ds_exe,
+    headless_env,
+    gui_env,
+    display,
+    full_params,
+    dd_stdout_path,
+    ds_log_path,
+    x11_capture_png,
+    startup_timeout,
+    run_timeout,
+    requested_port,
+):
+    """Run one DD + Dream Seeker attempt. Returns (failure_reason, port_collision)."""
+    dd_proc = None
+    ds_proc = None
+    ready_path = suite_dir / "client-ready.txt"
+    if ready_path.exists():
+        ready_path.unlink()
+
+    dd_cmd = [
+        wine_path,
+        dd_exe,
+        f"{suite}.dmb",
+        str(requested_port),
+        "-close",
+        "-invisible",
+        "-quiet",
+        "-safe",
+        "-ip",
+        "127.0.0.1",
+        "-logself",
+        "-params",
+        full_params,
+    ]
+    failure_reason = ""
+    try:
+        with open(dd_stdout_path, "wb") as dd_out, open(ds_log_path, "wb") as ds_out:
+            dd_proc = subprocess.Popen(
+                dd_cmd,
+                cwd=suite_dir,
+                env=headless_env,
+                stdout=dd_out,
+                stderr=subprocess.STDOUT,
+            )
+
+            # Wait for client-ready.txt OR DD exit.
+            startup_deadline = time.monotonic() + startup_timeout
+            ready_port = None
+            while time.monotonic() < startup_deadline:
+                ready_port = read_ready_port(ready_path)
+                if ready_port is not None:
+                    break
+                if dd_proc.poll() is not None:
+                    # Re-check once after DD exit in case it wrote before exiting.
+                    ready_port = read_ready_port(ready_path)
+                    break
+                time.sleep(0.05)
+
+            if dd_proc.poll() is not None:
+                # DD exited before signaling readiness (e.g. empty selection, error, or port collision).
+                diag = collect_daemon_output(suite_dir, suite, dd_stdout_path)
+                if requested_port != 0 and PORT_COLLISION_RE.search(diag):
+                    return "port bind collision", True
+                return "", False
+
+            if ready_port is None:
+                failure_reason = (
+                    f"dd.exe did not write client-ready.txt within {startup_timeout}s"
+                )
+                terminate_process(dd_proc)
+                return failure_reason, False
+
+            if requested_port != 0 and ready_port != requested_port:
+                failure_reason = (
+                    f"client-ready.txt port {ready_port} does not match requested {requested_port}"
+                )
+                terminate_process(dd_proc)
+                return failure_reason, False
+
+            ds_cmd = [wine_path, ds_exe, f"byond://127.0.0.1:{ready_port}"]
+            ds_proc = subprocess.Popen(
+                ds_cmd,
+                cwd=suite_dir,
+                env=gui_env,
+                stdout=ds_out,
+                stderr=subprocess.STDOUT,
+            )
+            run_deadline = time.monotonic() + run_timeout
+            ds_exited_at = None
+            while time.monotonic() < run_deadline:
+                if dd_proc.poll() is not None:
+                    break
+                if ds_proc.poll() is not None:
+                    if ds_exited_at is None:
+                        ds_exited_at = time.monotonic()
+                    elif time.monotonic() - ds_exited_at >= 5.0:
+                        failure_reason = (
+                            f"dreamseeker.exe exited early (code {ds_proc.returncode}) "
+                            "before dd.exe completed"
+                        )
+                        break
+                time.sleep(0.1)
+
+            if dd_proc.poll() is None:
+                if not failure_reason:
+                    failure_reason = f"client suite timed out after {run_timeout}s"
+                capture_x11_window(display, x11_capture_png)
+                terminate_process(ds_proc)
+                terminate_process(dd_proc)
+            else:
+                if ds_proc is not None and ds_proc.poll() is None:
+                    try:
+                        ds_proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        capture_x11_window(display, x11_capture_png)
+                        terminate_process(ds_proc)
+        return failure_reason, False
+    finally:
+        terminate_process(ds_proc)
+        terminate_process(dd_proc)
+
+
+def main():
+    args = parse_args()
+    if not re.fullmatch(r"[a-z0-9_]+", args.suite):
+        print(f"Invalid client suite name: {args.suite}", file=sys.stderr)
+        return 2
+
+    repo_root = args.repo_root.resolve()
+    bin_dir = args.bin_dir.resolve() if args.bin_dir is not None else None
+    dme_rel = Path("client") / f"{args.suite}.dme"
+    if not (repo_root / dme_rel).is_file():
+        print(f"Unknown client suite: {args.suite} (missing {dme_rel})", file=sys.stderr)
+        return 2
+
+    # Resolve all host paths before any directory changes or temp directories.
+    artifacts_root = resolve_artifacts_dir(args.artifacts_dir, repo_root)
+    scratch_base = resolve_scratch_base(repo_root)
+    original_wineprefix = os.environ.get("WINEPREFIX")
+
+    def _on_signal(signum, _frame):
+        raise _SignalAbort(signum)
+
+    prev_int = signal.signal(signal.SIGINT, _on_signal)
+    prev_term = signal.signal(signal.SIGTERM, _on_signal)
+
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="naptime-client-",
+            dir=str(scratch_base) if scratch_base is not None else None,
+        ) as tmp:
+            tmp_path = Path(tmp)
+            workdir = tmp_path / "work"
+            workdir.mkdir()
+            suite_dir = workdir / "client"
+            prefix = tmp_path / "wineprefix"
+            build_log_path = tmp_path / "build.log"
+            dd_stdout_path = tmp_path / "dd.stdout.log"
+            ds_log_path = tmp_path / "dreamseeker.log"
+            xvfb_log_path = tmp_path / "xvfb.log"
+            output_path = tmp_path / "output.log"
+            x11_capture_png = tmp_path / "x11-teardown.png"
+
+            xvfb_proc = None
+            xvfb_log_file = None
+            wine_path = None
+            wineserver_path = None
+            display = None
+            exit_code = 2
+            failure_reason = ""
+            output_text = ""
+
+            try:
+                wine_path = find_wine()
+                wineserver_path = find_wineserver(wine_path)
+                dm_exe = byond_exe(bin_dir, "dm.exe")
+                dd_exe = byond_exe(bin_dir, "dd.exe")
+                ds_exe = None if args.list_only else byond_exe(bin_dir, "dreamseeker.exe")
+
+                copy_workspace(repo_root, workdir)
+                own_xvfb = False
+                if not args.list_only:
+                    if should_use_existing_display():
+                        display = os.environ["DISPLAY"]
+                    else:
+                        xvfb_proc, display, xvfb_log_file = start_xvfb(xvfb_log_path)
+                        own_xvfb = True
+
+                prepare_wine_prefix(
+                    prefix,
+                    wine_path,
+                    wineserver_path,
+                    original_wineprefix,
+                    need_client_dlls=not args.list_only,
+                    display=display,
+                    clear_xauthority=own_xvfb,
+                )
+
+                default_overrides = os.environ.get(
+                    "NAPTIME_WINE_DLL_OVERRIDES",
+                    "mscoree=d;mshtml=d;d3dx9_43=n,b;mfc140u=n,b;msvcp140=n,b;vcruntime140=n,b",
+                )
+                wine_env = base_wine_env(
+                    prefix,
+                    display=display,
+                    dll_overrides=default_overrides,
+                    clear_xauthority=own_xvfb,
+                )
+
+                # Compile client/<suite>.dme from workdir root.
+                with open(build_log_path, "wb") as bf:
+                    try:
+                        comp = subprocess.run(
+                            [wine_path, dm_exe, str(dme_rel)],
+                            cwd=workdir,
+                            env=wine_env,
+                            stdout=bf,
+                            stderr=subprocess.STDOUT,
+                            timeout=args.compile_timeout,
+                        )
+                    except subprocess.TimeoutExpired:
+                        failure_reason = f"dm.exe timed out after {args.compile_timeout}s"
+                        print(failure_reason, file=sys.stderr)
+                        return 2
+
+                dmb_path = suite_dir / f"{args.suite}.dmb"
+                if comp.returncode != 0 or not dmb_path.is_file() or dmb_path.stat().st_size == 0:
+                    failure_reason = f"dm.exe failed (exit {comp.returncode})"
+                    sys.stderr.write(build_log_path.read_text(encoding="utf-8", errors="replace"))
+                    return 2
+
+                full_params = build_params_string(
+                    args.params, args.client_timeout, args.build, args.list_only
+                )
+
+                if args.list_only:
+                    with open(dd_stdout_path, "wb") as df:
+                        try:
+                            run = subprocess.run(
+                                [
+                                    wine_path,
+                                    dd_exe,
+                                    f"{args.suite}.dmb",
+                                    "-close",
+                                    "-invisible",
+                                    "-quiet",
+                                    "-safe",
+                                    "-ip",
+                                    "127.0.0.1",
+                                    "-logself",
+                                    "-params",
+                                    full_params,
+                                ],
+                                cwd=suite_dir,
+                                env=wine_env,
+                                stdout=df,
+                                stderr=subprocess.STDOUT,
+                                timeout=args.run_timeout,
+                            )
+                        except subprocess.TimeoutExpired:
+                            failure_reason = f"dd.exe --list timed out after {args.run_timeout}s"
+                            print(failure_reason, file=sys.stderr)
+                            return 2
+                    if run.returncode != 0:
+                        failure_reason = f"dd.exe --list exited {run.returncode}"
+                else:
+                    # Reserve an ephemeral loopback port; retry only confirmed bind collisions in fresh scratch.
+                    max_attempts = 3
+                    for attempt in range(max_attempts):
+                        requested_port = allocate_ephemeral_port()
+                        failure_reason, collision = run_dd_and_client(
+                            args.suite,
+                            suite_dir,
+                            wine_path,
+                            dd_exe,
+                            ds_exe,
+                            wine_env,
+                            wine_env,
+                            display,
+                            full_params,
+                            dd_stdout_path,
+                            ds_log_path,
+                            x11_capture_png,
+                            args.startup_timeout,
+                            args.run_timeout,
+                            requested_port,
+                        )
+                        if not collision or attempt + 1 == max_attempts:
+                            break
+                        # Confirmed bind collision: refresh scratch files next to DMB before retry.
+                        for stale in (
+                            suite_dir / "client-ready.txt",
+                            suite_dir / f"{args.suite}.log",
+                            suite_dir / "naptime.log",
+                        ):
+                            if stale.exists():
+                                stale.unlink()
+
+                output_text = collect_daemon_output(suite_dir, args.suite, dd_stdout_path)
+                output_path.write_text(output_text, encoding="utf-8")
+
+                if failure_reason:
+                    exit_code = 2
+                    if output_text.strip():
+                        sys.stderr.write(output_text)
+                    print(failure_reason, file=sys.stderr)
+                else:
+                    exit_code, trimmed_output, eval_err = evaluate_output(
+                        output_text, args.build
+                    )
+                    if eval_err:
+                        failure_reason = eval_err
+                        if output_text.strip():
+                            sys.stderr.write(output_text)
+                        print(f"Invalid client run: {eval_err}", file=sys.stderr)
+                    elif trimmed_output is not None:
+                        sys.stdout.write(trimmed_output)
+                        sys.stdout.flush()
+                return exit_code
+            except _SignalAbort as exc:
+                failure_reason = str(exc)
+                print(f"Client harness aborted: {exc}", file=sys.stderr)
+                return 2
+            except Exception as exc:
+                failure_reason = str(exc)
+                print(f"Client harness error: {exc}", file=sys.stderr)
+                return 2
+            finally:
+                if wineserver_path and prefix.is_dir():
+                    kill_wineserver(wineserver_path, prefix)
+                terminate_process(xvfb_proc)
+                if xvfb_log_file is not None:
+                    xvfb_log_file.close()
+
+                should_save = (
+                    args.save_artifacts == "always"
+                    or (args.save_artifacts == "on-failure" and exit_code != 0)
+                )
+                if should_save:
+                    try:
+                        extra = {
+                            "build.log": build_log_path,
+                            "dd.stdout.log": dd_stdout_path,
+                            "dd.self.log": suite_dir / f"{args.suite}.log",
+                            "naptime.log": suite_dir / "naptime.log",
+                            "output.log": output_path,
+                            "dreamseeker.log": ds_log_path,
+                            "xvfb.log": xvfb_log_path,
+                            "x11-teardown.png": x11_capture_png,
+                        }
+                        saved = save_failure_artifacts(
+                            artifacts_root,
+                            args.suite,
+                            args.build,
+                            exit_code,
+                            failure_reason,
+                            args.params,
+                            output_text,
+                            workdir,
+                            prefix,
+                            extra,
+                        )
+                        print(f"Saved client artifacts to {saved}", file=sys.stderr)
+                    except OSError as exc:
+                        print(f"Failed to save client artifacts: {exc}", file=sys.stderr)
+    finally:
+        signal.signal(signal.SIGINT, prev_int)
+        signal.signal(signal.SIGTERM, prev_term)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

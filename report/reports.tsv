@@ -649,6 +649,7 @@
 2920006	Proc return type unions don't work
 2922387	time2text seconds for timeofday
 2923714	Unidentified Crash
+2924046	winget as json function has an odd return for strings
 2925542	bound_width and bound_height aren't accounted for properly
 2925918	Overriding global proc has no effect
 2926432	Warning ( empty_parent ) triggering incorrectly.
@@ -667,6 +668,7 @@
 2947345	sleep_offline is mucky mucky
 2947411	Null divided by zero is zero in some cases
 2947412	Try-catch statements will break "in" style loops but not C++ style loops
+2949550	When the window would flash on the taskbar nothing happens and the game window changes size
 2950020	Excessively high sleeps in a while overflows into a negative bricks the scheduler.
 2950238	: operator on arrays used in a terniary statement results in a compilation failure
 2950898	step_to no longer allows movement on top of other mobs with density 0

@@ -378,8 +378,12 @@ REPORT_ID = re.compile(r"^\d{5,}$")
 SHELL_CONTROL = {"||", "&&", ";", "|"}
 
 
+def _read_tsv(path):
+    return dict(line.split("\t", 1) for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+
+
 def lookup(name):
-    return dict(line.split("\t", 1) for line in (ASSETS / name).read_text(encoding="utf-8").splitlines())
+    return _read_tsv(ASSETS / name)
 
 
 def registrations(source, path):
@@ -458,7 +462,105 @@ def shell_reports(line, kind, path):
     return ids
 
 
-def catalog():
+def _skip_first_arg(args, path):
+    text = args.lstrip()
+    if not text.startswith(","):
+        raise ValueError(f"Unexpected registration arguments {args!r} in {path}")
+    depth = 0
+    in_string = False
+    escape = False
+    for idx, ch in enumerate(text[1:], 1):
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                return ")"
+            depth -= 1
+        elif ch == "," and depth == 0:
+            return text[idx:]
+    raise ValueError(f"Unclosed registration arguments {args!r} in {path}")
+
+
+def _mark_exact(cases):
+    for name, case in cases.items():
+        parent = name.rpartition("/")[0]
+        while parent:
+            if parent in cases and cases[parent]["suite"] == case["suite"]:
+                cases[parent]["exact"] = True
+            parent = parent.rpartition("/")[0]
+
+
+def client_catalog(root=None):
+    base = ROOT if root is None else Path(root)
+    assets = ASSETS if root is None else base / "report"
+    reports_map = lookup("reports.tsv") if root is None else _read_tsv(assets / "reports.tsv")
+    client_topics_path = assets / "client_topics.tsv"
+    topics = _read_tsv(client_topics_path) if client_topics_path.is_file() else {}
+    cases = {}
+    client_dir = base / "client"
+    if client_dir.is_dir():
+        for path in sorted(client_dir.glob("*.dme")):
+            if path.name == "interactive.dme":
+                continue
+            suite = path.stem
+            source = path.read_text(encoding="utf-8")
+            lines = {line.split("(")[0]: i for i, line in enumerate(source.splitlines(), 1) if line.startswith("/proc/")}
+            rel = path.relative_to(base).as_posix()
+            for name, proc, args in registrations(source, path):
+                if proc not in lines:
+                    raise ValueError(f"Missing test target {proc} for {name} in {path}")
+                if name in cases:
+                    raise ValueError(f"Duplicate test {name}")
+                cases[name] = dict(
+                    id=name,
+                    suite=suite,
+                    file=f"{rel}#L{lines[proc]}",
+                    refs=topics.get(name, "").split(),
+                    bugs=list(dm_reports(args, path)),
+                )
+            for lineno, line in enumerate(source.splitlines(), 1):
+                stripped = line.lstrip()
+                if stripped.startswith("//"):
+                    continue
+                for name, args in re.findall(r'\b(?:skip|unsupported|unavailable)\("([^"]+)"(.*)', line):
+                    bugs = dm_reports(_skip_first_arg(args, path), path)
+                    if name not in cases:
+                        cases[name] = dict(
+                            id=name,
+                            suite=suite,
+                            file=f"{rel}#L{lineno}",
+                            refs=topics.get(name, "").split(),
+                            bugs=list(bugs),
+                        )
+                    elif cases[name]["suite"] != suite:
+                        raise ValueError(f"Duplicate test {name}")
+                    else:
+                        for bug in bugs:
+                            if bug not in cases[name]["bugs"]:
+                                cases[name]["bugs"].append(bug)
+    _mark_exact(cases)
+    stale = topics.keys() - cases.keys()
+    if stale:
+        raise ValueError(f"Unknown topic links: {sorted(stale)}")
+    missing = {n for case in cases.values() for n in case["bugs"]} - reports_map.keys()
+    if missing:
+        raise ValueError(f"Missing report titles: {sorted(missing)}")
+    return cases
+
+
+def catalog(client=False):
+    if client:
+        return client_catalog()
     topics = lookup("topics.tsv")
     cases = {}
 
@@ -495,12 +597,7 @@ def catalog():
                     shell_reports(line, "probe", script))
             elif line.startswith("select_case "):
                 add(line.split()[1], suite, script, shell_reports(line, "select_case", script))
-    for name, case in cases.items():
-        parent = name.rpartition("/")[0]
-        while parent:
-            if parent in cases and cases[parent]["suite"] == case["suite"]:
-                cases[parent]["exact"] = True
-            parent = parent.rpartition("/")[0]
+    _mark_exact(cases)
     stale = topics.keys() - cases.keys()
     if stale:
         raise ValueError(f"Unknown topic links: {sorted(stale)}")
@@ -702,7 +799,10 @@ def build_plan(args):
     if not os.getenv("BYOND_ROOT"):
         raise ValueError("Set BYOND_ROOT")
     root = Path(os.environ["BYOND_ROOT"])
-    binaries = {"linux": "linux/byond/bin/DreamMaker", "wine": "windows/byond/bin/dm.exe"}
+    if getattr(args, "client", False):
+        required = {"wine": ("windows/byond/bin/dm.exe", "windows/byond/bin/dd.exe", "windows/byond/bin/dreamseeker.exe")}
+    else:
+        required = {"linux": ("linux/byond/bin/DreamMaker",), "wine": ("windows/byond/bin/dm.exe",)}
     supported = (ROOT / "builds.txt").read_text().split()
     plan = {platform: [] for platform in args.platform}
     for version in args.build or supported:
@@ -710,7 +810,7 @@ def build_plan(args):
             raise ValueError(f"Unknown build {version}")
         found = False
         for platform in plan:
-            if (root / version / binaries[platform]).is_file():
+            if all((root / version / rel).is_file() for rel in required[platform]):
                 plan[platform].append(version)
                 found = True
         if args.build and not found:
@@ -719,6 +819,29 @@ def build_plan(args):
 
 
 def execute(args, cases):
+    if getattr(args, "client", False):
+        suites = sorted({c["suite"] for c in cases.values()})
+        if not suites:
+            raise ValueError("No automated client suites found")
+        for platform, builds in build_plan(args).items():
+            for build in builds:
+                version = build
+                for suite in suites:
+                    cmd = ["./run.sh", "--client", "--client-suite", suite, "--verbose"]
+                    if build:
+                        cmd.extend(["--build", build])
+                    label = f"{platform} {version or 'default'} {suite}"
+                    print(label, file=sys.stderr, flush=True)
+                    run = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+                    if run.returncode not in (0, 1, 3) and not (run.returncode == 2 and run.stdout.endswith("RESULT ERROR\nDONE\n")):
+                        raise ValueError(f"{label} failed\n{run.stdout}")
+                    if not version:
+                        header = HEADER.match(run.stdout)
+                        if not header:
+                            raise ValueError(f"{label}: Missing version")
+                        version = header[1]
+                    yield platform, label, run.stdout
+        return
     suites = ["main"]
     if args.all_suites:
         suites.extend(sorted({c["suite"] for c in cases.values()} - {"main"}))
@@ -750,14 +873,18 @@ def main():
     parser = argparse.ArgumentParser(description="Build an offline test report.")
     modes = parser.add_subparsers(required=True, dest="mode")
     run = modes.add_parser("run", help="Run tests with run.sh")
-    run.add_argument("--platform", nargs="+", choices=("linux", "wine"), default=["linux"])
+    run.add_argument("--platform", nargs="+", choices=("linux", "wine"), default=None)
     builds = run.add_mutually_exclusive_group()
     builds.add_argument("--build", nargs="+", metavar="VERSION")
     builds.add_argument("--installed", action="store_true", help="Use all installed builds in builds.txt")
     run.add_argument("--all-suites", action="store_true", help="Include isolated suites")
+    run.add_argument("--client", action="store_true", help="Run automated client suites under Wine")
+    run.add_argument("--client-suite", action="append", default=None, metavar="NAME", help="Select automated client suite")
     logs = modes.add_parser("logs", help="Read saved verbose runs")
     for platform in ("linux", "wine", "windows"):
         logs.add_argument("--" + platform, type=Path, nargs="+", default=[], metavar="LOG")
+    logs.add_argument("--client", action="store_true", help="Read saved automated client suite logs")
+    logs.add_argument("--client-suite", action="append", default=None, metavar="NAME", help="Select automated client suite")
     for mode in (run, logs):
         mode.add_argument("-o", "--output", type=Path, default=Path("naptime.html"))
     args = parser.parse_args()
@@ -765,12 +892,33 @@ def main():
         parser.error("Choose an output other than the report template")
     if args.output.suffix not in (".html", ".json"):
         parser.error("Use an .html or .json output file")
+    if args.client_suite and not args.client:
+        parser.error("--client-suite requires --client")
+    if args.mode == "run":
+        if args.client:
+            if args.platform is None:
+                args.platform = ["wine"]
+            elif args.platform != ["wine"]:
+                parser.error("Client mode supports only --platform wine")
+            if args.all_suites:
+                parser.error("Client mode does not support --all-suites")
+        elif args.platform is None:
+            args.platform = ["linux"]
+    elif args.client and (args.linux or args.windows):
+        parser.error("Client mode supports only --wine logs")
     try:
-        cases = catalog()
+        cases = client_catalog() if args.client else catalog()
+        if args.client and args.client_suite:
+            available = {c["suite"] for c in cases.values()}
+            for suite in args.client_suite:
+                if suite not in available:
+                    raise ValueError(f"Unknown client suite {suite}")
+            selected = set(args.client_suite)
+            cases = {k: v for k, v in cases.items() if v["suite"] in selected}
         if args.mode == "run":
-            data, code = assemble(cases, execute(args, cases), args.all_suites, args.platform)
+            data, code = assemble(cases, execute(args, cases), True if args.client else args.all_suites, args.platform)
         else:
-            data, _ = assemble(cases, saved(args))
+            data, _ = assemble(cases, saved(args), requested=("wine",) if args.client else ())
             code = 0
         write_report(data, args.output)
         print(args.output)

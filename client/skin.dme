@@ -1,0 +1,188 @@
+#include "skins/skin.dmf"
+#include "../framework/runner.dm"
+#include "../framework/client.dm"
+
+/world
+	name = "naptime_skin"
+
+var/nt_skin_cap_accept = 0
+var/client/nt_skin_cap_client = null
+var/nt_skin_cap_count = 0
+var/nt_skin_cap_last = null
+
+/mob/verb/nt_skin_capture(raw as command_text)
+	set name = "nt-skin-capture"
+	set hidden = 1
+	if(!nt_skin_cap_accept)
+		return
+	if(!usr || !usr.client || usr.client != nt_skin_cap_client || !nt_client_is_active(usr.client))
+		return
+	nt_skin_cap_count++
+	nt_skin_cap_last = raw
+
+/proc/nt_client_register()
+	test("client/skin/round_trip", /proc/test_client_skin_round_trip)
+	test("client/skin/winget/json", /proc/test_client_skin_winget_json, 2924046)
+	test("client/skin/winget/json_dm", /proc/test_client_skin_winget_json_dm, 2924046)
+	test("client/skin/winset/minimized_maximized", /proc/test_client_skin_winset_minimized_maximized, 2949550)
+
+/proc/nt_client_reset_skin(client/C)
+	nt_skin_cap_accept = 0
+	nt_skin_cap_client = null
+	nt_skin_cap_count = 0
+	nt_skin_cap_last = null
+	if(!nt_client_is_active(C))
+		return 0
+	for(var/win_id in list("clone_copy", "max_ctrl", "max_probe"))
+		if(winexists(C, win_id))
+			winset(C, win_id, "flash=0;parent=none")
+	var/input_txt = winget(C, "skin_input", "text")
+	var/label_txt = winget(C, "skin_label", "text")
+	var/label_vis = winget(C, "skin_label", "is-visible")
+	var/list/win_state = params2list(winget(C, "default", "is-maximized;is-minimized;is-visible;title"))
+	if(!nt_client_is_active(C))
+		return 0
+	return input_txt == "skin-sentinel" \
+		&& label_txt == "label-sentinel" \
+		&& label_vis == "true" \
+		&& win_state["is-maximized"] == "false" \
+		&& win_state["is-minimized"] == "false" \
+		&& win_state["is-visible"] == "true" \
+		&& win_state["title"] == "Naptime Skin"
+
+/proc/known_failures(id)
+	if(id == "client/skin/winget/json" && world.byond_version == 515 && world.byond_build <= 1637)
+		var/expected = "\"\"hello \\\"world\\\" & test\"\""
+		var/actual = "\"\"hello \\\"world\\\" & test\"\"hello \\\"world\\\" & test\"\""
+		return list("nt_skin_cap_last expected [json_encode(expected)] got [json_encode(actual)]")
+	if(id == "client/skin/winset/minimized_maximized" && world.byond_version == 515 && world.byond_build <= 1645)
+		return list(\
+			"st_min\[\"is-maximized\"] expected \"true\" got \"false\"",\
+			"st_after\[\"is-maximized\"] expected \"true\" got \"false\"",\
+			"st_restored\[\"is-maximized\"] expected \"true\" got \"false\"")
+	return null
+
+/proc/nt_skin_trigger_button(client/C, button_id)
+	var/cmd = winget(C, button_id, "command")
+	if(!istext(cmd) || !length(cmd))
+		CRASH("missing command on button [button_id]")
+	nt_skin_cap_count = 0
+	nt_skin_cap_last = null
+	nt_skin_cap_client = C
+	nt_skin_cap_accept = 1
+	winset(C, null, list("command" = cmd))
+	var/ticks = 0
+	while(nt_skin_cap_count < 1 && ticks < 100 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	if(nt_client_is_active(C))
+		winget(C, "skin_input", "text")
+	nt_skin_cap_accept = 0
+	nt_skin_cap_client = null
+	if(nt_skin_cap_count < 1)
+		CRASH("timed out waiting for button [button_id] verb callback")
+	return nt_skin_cap_count
+
+/proc/test_client_skin_round_trip()
+	var/client/C = nt_client
+	var/first = "hello \"world\" & test"
+	winset(C, "skin_input", list("text" = first))
+	var/read_first = winget(C, "skin_input", "text")
+	CHECK_EQ(read_first, first)
+
+	var/second = "second; value = 42 & \"ok\""
+	winset(C, "skin_input", list("text" = second))
+	var/read_second = winget(C, "skin_input", "text")
+	CHECK_EQ(read_second, second)
+
+	winset(C, "skin_label", "is-visible=false")
+	CHECK_EQ(winget(C, "skin_label", "is-visible"), "false")
+	winset(C, "skin_label", "is-visible=true")
+	CHECK_EQ(winget(C, "skin_label", "is-visible"), "true")
+
+	CHECK_EQ(winexists(C, "default"), "MAIN")
+	CHECK_EQ(winexists(C, "nt_missing_ctrl"), "")
+
+	winclone(C, "clone_src", "clone_copy")
+	CHECK_EQ(winexists(C, "clone_copy"), "MAIN")
+	CHECK_EQ(winget(C, "clone_copy.clone_label", "text"), "clone-sentinel")
+	winset(C, "clone_copy", "parent=none")
+	CHECK_EQ(winexists(C, "clone_copy"), "")
+
+	winset(C, null, "reset=true")
+	CHECK_EQ(winget(C, "skin_input", "text"), "skin-sentinel")
+	CHECK_EQ(winget(C, "skin_label", "text"), "label-sentinel")
+
+/proc/test_client_skin_winget_json()
+	var/client/C = nt_client
+	var/sample = "hello \"world\" & test"
+	winset(C, "skin_input", list("text" = sample))
+	CHECK_EQ(winget(C, "skin_input", "text"), sample)
+	var/hits = nt_skin_trigger_button(C, "btn_json")
+	CHECK_EQ(hits, 1)
+	var/expected = "\"\"hello \\\"world\\\" & test\"\""
+	CHECK_EQ(nt_skin_cap_last, expected)
+
+/proc/test_client_skin_winget_json_dm()
+	var/client/C = nt_client
+	var/sample = "hello \"world\" & test"
+	winset(C, "skin_input", list("text" = sample))
+	CHECK_EQ(winget(C, "skin_input", "text"), sample)
+	var/hits = nt_skin_trigger_button(C, "btn_jsondm")
+	CHECK_EQ(hits, 1)
+	var/expected = "\"\\\"hello \\\\\\\"world\\\\\\\" & test\\\"\""
+	CHECK_EQ(nt_skin_cap_last, expected)
+
+/proc/test_client_skin_winset_minimized_maximized()
+	var/client/C = nt_client
+
+	// Use freshly cloned resizable MAIN windows so default stays unmaximized
+	// across resets under window-manager-free Wine Xvfb sessions.
+	winclone(C, "clone_src", "max_ctrl")
+	winset(C, "max_ctrl", "is-visible=true;is-maximized=false;is-minimized=false;title=\"Max Control\"")
+	var/list/ctrl_init = params2list(winget(C, "max_ctrl", "is-maximized;is-minimized;title"))
+	CHECK_EQ(ctrl_init["is-maximized"], "false")
+	CHECK_EQ(ctrl_init["is-minimized"], "false")
+	CHECK_EQ(ctrl_init["title"], "Max Control")
+
+	winset(C, "max_ctrl", "is-maximized=true")
+	var/list/ctrl_max = params2list(winget(C, "max_ctrl", "is-maximized;is-minimized"))
+	CHECK_EQ(ctrl_max["is-maximized"], "true")
+	CHECK_EQ(ctrl_max["is-minimized"], "false")
+
+	winset(C, "max_ctrl", "title=\"Max Control Updated\"")
+	var/list/ctrl_after = params2list(winget(C, "max_ctrl", "is-maximized;is-minimized;title"))
+	CHECK_EQ(ctrl_after["title"], "Max Control Updated")
+	CHECK_EQ(ctrl_after["is-maximized"], "true")
+	CHECK_EQ(ctrl_after["is-minimized"], "false")
+	winset(C, "max_ctrl", "parent=none")
+
+	winclone(C, "clone_src", "max_probe")
+	winset(C, "max_probe", "is-visible=true;is-maximized=false;is-minimized=false;title=\"Max Probe\"")
+	var/list/st_init = params2list(winget(C, "max_probe", "is-maximized;is-minimized;title"))
+	CHECK_EQ(st_init["is-maximized"], "false")
+	CHECK_EQ(st_init["is-minimized"], "false")
+	CHECK_EQ(st_init["title"], "Max Probe")
+
+	winset(C, "max_probe", "is-maximized=true")
+	var/list/st_max = params2list(winget(C, "max_probe", "is-maximized;is-minimized"))
+	CHECK_EQ(st_max["is-maximized"], "true")
+	CHECK_EQ(st_max["is-minimized"], "false")
+
+	winset(C, "max_probe", "is-minimized=true")
+	var/list/st_min = params2list(winget(C, "max_probe", "is-maximized;is-minimized"))
+	CHECK_EQ(st_min["is-minimized"], "true")
+	CHECK_EQ(st_min["is-maximized"], "true")
+
+	winset(C, "max_probe", "flash=-1;title=\"Minimized Updated\"")
+	var/list/st_after = params2list(winget(C, "max_probe", "is-maximized;is-minimized;title"))
+	CHECK_EQ(st_after["title"], "Minimized Updated")
+	CHECK_EQ(st_after["is-minimized"], "true")
+	CHECK_EQ(st_after["is-maximized"], "true")
+
+	winset(C, "max_probe", "is-minimized=false")
+	var/list/st_restored = params2list(winget(C, "max_probe", "is-maximized;is-minimized"))
+	CHECK_EQ(st_restored["is-minimized"], "false")
+	CHECK_EQ(st_restored["is-maximized"], "true")
+
+	winset(C, "max_probe", "flash=0;parent=none")
