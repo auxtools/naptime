@@ -23,9 +23,24 @@ def verify(source, report):
         if comparison["status"] != "ahead":
             raise ValueError("Run is outside main history")
     jobs = api(f"actions/runs/{source}/jobs?per_page=100")["jobs"]
+    test_job_re = re.compile(r"test \((linux|wine|windows), (\d+)\)")
+    test_jobs = {}
+    for job in jobs:
+        match = test_job_re.fullmatch(job["name"])
+        if match:
+            test_jobs[(match[1], int(match[2]))] = job["conclusion"]
     passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
-    required = {f"test ({platform}, {part})" for platform in ("linux", "wine", "windows") for part in range(4)}
-    if not (required | {"report"}) <= passed:
+    if not test_jobs or any(status != "success" for status in test_jobs.values()):
+        raise ValueError("Incomplete matrix")
+    seen_parts = {part for _, part in test_jobs}
+    if run["head_sha"] == os.environ["GITHUB_SHA"]:
+        part_count = 6
+    else:
+        part_count = max(seen_parts) + 1
+        if part_count not in (4, 6):
+            raise ValueError("Incomplete matrix")
+    required = {f"test ({platform}, {part})" for platform in ("linux", "wine", "windows") for part in range(part_count)}
+    if seen_parts != set(range(part_count)) or not (required | {"report"}) <= passed:
         raise ValueError("Incomplete matrix")
     marker = '<script id="results" type="application/json">'
     data = json.loads(report.split(marker, 1)[1].split("</script>", 1)[0])

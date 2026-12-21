@@ -261,10 +261,10 @@ probe() {
             fi ;;
         w6a_xml_list_override)
             if [[ $status == 0 && ! -s $1.dmb ]]; then
-                result=$("${PYTHON:-python3}" - log "$1" <<'PY'
+                result=$("${PYTHON:-python3}" - log "$1" "$version" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read().replace("\r\n", "\n").replace("\r", "\n")
-fixture = sys.argv[2]
+fixture, want_ver = sys.argv[2], sys.argv[3]
 if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
     print("FAIL"); sys.exit(0)
 xml_start = text.find("<?xml")
@@ -272,10 +272,19 @@ dm_start = text.find("<dm>")
 if dm_start < 0:
     print("FAIL"); sys.exit(0)
 head_end = xml_start if (0 <= xml_start < dm_start) else dm_start
-head_re = re.compile(rf"(DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:\n]*{re.escape(fixture)}\.dme)")
+banner_re = re.compile(r"DM compiler version ([0-9]+(?:\.[0-9]+)+)")
+load_re = re.compile(rf"loading (?:(?:[A-Za-z]:)?[^:\n]*[/\\])?{re.escape(fixture)}\.dme")
+banners = 0
 for line in text[:head_end].splitlines():
     s = line.strip()
-    if s and not head_re.fullmatch(s):
+    if not s:
+        continue
+    m = banner_re.fullmatch(s)
+    if m:
+        banners += 1
+        if banners > 1 or (want_ver and m.group(1) != want_ver):
+            print("FAIL"); sys.exit(0)
+    elif not load_re.fullmatch(s):
         print("FAIL"); sys.exit(0)
 if 0 <= xml_start < dm_start:
     decl_end = text.find("?>", xml_start)
@@ -358,10 +367,10 @@ PY
             fi ;;
         w6a_xml_const_expr)
             if [[ $status == 0 && ! -s $1.dmb ]]; then
-                result=$("${PYTHON:-python3}" - log "$1" <<'PY'
+                result=$("${PYTHON:-python3}" - log "$1" "$version" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read().replace("\r\n", "\n").replace("\r", "\n")
-fixture = sys.argv[2]
+fixture, want_ver = sys.argv[2], sys.argv[3]
 if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
     print("FAIL"); sys.exit(0)
 xml_start = text.find("<?xml")
@@ -369,10 +378,19 @@ dm_start = text.find("<dm>")
 if dm_start < 0:
     print("FAIL"); sys.exit(0)
 head_end = xml_start if (0 <= xml_start < dm_start) else dm_start
-head_re = re.compile(rf"(DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:\n]*{re.escape(fixture)}\.dme)")
+banner_re = re.compile(r"DM compiler version ([0-9]+(?:\.[0-9]+)+)")
+load_re = re.compile(rf"loading (?:(?:[A-Za-z]:)?[^:\n]*[/\\])?{re.escape(fixture)}\.dme")
+banners = 0
 for line in text[:head_end].splitlines():
     s = line.strip()
-    if s and not head_re.fullmatch(s):
+    if not s:
+        continue
+    m = banner_re.fullmatch(s)
+    if m:
+        banners += 1
+        if banners > 1 or (want_ver and m.group(1) != want_ver):
+            print("FAIL"); sys.exit(0)
+    elif not load_re.fullmatch(s):
         print("FAIL"); sys.exit(0)
 if 0 <= xml_start < dm_start:
     decl_end = text.find("?>", xml_start)
@@ -407,10 +425,10 @@ PY
             fi ;;
         w6a_xml_image_sub_global)
             if [[ $status == 0 && ! -s $1.dmb ]]; then
-                result=$("${PYTHON:-python3}" - log "$1" <<'PY'
+                result=$("${PYTHON:-python3}" - log "$1" "$version" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read().replace("\r\n", "\n").replace("\r", "\n")
-fixture = sys.argv[2]
+fixture, want_ver = sys.argv[2], sys.argv[3]
 if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
     print("FAIL"); sys.exit(0)
 xml_start = text.find("<?xml")
@@ -418,10 +436,19 @@ dm_start = text.find("<dm>")
 if dm_start < 0:
     print("FAIL"); sys.exit(0)
 head_end = xml_start if (0 <= xml_start < dm_start) else dm_start
-head_re = re.compile(rf"(DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:\n]*{re.escape(fixture)}\.dme)")
+banner_re = re.compile(r"DM compiler version ([0-9]+(?:\.[0-9]+)+)")
+load_re = re.compile(rf"loading (?:(?:[A-Za-z]:)?[^:\n]*[/\\])?{re.escape(fixture)}\.dme")
+banners = 0
 for line in text[:head_end].splitlines():
     s = line.strip()
-    if s and not head_re.fullmatch(s):
+    if not s:
+        continue
+    m = banner_re.fullmatch(s)
+    if m:
+        banners += 1
+        if banners > 1 or (want_ver and m.group(1) != want_ver):
+            print("FAIL"); sys.exit(0)
+    elif not load_re.fullmatch(s):
         print("FAIL"); sys.exit(0)
 if 0 <= xml_start < dm_start:
     decl_end = text.find("?>", xml_start)
@@ -472,15 +499,15 @@ PY
                 local want_path="$PWD/w6a_full_paths_sub/bad_indent.dm"
                 if [[ $platform == windows ]]; then
                     if (( ${#launcher[@]} == 0 )) && command -v cygpath >/dev/null 2>&1; then
-                        want_path=$(cygpath -w "$want_path")
+                        want_path=$(cygpath -w -l "$want_path" 2>/dev/null || cygpath -w "$want_path")
                     elif (( ${#launcher[@]} > 0 )) && command -v winepath >/dev/null 2>&1; then
                         want_path=$(winepath -w "$want_path")
                     fi
                 fi
-                result=$("${PYTHON:-python3}" - log "$want_path" "$platform" "$1" <<'PY'
+                result=$("${PYTHON:-python3}" - log "$want_path" "$platform" "$1" "$version" <<'PY'
 import os, re, sys
 lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
-want_raw, plat, fixture = sys.argv[2], sys.argv[3], sys.argv[4]
+want_raw, plat, fixture, want_ver = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 if any(l.startswith(("BUG:", "runtime error:")) for l in lines):
     print("FAIL"); sys.exit(0)
 summaries = [l for l in lines if re.search(r"(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)", l)]
@@ -489,12 +516,30 @@ if len(summaries) != 1 or not re.fullmatch(rf"{re.escape(fixture)}\.dmb - 2 erro
 diags = [l for l in lines if re.match(r"^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:|: cannot find file$|unable to open ", l)]
 if len(diags) != 2:
     print("FAIL"); sys.exit(0)
-allowed_re = re.compile(
-    rf"^(?:[ \t]*|DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:]*\.(?:dme|mdme|dm|dmm|dmf|dms|rsc)|saving {re.escape(fixture)}\.dmb|Total time: [0-9]+:[0-9]{{2}}(?::[0-9]{{2}})?|{re.escape(fixture)}\.dmb - 2 errors, 0 warnings \([^()]*[0-9]:[0-9][^()]*\))$"
-)
+banner_re = re.compile(r"^DM compiler version ([0-9]+(?:\.[0-9]+)+)$")
+load_re = re.compile(rf"^loading (?:(?:[A-Za-z]:)?[^:\n]*[/\\])?(?:{re.escape(fixture)}\.dme|bad_indent\.dm)$")
+time_re = re.compile(r"^Total time: [0-9]+:[0-9]{2}(?::[0-9]{2})?$")
+summary_re = re.compile(rf"^{re.escape(fixture)}\.dmb - 2 errors, 0 warnings \([^()]*[0-9]:[0-9][^()]*\)$")
 diag_set = set(diags)
+banners = 0
+times = 0
 for l in lines:
-    if l not in diag_set and not allowed_re.fullmatch(l):
+    if l in diag_set or not l.strip():
+        continue
+    m = banner_re.fullmatch(l)
+    if m:
+        banners += 1
+        if banners > 1 or (want_ver and m.group(1) != want_ver):
+            print("FAIL"); sys.exit(0)
+    elif load_re.fullmatch(l):
+        continue
+    elif time_re.fullmatch(l):
+        times += 1
+        if times > 1:
+            print("FAIL"); sys.exit(0)
+    elif summary_re.fullmatch(l):
+        continue
+    else:
         print("FAIL"); sys.exit(0)
 def norm_path(p):
     p = p.replace("\\", "/")
@@ -507,8 +552,9 @@ def norm_path(p):
     if plat == "windows":
         p = p.lower()
     return p
-want = norm_path(want_raw)
-want_has_drive = bool(re.match(r"^[a-zA-Z]:/", want))
+want_real = os.path.realpath(want_raw) if os.path.exists(want_raw) else want_raw
+want_candidates = {norm_path(want_raw), norm_path(want_real)}
+want_has_drive = any(bool(re.match(r"^[a-zA-Z]:/", w)) for w in want_candidates)
 seen = []
 for d in diags:
     m = re.fullmatch(r"^(.+):([34]):error: inconsistent indentation$", d)
@@ -518,14 +564,26 @@ for d in diags:
     is_abs = found_raw.startswith("/") or bool(re.match(r"^[a-zA-Z]:[\\/]", found_raw))
     if not is_abs:
         print("FAIL"); sys.exit(0)
-    found = norm_path(found_raw)
-    if want_has_drive:
-        if found != want:
-            print("FAIL"); sys.exit(0)
-    elif plat == "windows" and re.match(r"^[a-zA-Z]:/", found):
-        if found[2:] != want:
-            print("FAIL"); sys.exit(0)
-    elif found != want:
+    found_norm = norm_path(found_raw)
+    if found_norm.rsplit("/", 1)[-1] != "bad_indent.dm":
+        print("FAIL"); sys.exit(0)
+    found_real = os.path.realpath(found_raw) if os.path.exists(found_raw) else found_raw
+    found_candidates = {found_norm, norm_path(found_real)}
+    matched = False
+    if os.path.exists(found_raw) and os.path.exists(want_raw):
+        try:
+            matched = os.path.samefile(found_raw, want_raw)
+        except OSError:
+            matched = False
+    if not matched:
+        if want_has_drive:
+            matched = bool(found_candidates & want_candidates)
+        elif plat == "windows":
+            found_stripped = {f[2:] if re.match(r"^[a-zA-Z]:/", f) else f for f in found_candidates}
+            matched = bool(found_stripped & want_candidates)
+        else:
+            matched = bool(found_candidates & want_candidates)
+    if not matched:
         print("FAIL"); sys.exit(0)
     seen.append(lineno)
 print("PASS" if sorted(seen) == ["3", "4"] else "FAIL")
@@ -536,15 +594,15 @@ PY
             if [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics "$1" '1 error, 0 warnings' "$1.dme:$expected"; then result=PASS; fi ;;
         w6a_goto_typepath)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: "; then result=XPASS; fi ;;
+            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(/datum|goto|label|type)"; then result=XPASS; fi ;;
         w6a_lentext_zero_args|w6a_lentext_two_args)
             if [[ $status == 0 && -s $1.dmb ]] &&
                match_diagnostics "$1" '0 errors, 1 warning' "$1.dme:2:warning (new_name): lentext: lentext is being phased out; replace with length"; then
                 result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && {
-                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*lentext" ||
+                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*lentext.*(expected|argument|parameter|found|too (few|many)|wrong number)" ||
                 match_diagnostics_re "$1" '1 error, 1 warning' \
-                    "^$1\\.dme:2:error: .*lentext" \
+                    "^$1\\.dme:2:error: .*lentext.*(expected|argument|parameter|found|too (few|many)|wrong number)" \
                     "^$1\\.dme:2:warning \\(new_name\\): lentext: lentext is being phased out; replace with length$"
             }; then
                 result=XPASS
@@ -554,11 +612,13 @@ PY
         w6a_var_repeated_const_path)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '2 errors, 0 warnings' "^$1\\.dme:1:error: " "^$1\\.dme:2:error: "; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '2 errors, 0 warnings' \
+                   "^$1\\.dme:1:error: .*(var|const|bad variable|duplicate|modifier)" \
+                   "^$1\\.dme:2:error: .*(var|const|bad variable|duplicate|modifier)"; then result=XPASS; fi ;;
         w6a_embedded_line_comment)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:[23]:error: "; then result=XPASS; fi ;;
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:[23]:error: .*(embed|comment|unterminated|expected|\\]|//|end of file)"; then result=XPASS; fi ;;
         w6a_embedded_line_comment_assign)
             if [[ $status == 255 && ! -s $1.dmb ]] &&
                match_diagnostics "$1" '2 errors, 0 warnings' \
@@ -566,14 +626,54 @@ PY
                    "$1.dme:2:error: location of top-most unmatched {"; then
                 result=PASS
             fi ;;
-        w6a_empty_interp|w6a_param_leading_slash_var|w6b_var_parens_bare|w6b_dup_param_default|w6b_repeated_var_const|w6b_nonexistent_type_decl|w6c_nameless_verb_alone|w6c_nameless_verb_after_named)
+        w6a_empty_interp)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:${expected%:}: "; then result=XPASS; fi ;;
-        w6a_set_indented_mid_proc|w6a_set_late_unindented)
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(embed|empty|expression|\\[\\]|expected|\\])"; then result=XPASS; fi ;;
+        w6a_param_leading_slash_var)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(/var|var/x|argument|param|bad arg)"; then result=XPASS; fi ;;
+        w6b_var_parens_bare)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(bad argument|(^|[^[:alnum:]_])(test|var)([^[:alnum:]_]|$)|paren|\\(|\\)|missing =)"; then result=XPASS; fi ;;
+        w6b_dup_param_default)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(duplicate|redef|already|previous|(^|[^[:alnum:]_])a:)"; then result=XPASS; fi ;;
+        w6b_repeated_var_const)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(var|const|foo|bad variable|duplicate|modifier)"; then result=XPASS; fi ;;
+        w6b_nonexistent_type_decl)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*(nonexistent_type_xyz|undefined type|unknown.*type)"; then result=XPASS; fi ;;
+        w6c_nameless_verb_alone)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(verb|nameless|unnamed|missing name|empty.*name|bad (proc|verb|arg)|invalid (proc|verb))"; then result=XPASS; fi ;;
+        w6c_nameless_verb_after_named)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 255 && ! -s $1.dmb ]] &&
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:3:error: .*(verb|nameless|unnamed|missing name|empty.*name|bad (proc|verb|arg)|invalid (proc|verb))"; then result=XPASS; fi ;;
+        w6a_set_indented_mid_proc)
             if [[ $status == 0 && -s $1.dmb ]]; then
                 if match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-                elif match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:[0-9]+:warning( \\([^)]*\\))?: .*(set|setting)"; then result=XPASS; fi
+                elif ! grep -aFq 'warning (unused_var):' log && {
+                    match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:(4|9|14):warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)" ||
+                    match_diagnostics_re "$1" '0 errors, 3 warnings' \
+                        "^$1\\.dme:4:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)" \
+                        "^$1\\.dme:9:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)" \
+                        "^$1\\.dme:14:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)"
+                }; then result=XPASS; fi
+            fi ;;
+        w6a_set_late_unindented)
+            if [[ $status == 0 && -s $1.dmb ]]; then
+                if match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+                elif ! grep -aFq 'warning (unused_var):' log &&
+                   match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:3:warning( \\([^)]*\\))?: .*(^|[^[:alnum:]_])(set|setting)([^[:alnum:]_]|$)"; then result=XPASS; fi
             fi ;;
         w6a_macro_direct_directive|w6a_macro_wrap_directive)
             if [[ $status == 255 && ! -s $1.dmb ]] &&
@@ -591,9 +691,9 @@ PY
         w6a_abs_label_proc_style)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 1 warning' "$1.dme:$expected"; then result=XFAIL
             elif [[ $status == 255 && ! -s $1.dmb ]] && {
-                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: " ||
+                match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: .*(label|(^|[^[:alnum:]_])sub([^[:alnum:]_]|$)|proc|definition|not allowed)" ||
                 match_diagnostics_re "$1" '1 error, 1 warning' \
-                    "^$1\\.dme:4:error: " \
+                    "^$1\\.dme:4:error: .*(label|(^|[^[:alnum:]_])sub([^[:alnum:]_]|$)|proc|definition|not allowed)" \
                     "^$1\\.dme:2:warning \\(unused_var\\): v: variable defined but not used$"
             }; then result=XPASS; fi ;;
         w6a_div_literal_null_interp)
@@ -621,7 +721,7 @@ PY
             fi ;;
         w6c_nameless_verb)
             if [[ $status == 255 && ! -s $1.dmb ]] &&
-               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: "; then result=XPASS
+               match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:1:error: .*(verb|nameless|unnamed|missing name|empty.*name|bad (proc|verb|arg)|invalid (proc|verb))"; then result=XPASS
             elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 1 warning' "$1.dme:$expected"; then
                 result=XFAIL
             fi ;;
@@ -683,14 +783,18 @@ PY
             if [[ $status == 1 ]] && grep -Fq "$expected" log; then result=PASS; fi ;;
         style|page|css_unit)
             if [[ ( $status == 255 || $status == 1 ) && ! -s $1.dmb ]] && grep -aFq "$expected" log; then result=PASS; fi ;;
-        w6b_empty_if|w6b_empty_while)
+        w6b_empty_if)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:2:warning \\(no_effect\\):"; then result=XPASS
-            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: "; then result=XPASS; fi ;;
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:2:warning \\(no_effect\\): if: .*no effect"; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*((^|[^[:alnum:]_])if([^[:alnum:]_]|$)|empty|statement|expected|indent)"; then result=XPASS; fi ;;
+        w6b_empty_while)
+            if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:2:warning \\(no_effect\\): while: .*no effect"; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:2:error: .*((^|[^[:alnum:]_])while([^[:alnum:]_]|$)|empty|statement|expected|indent)"; then result=XPASS; fi ;;
         w6b_empty_else)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XFAIL
-            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:4:warning \\((empty_else|no_effect)\\):"; then result=XPASS
-            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: "; then result=XPASS; fi ;;
+            elif [[ $status == 0 && -s $1.dmb ]] && match_diagnostics_re "$1" '0 errors, 1 warning' "^$1\\.dme:4:warning \\((empty_else|no_effect)\\): else: .*(empty|no effect)"; then result=XPASS
+            elif [[ $status == 255 && ! -s $1.dmb ]] && match_diagnostics_re "$1" '1 error, 0 warnings' "^$1\\.dme:4:error: .*((^|[^[:alnum:]_])else([^[:alnum:]_]|$)|empty|statement|expected|indent)"; then result=XPASS; fi ;;
         w6b_define_type_space)
             if [[ $status == 0 && -s $1.dmb ]] && match_diagnostics "$1" '0 errors, 0 warnings'; then result=XPASS
             elif [[ $status == 255 && ! -s $1.dmb ]] &&

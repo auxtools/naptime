@@ -76,7 +76,7 @@ EOF
         return
     fi
     if [[ $status == 255 && ! -s $proj/main.dmb ]] &&
-       match_diagnostics_file "$proj/log" main '1 error, 0 warnings' \
+       ALLOW_COMMENT_NOTE=2 match_diagnostics_file "$proj/log" main '1 error, 0 warnings' \
            'main.dme:6:error: end of file reached inside of comment'; then
         record XFAIL "main.dme:6:error: end of file reached inside of comment"
         return
@@ -238,7 +238,7 @@ EOF
     locked_status=$(cat "$proj/rc" 2>/dev/null || echo 2)
     cp "$proj/log" "$proj/locked.log"
     local locked_dmb_unchanged=0
-    if [[ ! -s $proj/main.dmb ]] || cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
+    if [[ -s $proj/main.dmb ]] && cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
         locked_dmb_unchanged=1
     fi
     touch "$proj/finished"
@@ -360,10 +360,12 @@ EOF
     locked_status=$(cat "$proj/rc" 2>/dev/null || echo 2)
     cp "$proj/log" "$proj/locked.log"
     local locked_dmb_changed=0 locked_dmb_unchanged=0
-    if [[ -s $proj/main.dmb ]] && ! cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
-        locked_dmb_changed=1
-    elif [[ ! -s $proj/main.dmb ]] || cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
-        locked_dmb_unchanged=1
+    if [[ -s $proj/main.dmb ]]; then
+        if cmp -s "$proj/init.dmb" "$proj/main.dmb"; then
+            locked_dmb_unchanged=1
+        else
+            locked_dmb_changed=1
+        fi
     fi
     touch "$proj/finished"
     local drc=0
@@ -397,7 +399,7 @@ EOF
     fi
     if [[ $locked_status == 255 ]] && (( locked_dmb_unchanged == 1 )) &&
        ! grep -aFq 'saving main.dmb' "$proj/locked.log" &&
-       match_diagnostics_locked_re_file "$proj/locked.log" main '1 error, 0 warnings' main.rsc '^(skin\.dmf: cannot find file|main\.dme:1:error:.*skin\.dmf.*)$'; then
+       match_diagnostics_locked_re_file "$proj/locked.log" main '1 error, 0 warnings' main.rsc '^(skin\.dmf: cannot find file|main\.dme:1:error: ('\''skin\.dmf'\''|"skin\.dmf"|skin\.dmf): (cannot find file|unable to open .*)|main\.dme:1:error: unable to open "skin\.dmf"\.?)$'; then
         record XPASS
         return
     fi
@@ -510,11 +512,11 @@ DM
         return
     fi
     local msg= rc=0
-    msg=$("$PY" - "$d/log" xml_suite <<'PY'
+    msg=$("$PY" - "$d/log" xml_suite "$version" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 
 text = open(sys.argv[1], "rb").read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-fixture = sys.argv[2]
+fixture, want_ver = sys.argv[2], sys.argv[3]
 if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
     print("unexpected compiler notice")
     sys.exit(1)
@@ -523,10 +525,20 @@ dm_start = text.find("<dm>")
 if start < 0 or dm_start < 0 or dm_start < start:
     print("missing XML declaration or <dm> root")
     sys.exit(1)
-head_re = re.compile(rf"(DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:\n]*{re.escape(fixture)}\.dme)")
+banner_re = re.compile(r"DM compiler version ([0-9]+(?:\.[0-9]+)+)")
+load_re = re.compile(rf"loading (?:(?:[A-Za-z]:)?[^:\n]*[/\\])?{re.escape(fixture)}\.dme")
+banners = 0
 for line in text[:start].splitlines():
     s = line.strip()
-    if s and not head_re.fullmatch(s):
+    if not s:
+        continue
+    m = banner_re.fullmatch(s)
+    if m:
+        banners += 1
+        if banners > 1 or (want_ver and m.group(1) != want_ver):
+            print(f"unexpected compiler version banner before XML: {s}")
+            sys.exit(1)
+    elif not load_re.fullmatch(s):
         print(f"unexpected text before XML: {s}")
         sys.exit(1)
 decl_end = text.find("?>", start)
@@ -649,11 +661,11 @@ DM
         return
     fi
     local msg= rc=0
-    msg=$("$PY" - "$d/log" xml_ovr <<'PY'
+    msg=$("$PY" - "$d/log" xml_ovr "$version" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 
 text = open(sys.argv[1], "rb").read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-fixture = sys.argv[2]
+fixture, want_ver = sys.argv[2], sys.argv[3]
 if any(l.startswith(("BUG:", "runtime error:")) for l in text.splitlines()):
     print("FAIL unexpected compiler notice")
     sys.exit(1)
@@ -662,10 +674,20 @@ dm_start = text.find("<dm>")
 if start < 0 or dm_start < 0 or dm_start < start:
     print("FAIL missing XML declaration or <dm> root")
     sys.exit(1)
-head_re = re.compile(rf"(DM compiler version [0-9]+(?:\.[0-9]+)+|loading (?:[A-Za-z]:)?[^:\n]*{re.escape(fixture)}\.dme)")
+banner_re = re.compile(r"DM compiler version ([0-9]+(?:\.[0-9]+)+)")
+load_re = re.compile(rf"loading (?:(?:[A-Za-z]:)?[^:\n]*[/\\])?{re.escape(fixture)}\.dme")
+banners = 0
 for line in text[:start].splitlines():
     s = line.strip()
-    if s and not head_re.fullmatch(s):
+    if not s:
+        continue
+    m = banner_re.fullmatch(s)
+    if m:
+        banners += 1
+        if banners > 1 or (want_ver and m.group(1) != want_ver):
+            print(f"FAIL unexpected compiler version banner before XML: {s}")
+            sys.exit(1)
+    elif not load_re.fullmatch(s):
         print(f"FAIL unexpected text before XML: {s}")
         sys.exit(1)
 decl_end = text.find("?>", start)
@@ -1063,7 +1085,7 @@ DM
         if [[ $status == 0 && -s use.dmb ]] && match_diagnostics use '0 errors, 0 warnings'; then
             clean_hits=$((clean_hits+1))
         elif [[ ( $status == 0 || $status == 255 ) && -s use.dmb ]] &&
-           match_diagnostics use '1 error, 0 warnings' "$expected_bad_diag"; then
+           ALLOW_DMB_SAVE=1 match_diagnostics use '1 error, 0 warnings' "$expected_bad_diag"; then
             bad_cache_hits=$((bad_cache_hits+1))
         else
             cd "$PROJ_HOME"; record FAIL "$mode: unexpected compile outcome (status $status)"; return
@@ -1553,9 +1575,7 @@ DM
                 compiled=$((compiled+1))
                 compiled_dirs+=("${kw}_${shape}")
             elif [[ $status == 255 && ! -s p.dmb ]] &&
-               match_diagnostics_re p '1 error, 0 warnings' "^p\\.dme:${decl_line}:error: ((/obj/)?${kw}(/|: )|.*(reserved word|invalid type|invalid path))" &&
-               ! grep -aFq 'undefined var' log &&
-               ! grep -aFq 'missing expression' log; then
+               match_diagnostics_re p '1 error, 0 warnings' "^p\\.dme:${decl_line}:error: (/obj/${kw}|${kw}): (reserved word|invalid type( name| path)?|invalid path|cannot define|syntax error)$"; then
                 rejected=$((rejected+1))
             else
                 cd "$PROJ_HOME"; record FAIL "${kw}_${shape}: unexpected compile outcome (status $status)"; return

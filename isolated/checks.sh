@@ -60,27 +60,149 @@ compile() {
     fi
 }
 
+_collect_fixture_loads() {
+    local base_dir=$1 fixture=$2
+    local root_file="$base_dir/${fixture}.dme"
+    if [[ $fixture == *.mdme ]]; then root_file="$base_dir/$fixture"; fi
+    local -a queue=("$root_file")
+    local -A seen=()
+    local cur cur_dir inc bname
+    local out="|"
+    while (( ${#queue[@]} )); do
+        cur=${queue[0]}
+        queue=("${queue[@]:1}")
+        bname=${cur##*/}
+        bname=${bname##*\\}
+        if [[ -n ${seen[$bname]:-} ]]; then continue; fi
+        seen[$bname]=1
+        out+="${bname}|"
+        [[ -f $cur ]] || continue
+        cur_dir=$(dirname "$cur")
+        while IFS= read -r inc; do
+            inc=${inc%$'\r'}
+            inc=${inc//\\//}
+            queue+=("$cur_dir/$inc")
+        done < <(LC_ALL=C sed -nE 's/^[[:space:]]*#[[:space:]]*include[[:space:]]+"([^"]+)"[[:space:]]*$/\1/p' "$cur")
+    done
+    printf '%s' "$out"
+}
+
 check_compiler_log_lines() {
-    local logfile=$1 fixture=$2 allow_lock_rsc=${3:-} allow_map_fail=${4:-0}
-    local escaped=${fixture//./\\.}
-    local lock_branch=
-    if [[ -n $allow_lock_rsc ]]; then
-        local escaped_rsc=${allow_lock_rsc//./\\.}
-        lock_branch="|BUG: The file (.*[/\\\\])?${escaped_rsc} is locked up!"
-    fi
-    local allowed_re="^([[:space:]]*|DM compiler version [0-9]+(\\.[0-9]+)+|loading ([A-Za-z]:)?[^:]*\\.(dme|mdme|dm|dmm|dmf|dms|rsc)|saving ${escaped}\\.dmb|Total time: [0-9]+:[0-9]{2}(:[0-9]{2})?|${escaped}\\.dmb - [0-9]+ errors?, [0-9]+ warnings? \\([^()]*[0-9]:[0-9][^()]*\\)|(.+:[0-9]+:)?(error|warning)( \\([^)]*\\))?:.*|.+:[0-9]+: beginning of comment|.*: cannot find file|.*unable to open .*${lock_branch})\$"
-    if (( allow_map_fail )); then
-        local stripped
-        stripped=$(LC_ALL=C awk -v summary_prefix="${fixture}.dmb - " '
-            index($0, "Failed to load map file ") == 1 { in_fail = 1; next }
-            in_fail && index($0, summary_prefix) == 1 { in_fail = 0 }
-            in_fail { next }
-            { print }
-            END { if (in_fail) exit 1 }
-        ' "$logfile") || return 1
-        ! printf '%s\n' "$stripped" | LC_ALL=C grep -aEvq "$allowed_re"
+    local logfile=$1 fixture=$2 allow_save=${3:-0} allow_lock_rsc=${4:-} allow_map_fail=${5:-0}
+    local base_dir loads_list
+    base_dir=$(dirname "$logfile")
+    loads_list=$(_collect_fixture_loads "$base_dir" "$fixture")
+    LC_ALL=C awk \
+        -v fixture="$fixture" \
+        -v want_ver="${version:-}" \
+        -v allow_save="$allow_save" \
+        -v allow_lock_rsc="$allow_lock_rsc" \
+        -v allow_map_fail="$allow_map_fail" \
+        -v allow_comment_line="${ALLOW_COMMENT_NOTE:-}" \
+        -v loads_list="$loads_list" \
+        '
+        function is_compiler_notice(s) {
+            if (index(s, "does not exist") > 0) return 1
+            if (index(s, "Suppressing further errors") > 0) return 1
+            if (index(s, "cannot open") > 0) return 1
+            if (s ~ /^DM compiler version /) return 1
+            if (s ~ /^loading /) return 1
+            if (s ~ /^saving /) return 1
+            if (s ~ /^Total time: /) return 1
+            if (s ~ /^(BUG:|runtime error:)/) return 1
+            if (s ~ /^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:/) return 1
+            if (s ~ /: (cannot find file|invalid file)$/) return 1
+            if (index(s, "unable to open ") > 0) return 1
+            return 0
+        }
+        function basename_of(p, b) {
+            b = p
+            sub(/^.*[/\\]/, "", b)
+            return b
+        }
+        BEGIN {
+            summary_prefix = fixture ".dmb - "
+            save_line = "saving " fixture ".dmb"
+            banners = 0; saves = 0; times = 0; comments = 0; map_fails = 0; in_fail = 0
+        }
+        {
+            sub(/\r$/, "")
+            if (in_fail) {
+                if (is_compiler_notice($0) || index($0, summary_prefix) == 1) exit 1
+                if (substr($0, length($0), 1) == ".") in_fail = 0
+                next
+            }
+            if ($0 ~ /^[ \t]*$/) next
+            if ($0 ~ /^DM compiler version [0-9]+(\.[0-9]+)+$/) {
+                banners++
+                if (banners > 1) exit 1
+                if (want_ver != "" && $0 != "DM compiler version " want_ver) exit 1
+                next
+            }
+            if (index($0, "loading ") == 1) {
+                p = substr($0, 9)
+                p2 = p
+                sub(/^[A-Za-z]:/, "", p2)
+                if (index(p2, ":") > 0) exit 1
+                b = basename_of(p2)
+                if (b == "" || index(loads_list, "|" b "|") == 0) exit 1
+                next
+            }
+            if (index($0, "saving ") == 1) {
+                if (!allow_save || $0 != save_line) exit 1
+                saves++
+                if (saves > 1) exit 1
+                next
+            }
+            if ($0 ~ /^Total time: [0-9]+:[0-9]{2}(:[0-9]{2})?$/) {
+                times++
+                if (times > 1) exit 1
+                next
+            }
+            if (index($0, summary_prefix) == 1) {
+                rest = substr($0, length(summary_prefix) + 1)
+                if (rest ~ /^[0-9]+ errors?, [0-9]+ warnings? \([^()]*[0-9]:[0-9][^()]*\)$/) next
+                exit 1
+            }
+            if ($0 ~ /^(.+:[0-9]+:)?(error|warning)( \([^)]*\))?:/ || $0 ~ /: cannot find file$/ || index($0, "unable to open ") > 0) next
+            if (allow_lock_rsc != "" && index($0, "BUG: The file ") == 1 && length($0) > 28 && substr($0, length($0) - 13) == " is locked up!") {
+                p = substr($0, 15, length($0) - 28)
+                if (basename_of(p) == allow_lock_rsc) next
+                exit 1
+            }
+            if (allow_comment_line != "") {
+                suffix = ":" allow_comment_line ": beginning of comment"
+                if (length($0) > length(suffix) && substr($0, length($0) - length(suffix) + 1) == suffix) {
+                    p = substr($0, 1, length($0) - length(suffix))
+                    if (basename_of(p) == fixture ".dme") {
+                        comments++
+                        if (comments > 1) exit 1
+                        next
+                    }
+                }
+            }
+            if (allow_map_fail && index($0, "Failed to load map file ") == 1) {
+                map_fails++
+                if (map_fails > 1) exit 1
+                rest = substr($0, 25)
+                if (is_compiler_notice(rest)) exit 1
+                if (substr($0, length($0), 1) != ".") in_fail = 1
+                next
+            }
+            exit 1
+        }
+        END { if (in_fail) exit 1 }
+        ' "$logfile"
+}
+
+_summary_allows_save() {
+    local logfile=$1 fixture=$2 summary=$3
+    if [[ ${ALLOW_DMB_SAVE:-0} == 1 && -s "$(dirname "$logfile")/${fixture}.dmb" ]]; then
+        echo 1
+    elif [[ $summary == '0 errors,'* && -s "$(dirname "$logfile")/${fixture}.dmb" ]]; then
+        echo 1
     else
-        ! LC_ALL=C grep -aEvq "$allowed_re" "$logfile"
+        echo 0
     fi
 }
 
@@ -88,7 +210,9 @@ match_diagnostics_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
-    check_compiler_log_lines "$logfile" "$fixture" || return 1
+    local allow_save
+    allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
+    check_compiler_log_lines "$logfile" "$fixture" "$allow_save" || return 1
     local escaped=${fixture//./\\.}
     local summary_count exact_summary actual_diags expected_diags
     summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$logfile" || true)
@@ -112,7 +236,9 @@ match_diagnostics_mapfail_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
-    check_compiler_log_lines "$logfile" "$fixture" "" 1 || return 1
+    local allow_save
+    allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
+    check_compiler_log_lines "$logfile" "$fixture" "$allow_save" "" 1 || return 1
     local escaped=${fixture//./\\.}
     local summary_count exact_summary actual_diags expected_diags
     summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$logfile" || true)
@@ -132,7 +258,9 @@ match_diagnostics_re_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
-    check_compiler_log_lines "$logfile" "$fixture" || return 1
+    local allow_save
+    allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
+    check_compiler_log_lines "$logfile" "$fixture" "$allow_save" || return 1
     local escaped=${fixture//./\\.}
     local summary_count exact_summary
     summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$logfile" || true)
@@ -147,6 +275,20 @@ match_diagnostics_re_file() {
     elif (( $# == 2 )); then
         { [[ ${actual_diags[0]} =~ $1 ]] && [[ ${actual_diags[1]} =~ $2 ]]; } ||
         { [[ ${actual_diags[0]} =~ $2 ]] && [[ ${actual_diags[1]} =~ $1 ]]; }
+    elif (( $# == 3 )); then
+        local -a used=(0 0 0)
+        local p i matched
+        for p in "$1" "$2" "$3"; do
+            matched=0
+            for i in 0 1 2; do
+                if (( ! used[i] )) && [[ ${actual_diags[i]} =~ $p ]]; then
+                    used[i]=1
+                    matched=1
+                    break
+                fi
+            done
+            (( matched )) || return 1
+        done
     else
         return 1
     fi
@@ -160,7 +302,9 @@ match_diagnostics_ordered_file() {
     local logfile=$1 fixture=$2 summary=$3
     shift 3
     ! grep -aEq '^(BUG:|runtime error:)' "$logfile" || return 1
-    check_compiler_log_lines "$logfile" "$fixture" || return 1
+    local allow_save
+    allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
+    check_compiler_log_lines "$logfile" "$fixture" "$allow_save" || return 1
     local escaped=${fixture//./\\.}
     local summary_count exact_summary actual_diags expected_diags
     summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$logfile" || true)
@@ -188,7 +332,9 @@ match_diagnostics_locked_file() {
     bug_count=$(grep -aEc '^(BUG:|runtime error:)' "$logfile" || true)
     lock_count=$(grep -aEc "^BUG: The file (.*[/\\\\])?${escaped_rsc} is locked up!$" "$logfile" || true)
     [[ $bug_count == 1 && $lock_count == 1 ]] || return 1
-    check_compiler_log_lines "$logfile" "$fixture" "$rsc_name" || return 1
+    local allow_save
+    allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
+    check_compiler_log_lines "$logfile" "$fixture" "$allow_save" "$rsc_name" || return 1
     local escaped=${fixture//./\\.}
     local summary_count exact_summary actual_diags expected_diags
     summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$logfile" || true)
@@ -212,7 +358,9 @@ match_diagnostics_locked_re_file() {
     bug_count=$(grep -aEc '^(BUG:|runtime error:)' "$logfile" || true)
     lock_count=$(grep -aEc "^BUG: The file (.*[/\\\\])?${escaped_rsc} is locked up!$" "$logfile" || true)
     [[ $bug_count == 1 && $lock_count == 1 ]] || return 1
-    check_compiler_log_lines "$logfile" "$fixture" "$rsc_name" || return 1
+    local allow_save
+    allow_save=$(_summary_allows_save "$logfile" "$fixture" "$summary")
+    check_compiler_log_lines "$logfile" "$fixture" "$allow_save" "$rsc_name" || return 1
     local escaped=${fixture//./\\.}
     local summary_count exact_summary
     summary_count=$(grep -aEc '(\.dmb - |[0-9]+ errors?, [0-9]+ warnings?)' "$logfile" || true)
