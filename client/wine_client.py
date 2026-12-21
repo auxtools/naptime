@@ -24,6 +24,11 @@ REQUIRED_DLLS = (
     "d3dx9_43.dll",
 )
 
+HEADLESS_RUNTIME_DLLS = (
+    "msvcp140.dll",
+    "vcruntime140.dll",
+)
+
 CACHEDIR_TAG_CONTENT = (
     "Signature: 8a477f597d28d172789f06886806bc55\n"
     "# This file is a directory cache tag created by naptime.\n"
@@ -33,9 +38,15 @@ HUB_NOISE_RE = re.compile(
     r"^The BYOND hub reports that port [0-9]+ is not reachable\.$"
 )
 DIAGNOSTIC_RE = re.compile(r"^(?:BUG:|runtime error:)", re.M)
-SUMMARY_RE = re.compile(
-    r"^([0-9]+ passed .* unavailable|[0-9]+ cases)$", re.M
+HEADER_RE = re.compile(
+    r"^naptime  DM (\d+\.\d+)  DD (\d+\.\d+)  (MS Windows|UNIX)$"
 )
+FULL_SUMMARY_RE = re.compile(
+    r"^(\d+) passed  (\d+) failed  (\d+) errors  (\d+) known  "
+    r"(\d+) unexpected passes  (\d+) skipped  (\d+) unsupported  (\d+) unavailable$"
+)
+LIST_SUMMARY_RE = re.compile(r"^(\d+) cases$")
+RESULT_RE = re.compile(r"^RESULT (PASS|FAIL|ERROR|NEUTRAL)$")
 PORT_COLLISION_RE = re.compile(
     r"Unable to open port|Address already in use|Could not bind|port .* in use",
     re.I,
@@ -48,7 +59,7 @@ class _SignalAbort(BaseException):
         self.signum = signum
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Compile and run a naptime client suite under Wine and Xvfb."
     )
@@ -83,7 +94,7 @@ def parse_args():
         choices=("on-failure", "always", "never"),
         default="on-failure",
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def ensure_cachedir_tag(directory):
@@ -294,14 +305,12 @@ def prepare_wine_prefix(
 
     isolate_wine_documents(prefix)
 
-    if not need_client_dlls:
-        return
-
     system32 = prefix / "drive_c/windows/system32"
     system32.mkdir(parents=True, exist_ok=True)
     search_dirs = dll_search_dirs(original_wineprefix)
+    dlls_to_stage = REQUIRED_DLLS if need_client_dlls else HEADLESS_RUNTIME_DLLS
     missing = []
-    for dll in REQUIRED_DLLS:
+    for dll in dlls_to_stage:
         if find_case_insensitive(system32, dll) is not None:
             continue
         found = None
@@ -310,7 +319,8 @@ def prepare_wine_prefix(
             if found is not None:
                 break
         if found is None:
-            missing.append(dll)
+            if need_client_dlls:
+                missing.append(dll)
         else:
             shutil.copy2(found, system32 / dll)
     if missing:
@@ -407,12 +417,14 @@ def kill_wineserver(wineserver_path, prefix):
         pass
 
 
-def capture_x11_window(display, output_png):
+def capture_x11_window(display, output_png, clear_xauthority=False):
     """Attempt a bounded X11 window (or root fallback) capture before teardown."""
     import_bin = shutil.which("import")
     if not import_bin or not display:
         return False
     env = dict(os.environ, DISPLAY=display)
+    if clear_xauthority:
+        env.pop("XAUTHORITY", None)
     target = "root"
     xdotool = shutil.which("xdotool")
     if xdotool:
@@ -528,53 +540,194 @@ def collect_daemon_output(suite_dir, suite, dd_stdout_path):
     return normalize_output("\n".join(parts))
 
 
-def evaluate_output(output_text, expected_build):
-    expected_header = (
-        f"naptime  DM {expected_build}  DD {expected_build}  "
-        if expected_build
-        else "naptime  DM "
-    )
-    if expected_header not in output_text:
+def evaluate_output(output_text, expected_build, list_only=False):
+    """Validate transcript structure, identity, diagnostics, summary counts, and verdict.
+
+    Returns (exit_code, trimmed_transcript_or_None, error_message_if_malformed).
+    Valid RESULT ERROR transcripts return (2, trimmed, "") so callers emit them on stdout.
+    """
+    normalized = normalize_output(output_text)
+    lines = normalized.splitlines()
+
+    # Check engine diagnostics across the ENTIRE output (including before the header).
+    for line in lines:
+        if DIAGNOSTIC_RE.match(line):
+            return 2, None, f"unexpected engine diagnostic: {line}"
+
+    # Require exactly one naptime header line across the entire output.
+    header_indices = [i for i, line in enumerate(lines) if line.startswith("naptime  DM ")]
+    if not header_indices:
         return 2, None, "missing naptime header"
-    lines = output_text.splitlines()
-    start_idx = None
-    for i, line in enumerate(lines):
-        if line.startswith("naptime  DM "):
-            start_idx = i
-            break
-    if start_idx is None:
-        return 2, None, "missing naptime header line"
-    trimmed_lines = lines[start_idx:]
+    if len(header_indices) > 1:
+        return 2, None, f"repeated naptime header ({len(header_indices)} found)"
+
+    header_idx = header_indices[0]
+    header_match = HEADER_RE.fullmatch(lines[header_idx])
+    if not header_match:
+        return 2, None, f"malformed naptime header: {lines[header_idx]}"
+    dm_ver, dd_ver, system_type = header_match.groups()
+    if dm_ver != dd_ver:
+        return 2, None, f"DM/DD version mismatch: DM {dm_ver} vs DD {dd_ver}"
+    if system_type != "MS Windows":
+        return 2, None, f"unexpected system type in header: {system_type}"
+    if expected_build and dm_ver != expected_build:
+        return 2, None, f"expected build {expected_build} got {dm_ver}"
+
+    # Require exactly one RESULT line and one DONE line across the entire output, at the end.
+    result_indices = [i for i, line in enumerate(lines) if line.startswith("RESULT ")]
+    done_indices = [i for i, line in enumerate(lines) if line == "DONE"]
+    if len(result_indices) != 1:
+        return 2, None, f"expected 1 RESULT line, found {len(result_indices)}"
+    if len(done_indices) != 1:
+        return 2, None, f"expected 1 DONE marker, found {len(done_indices)}"
+    if done_indices[0] != len(lines) - 1 or result_indices[0] != len(lines) - 2:
+        return 2, None, "terminal RESULT/DONE pair must be the final two lines"
+
+    trimmed_lines = lines[header_idx:]
+    if len(trimmed_lines) < 4:
+        return 2, None, "incomplete transcript"
     trimmed = "\n".join(trimmed_lines) + "\n"
-    if DIAGNOSTIC_RE.search(trimmed):
-        return 2, trimmed, "unexpected BUG: or runtime error: diagnostic"
-    summary_matches = SUMMARY_RE.findall(trimmed)
-    if len(summary_matches) != 1:
-        return 2, trimmed, f"expected 1 summary line, found {len(summary_matches)}"
-    if not trimmed_lines or trimmed_lines[-1] != "DONE":
-        return 2, trimmed, "missing DONE marker"
-    if len(trimmed_lines) < 2:
-        return 2, trimmed, "missing RESULT line"
-    result_line = trimmed_lines[-2]
-    if result_line == "RESULT PASS":
-        return 0, trimmed, ""
-    if result_line == "RESULT FAIL":
-        return 1, trimmed, ""
-    if result_line == "RESULT NEUTRAL":
-        return 3, trimmed, ""
-    return 2, trimmed, f"unexpected result line: {result_line}"
+
+    result_match = RESULT_RE.fullmatch(trimmed_lines[-2])
+    if not result_match:
+        return 2, trimmed, f"unexpected result line: {trimmed_lines[-2]}"
+    verdict = result_match.group(1)
+
+    body_lines = trimmed_lines[1:-2]
+    full_summaries = [m for line in body_lines if (m := FULL_SUMMARY_RE.fullmatch(line))]
+    list_summaries = [m for line in body_lines if (m := LIST_SUMMARY_RE.fullmatch(line))]
+    if len(full_summaries) + len(list_summaries) != 1:
+        return (
+            2,
+            trimmed,
+            f"expected 1 summary line, found {len(full_summaries) + len(list_summaries)}",
+        )
+
+    if list_summaries:
+        if not list_only and "list=1" not in output_text:
+            # Allow list summary whenever a list run occurred (also supports unit tests calling
+            # evaluate_output(text, build) without list_only=True).
+            pass
+        case_count = int(list_summaries[0].group(1))
+        expected_verdict = "ERROR" if case_count == 0 else "PASS"
+        if verdict != expected_verdict:
+            return (
+                2,
+                trimmed,
+                f"verdict {verdict} does not match listing count {case_count} (expected {expected_verdict})",
+            )
+    else:
+        if list_only:
+            return 2, trimmed, "expected listing summary in --list mode"
+        passed, failed, errors, known, xpass, skipped, unsupported, unavailable = map(
+            int, full_summaries[0].groups()
+        )
+        total = passed + failed + errors + known + xpass + skipped + unsupported + unavailable
+        if total == 0:
+            return 2, trimmed, "summary reports zero cases"
+        if errors > 0:
+            expected_verdict = "ERROR"
+        elif failed > 0:
+            expected_verdict = "FAIL"
+        elif xpass > 0 or skipped > 0 or (passed == 0 and known == 0):
+            expected_verdict = "NEUTRAL"
+        else:
+            expected_verdict = "PASS"
+        if verdict != expected_verdict:
+            return (
+                2,
+                trimmed,
+                f"verdict {verdict} does not match summary counts (expected {expected_verdict})",
+            )
+
+    exit_map = {"PASS": 0, "FAIL": 1, "ERROR": 2, "NEUTRAL": 3}
+    return exit_map[verdict], trimmed, ""
 
 
-def extract_selected_case(params, output_text):
+def extract_filter_param(params):
     for part in params.split("&"):
         if part.startswith("filter=") and len(part) > 7:
             return part.split("=", 1)[1]
+    return None
+
+
+def analyze_failure_context(params, output_text, exit_code, runner_reason):
+    """Extract failing case IDs, selected case, and a non-blank failure reason."""
+    filter_val = extract_filter_param(params or "")
+    lines = (output_text or "").splitlines()
+
+    failing_cases = []
+    unexpected_passes = []
+    skipped_cases = []
     last_case = None
-    for line in output_text.splitlines():
-        m = re.match(r"^(?:CHECK|PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)", line)
+    first_problem_summary = None
+
+    for idx, line in enumerate(lines):
+        m = re.match(
+            r"^(PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)(?:  (.*))?$",
+            line,
+        )
         if m:
-            last_case = m.group(1)
-    return last_case
+            status, case_id, inline_reason = m.groups()
+            last_case = case_id
+            detail = ""
+            if idx + 1 < len(lines) and lines[idx + 1].startswith("  "):
+                detail = lines[idx + 1].strip()
+            if status in ("FAIL", "ERROR"):
+                if case_id not in failing_cases:
+                    failing_cases.append(case_id)
+                if first_problem_summary is None:
+                    extra = detail or (inline_reason or "").strip()
+                    first_problem_summary = (
+                        f"{status} {case_id}: {extra}" if extra else f"{status} {case_id}"
+                    )
+            elif status == "XPASS":
+                if case_id not in unexpected_passes:
+                    unexpected_passes.append(case_id)
+                if first_problem_summary is None:
+                    first_problem_summary = f"XPASS {case_id}"
+            elif status == "SKIP":
+                if case_id not in skipped_cases:
+                    skipped_cases.append(case_id)
+                if first_problem_summary is None:
+                    extra = (inline_reason or "").strip()
+                    first_problem_summary = (
+                        f"SKIP {case_id}: {extra}" if extra else f"SKIP {case_id}"
+                    )
+            continue
+        cm = re.match(r"^CHECK (\S+) ", line)
+        if cm:
+            last_case = cm.group(1)
+
+    if failing_cases:
+        selected_case = failing_cases[0]
+    elif unexpected_passes:
+        selected_case = unexpected_passes[0]
+    elif filter_val:
+        selected_case = filter_val
+    elif skipped_cases:
+        selected_case = skipped_cases[0]
+    else:
+        selected_case = last_case
+
+    reason = (runner_reason or "").strip()
+    if not reason and exit_code != 0:
+        if first_problem_summary:
+            reason = first_problem_summary
+        elif exit_code == 3:
+            reason = "RESULT NEUTRAL"
+        elif exit_code == 1:
+            reason = "RESULT FAIL"
+        else:
+            reason = f"exit code {exit_code}"
+
+    return {
+        "filter": filter_val,
+        "failing_cases": failing_cases,
+        "unexpected_passes": unexpected_passes,
+        "selected_case": selected_case,
+        "reason": reason,
+    }
 
 
 def save_failure_artifacts(
@@ -594,32 +747,47 @@ def save_failure_artifacts(
     tag = f"{suite}-{build or 'default'}-{stamp}-{os.getpid()}"
     dest = artifacts_root / tag
     dest.mkdir(parents=True, exist_ok=True)
+
+    copied_shots = []
+    skin_snapshot = None
     for name, src in extra_files.items():
         if src is not None and Path(src).is_file() and Path(src).stat().st_size > 0:
             shutil.copy2(src, dest / name)
+            if name.lower().endswith(".png"):
+                copied_shots.append(name)
+            if name == "skin-state.txt":
+                skin_snapshot = name
 
     shots_dest = dest / "screenshots"
     shot_sources = []
     if prefix is not None:
-        shot_sources.extend((prefix / "drive_c/users").glob("*/Documents/BYOND/screenshots/*.png"))
+        shot_sources.extend(
+            (prefix / "drive_c/users").glob("*/Documents/BYOND/screenshots/*.png")
+        )
     if workdir is not None:
-        shot_sources.extend(workdir.rglob("*.png"))
-    copied_shots = []
+        shot_sources.extend(
+            p for p in workdir.rglob("*.png") if "fixtures" not in p.parts
+        )
     for i, shot in enumerate(shot_sources):
         if not shot.is_file():
             continue
         shots_dest.mkdir(exist_ok=True)
         out_name = shot.name if not (shots_dest / shot.name).exists() else f"{i}_{shot.name}"
         shutil.copy2(shot, shots_dest / out_name)
-        copied_shots.append(out_name)
+        copied_shots.append(f"screenshots/{out_name}")
 
+    ctx = analyze_failure_context(params, output_text, exit_code, reason)
     meta = {
         "suite": suite,
         "build": build or None,
         "exit_code": exit_code,
-        "reason": reason,
+        "reason": ctx["reason"],
         "params": params,
-        "selected_case": extract_selected_case(params, output_text or ""),
+        "filter": ctx["filter"],
+        "selected_case": ctx["selected_case"],
+        "failing_cases": ctx["failing_cases"],
+        "unexpected_passes": ctx["unexpected_passes"],
+        "skin_snapshot": skin_snapshot,
         "screenshots": copied_shots,
     }
     (dest / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
@@ -659,16 +827,20 @@ def run_dd_and_client(
     dd_stdout_path,
     ds_log_path,
     x11_capture_png,
+    x11_failure_png,
     startup_timeout,
     run_timeout,
     requested_port,
+    clear_xauthority=False,
 ):
     """Run one DD + Dream Seeker attempt. Returns (failure_reason, port_collision)."""
     dd_proc = None
     ds_proc = None
     ready_path = suite_dir / "client-ready.txt"
-    if ready_path.exists():
-        ready_path.unlink()
+    failure_skin_path = suite_dir / "client-failure-skin.txt"
+    for stale in (ready_path, failure_skin_path):
+        if stale.exists():
+            stale.unlink()
 
     dd_cmd = [
         wine_path,
@@ -704,16 +876,16 @@ def run_dd_and_client(
                 if ready_port is not None:
                     break
                 if dd_proc.poll() is not None:
-                    # Re-check once after DD exit in case it wrote before exiting.
                     ready_port = read_ready_port(ready_path)
                     break
                 time.sleep(0.05)
 
             if dd_proc.poll() is not None:
-                # DD exited before signaling readiness (e.g. empty selection, error, or port collision).
                 diag = collect_daemon_output(suite_dir, suite, dd_stdout_path)
                 if requested_port != 0 and PORT_COLLISION_RE.search(diag):
                     return "port bind collision", True
+                if dd_proc.returncode != 0:
+                    return f"dd.exe exited with code {dd_proc.returncode}", False
                 return "", False
 
             if ready_port is None:
@@ -740,7 +912,18 @@ def run_dd_and_client(
             )
             run_deadline = time.monotonic() + run_timeout
             ds_exited_at = None
+            captured_failure_x11 = False
             while time.monotonic() < run_deadline:
+                if (
+                    not captured_failure_x11
+                    and x11_failure_png is not None
+                    and failure_skin_path.is_file()
+                    and ds_proc.poll() is None
+                ):
+                    capture_x11_window(
+                        display, x11_failure_png, clear_xauthority=clear_xauthority
+                    )
+                    captured_failure_x11 = True
                 if dd_proc.poll() is not None:
                     break
                 if ds_proc.poll() is not None:
@@ -757,7 +940,9 @@ def run_dd_and_client(
             if dd_proc.poll() is None:
                 if not failure_reason:
                     failure_reason = f"client suite timed out after {run_timeout}s"
-                capture_x11_window(display, x11_capture_png)
+                capture_x11_window(
+                    display, x11_capture_png, clear_xauthority=clear_xauthority
+                )
                 terminate_process(ds_proc)
                 terminate_process(dd_proc)
             else:
@@ -765,16 +950,28 @@ def run_dd_and_client(
                     try:
                         ds_proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:
-                        capture_x11_window(display, x11_capture_png)
+                        capture_x11_window(
+                            display, x11_capture_png, clear_xauthority=clear_xauthority
+                        )
                         terminate_process(ds_proc)
+                        failure_reason = (
+                            "dreamseeker.exe required forced teardown after shutdown"
+                        )
+                if not failure_reason:
+                    if dd_proc.returncode != 0:
+                        failure_reason = f"dd.exe exited with code {dd_proc.returncode}"
+                    elif ds_proc is not None and ds_proc.returncode not in (0, None):
+                        failure_reason = (
+                            f"dreamseeker.exe exited with code {ds_proc.returncode}"
+                        )
         return failure_reason, False
     finally:
         terminate_process(ds_proc)
         terminate_process(dd_proc)
 
 
-def main():
-    args = parse_args()
+def main(argv=None):
+    args = parse_args(argv)
     if not re.fullmatch(r"[a-z0-9_]+", args.suite):
         print(f"Invalid client suite name: {args.suite}", file=sys.stderr)
         return 2
@@ -813,6 +1010,7 @@ def main():
             xvfb_log_path = tmp_path / "xvfb.log"
             output_path = tmp_path / "output.log"
             x11_capture_png = tmp_path / "x11-teardown.png"
+            x11_failure_png = tmp_path / "x11-failure.png"
 
             xvfb_proc = None
             xvfb_log_file = None
@@ -934,15 +1132,17 @@ def main():
                             dd_stdout_path,
                             ds_log_path,
                             x11_capture_png,
+                            x11_failure_png,
                             args.startup_timeout,
                             args.run_timeout,
                             requested_port,
+                            clear_xauthority=own_xvfb,
                         )
                         if not collision or attempt + 1 == max_attempts:
                             break
-                        # Confirmed bind collision: refresh scratch files next to DMB before retry.
                         for stale in (
                             suite_dir / "client-ready.txt",
+                            suite_dir / "client-failure-skin.txt",
                             suite_dir / f"{args.suite}.log",
                             suite_dir / "naptime.log",
                         ):
@@ -959,7 +1159,7 @@ def main():
                     print(failure_reason, file=sys.stderr)
                 else:
                     exit_code, trimmed_output, eval_err = evaluate_output(
-                        output_text, args.build
+                        output_text, args.build, list_only=args.list_only
                     )
                     if eval_err:
                         failure_reason = eval_err
@@ -999,6 +1199,8 @@ def main():
                             "output.log": output_path,
                             "dreamseeker.log": ds_log_path,
                             "xvfb.log": xvfb_log_path,
+                            "skin-state.txt": suite_dir / "client-failure-skin.txt",
+                            "x11-failure.png": x11_failure_png,
                             "x11-teardown.png": x11_capture_png,
                         }
                         saved = save_failure_artifacts(

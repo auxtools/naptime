@@ -73,6 +73,29 @@ var/list/nt_open_browsers = list()
 		return null
 	return windows
 
+/proc/nt_client_capture_failure_context(client/C, case_id)
+	if(!nt_client_is_active(C))
+		return
+	try
+		var/windows = winget(C, null, "windows")
+		var/focus = winget(C, null, "focus")
+		var/lines = "case_id=[case_id]\nwindows=[windows]\nfocus=[focus]\n"
+		if(istext(windows) && length(windows))
+			for(var/win_id in splittext(windows, ";"))
+				var/trimmed = trimtext(win_id)
+				if(!length(trimmed))
+					continue
+				var/state = winget(C, trimmed, "pos;size;is-visible;is-minimized;is-maximized;title")
+				lines += "window.[trimmed]=[state]\n"
+		lines += "---\n"
+		text2file(lines, "client-failure-skin.txt")
+		if(nt_client_is_active(C))
+			winset(C, null, list("command" = ".screenshot auto"))
+			nt_client_sync(C)
+	catch(var/exception/e)
+		// Never alter test assertions or crash teardown during failure capture.
+		e = e
+
 /proc/nt_client_reset_mob(client/C)
 	if(!nt_client_is_active(C))
 		return 0
@@ -172,6 +195,7 @@ var/list/nt_open_browsers = list()
 	nt_client_running = 1
 	var/client/C = nt_client
 	if(!nt_client_verify(C))
+		nt_client_capture_failure_context(nt_client, "client/connect")
 		nt_client_finish_and_exit()
 		return
 	nt_client_snapshot_movables()
@@ -193,12 +217,15 @@ var/list/nt_open_browsers = list()
 			reset_err = trimtext(e.name)
 		if(nt_checks != checks_before)
 			nt_result(id, "ERROR", "setup recorded assertions")
+			nt_client_capture_failure_context(nt_client, id)
 			break
 		if(reset_err)
 			nt_result(id, "ERROR", "client reset threw [reset_err]")
+			nt_client_capture_failure_context(nt_client, id)
 			break
 		if(!reset_ok)
 			nt_result(id, "ERROR", "client reset failed")
+			nt_client_capture_failure_context(nt_client, id)
 			break
 		if(nt_client_extra)
 			nt_result(id, "ERROR", "unexpected extra client")
@@ -210,7 +237,11 @@ var/list/nt_open_browsers = list()
 		if(istext(unavail) && length(unavail))
 			nt_result(id, "UNAVAILABLE", unavail)
 			continue
+		var/fails_before = nt_counts["FAIL"]
+		var/errors_before = nt_counts["ERROR"]
 		nt_run(id, queue[id])
+		if((nt_counts["FAIL"] > fails_before || nt_counts["ERROR"] > errors_before) && nt_client_is_active(nt_client))
+			nt_client_capture_failure_context(nt_client, id)
 		if(nt_client_extra)
 			break
 		if(nt_client_disconnected && !nt_client_shutting_down)
@@ -318,7 +349,6 @@ var/list/nt_open_browsers = list()
 /world/New()
 	world.visibility = 0
 	world.sleep_offline = 0
-	..()
 	nt_client = null
 	nt_client_ready = 0
 	nt_client_seen = 0
@@ -340,6 +370,7 @@ var/list/nt_open_browsers = list()
 		finish()
 		del(world)
 		return
+	..()
 	nt_client_ready = 1
 	world.nt_client_signal_ready()
 	if(nt_client)
