@@ -490,33 +490,58 @@ var/nt_in_drop_h = 64
 	return nt_in_must_rpc(list("action" = "keyup", "key" = key))
 
 /proc/nt_in_type(client/C, text, submit = 1, nofocus = 1)
-	if(submit && istext(text) && length(text) && winget(C, "input1", "focus") == "true")
-		// Clear stale text, type without Return, verify winget("input1", "text") == text
-		// (retrying focus+clear+type up to 2 times if Wine/X11 drops or truncates keystrokes),
-		// and only then send Return.
+	if(submit && istext(text) && length(text))
+		// For nonempty submissions, never fall back to unchecked submit=1 and never send
+		// Return unless input1 is confirmed focused with exact expected text.
+		if(!nt_client_is_active(C))
+			CRASH("input type failed: client inactive")
+		if(winget(C, "input1", "focus") != "true")
+			CRASH("input type failed: input1 not focused before typing")
 		winset(C, "input1", list("text" = ""))
 		winget(C, "input1", "text")
+		if(winget(C, "input1", "focus") != "true")
+			CRASH("input type failed: input1 lost focus after clear")
 		var/list/treq = list("action" = "type", "text" = url_encode(text), "submit" = 0)
 		if(nofocus)
 			treq["nofocus"] = 1
 		var/got_txt = ""
+		var/got_focus = ""
+		var/matched = 0
 		for(var/attempt = 1 to 3)
+			if(!nt_client_is_active(C))
+				CRASH("input type failed: client inactive on attempt [attempt]")
 			if(attempt > 1)
 				nt_in_click_client(C, nt_in_inp_x + 40, nt_in_inp_y + round(nt_in_inp_h / 2), 1)
 				winset(C, "input1", list("focus" = "true", "text" = ""))
 				winget(C, "input1", "text")
-				winget(C, "input1", "focus")
+			if(winget(C, "input1", "focus") != "true")
+				CRASH("input type failed: input1 not focused on attempt [attempt]")
 			nt_in_must_rpc(treq)
 			var/wt = 0
 			got_txt = ""
+			got_focus = ""
 			while(wt < 30 && nt_client_is_active(C))
 				got_txt = winget(C, "input1", "text")
-				if(got_txt == text)
+				got_focus = winget(C, "input1", "focus")
+				if(got_txt == text && got_focus == "true")
+					matched = 1
 					break
 				sleep(world.tick_lag)
 				wt++
-			if(got_txt == text)
+			if(matched)
 				break
+		if(!nt_client_is_active(C))
+			CRASH("input type failed: client inactive before submit")
+		if(!matched)
+			if(got_focus != "true")
+				CRASH("input type failed: input1 lost focus (text='[got_txt]')")
+			CRASH("input type failed: input1 text mismatch after 3 attempts (expected='[text]', got='[got_txt]')")
+		got_focus = winget(C, "input1", "focus")
+		got_txt = winget(C, "input1", "text")
+		if(got_focus != "true")
+			CRASH("input type failed: input1 lost focus before submit")
+		if(got_txt != text)
+			CRASH("input type failed: input1 text changed before submit (expected='[text]', got='[got_txt]')")
 		return nt_in_key(C, "Return", nofocus)
 	var/list/req = list("action" = "type", "text" = url_encode(text), "submit" = submit)
 	if(nofocus)

@@ -198,9 +198,9 @@ class InputBridge:
         except Exception:
             pass
 
-    def get_pointer(self) -> tuple[int | None, int | None]:
+    def get_pointer(self, timeout: float = 5.0) -> tuple[int | None, int | None]:
         try:
-            res = self._run_xdo("getmouselocation", "--shell", timeout=5.0, check=False)
+            res = self._run_xdo("getmouselocation", "--shell", timeout=timeout, check=False)
             if res.returncode != 0:
                 return None, None
             kv = {}
@@ -213,9 +213,9 @@ class InputBridge:
         except Exception:
             return None, None
 
-    def get_focus(self) -> str:
+    def get_focus(self, timeout: float = 5.0) -> str:
         try:
-            res = self._run_xdo("getwindowfocus", timeout=5.0, check=False)
+            res = self._run_xdo("getwindowfocus", timeout=timeout, check=False)
             return res.stdout.strip() if res.returncode == 0 else ""
         except Exception:
             return ""
@@ -411,49 +411,101 @@ class InputBridge:
         return rx, ry
 
     def ensure_focused(self, wid: str, timeout: float = 0.5) -> str:
-        focus_wid = self.get_focus()
-        if focus_wid == wid:
-            return focus_wid
         start = time.monotonic()
         deadline = start + timeout
         halfway = start + (timeout / 2.0)
+
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise RuntimeError(f"focus_timeout:expected={wid},got=,rc=-1")
+        focus_wid = self.get_focus(timeout=min(5.0, rem))
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"focus_timeout:expected={wid},got={focus_wid},rc=-1")
+        if focus_wid == wid:
+            return focus_wid
+
         retried = False
-        res = self._run_xdo("windowfocus", wid, timeout=6.0, check=False)
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise RuntimeError(f"focus_timeout:expected={wid},got={focus_wid},rc=-1")
+        res = self._run_xdo("windowfocus", wid, timeout=min(6.0, rem), check=False)
+        polled_after_cmd = False
         while True:
-            focus_wid = self.get_focus()
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                if polled_after_cmd and focus_wid != wid:
+                    break
+                raise RuntimeError(f"focus_timeout:expected={wid},got={focus_wid},rc={res.returncode}")
+            focus_wid = self.get_focus(timeout=min(5.0, rem))
+            now = time.monotonic()
+            if now > deadline:
+                raise RuntimeError(f"focus_timeout:expected={wid},got={focus_wid},rc={res.returncode}")
+            polled_after_cmd = True
             if res.returncode == 0 and focus_wid == wid:
                 return focus_wid
-            now = time.monotonic()
             if now >= deadline:
                 break
             if not retried and now >= halfway:
                 retried = True
-                res = self._run_xdo("windowfocus", wid, timeout=6.0, check=False)
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                polled_after_cmd = False
+                res = self._run_xdo("windowfocus", wid, timeout=min(6.0, rem), check=False)
                 continue
-            time.sleep(min(0.01, max(0.0, deadline - now)))
+            sleep_s = min(0.01, deadline - now)
+            if sleep_s <= 0:
+                break
+            time.sleep(sleep_s)
         raise RuntimeError(f"focus_mismatch:expected={wid},got={focus_wid},rc={res.returncode}")
 
     def _move_pointer(self, rx: int, ry: int, timeout: float = 0.5) -> tuple[int, int]:
-        px, py = self.get_pointer()
-        if px == rx and py == ry:
-            return px, py
         start = time.monotonic()
         deadline = start + timeout
         halfway = start + (timeout / 2.0)
+
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise RuntimeError(f"pointer_timeout:expected={rx},{ry},got=None,None,rc=-1")
+        px, py = self.get_pointer(timeout=min(5.0, rem))
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"pointer_timeout:expected={rx},{ry},got={px},{py},rc=-1")
+        if px == rx and py == ry:
+            return px, py
+
         retried = False
-        res = self._run_xdo("mousemove", str(rx), str(ry), timeout=6.0, check=False)
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise RuntimeError(f"pointer_timeout:expected={rx},{ry},got={px},{py},rc=-1")
+        res = self._run_xdo("mousemove", str(rx), str(ry), timeout=min(6.0, rem), check=False)
+        polled_after_cmd = False
         while True:
-            px, py = self.get_pointer()
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                if polled_after_cmd and (px != rx or py != ry):
+                    break
+                raise RuntimeError(f"pointer_timeout:expected={rx},{ry},got={px},{py},rc={res.returncode}")
+            px, py = self.get_pointer(timeout=min(5.0, rem))
+            now = time.monotonic()
+            if now > deadline:
+                raise RuntimeError(f"pointer_timeout:expected={rx},{ry},got={px},{py},rc={res.returncode}")
+            polled_after_cmd = True
             if res.returncode == 0 and px == rx and py == ry:
                 return px, py
-            now = time.monotonic()
             if now >= deadline:
                 break
             if not retried and now >= halfway:
                 retried = True
-                res = self._run_xdo("mousemove", str(rx), str(ry), timeout=6.0, check=False)
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                polled_after_cmd = False
+                res = self._run_xdo("mousemove", str(rx), str(ry), timeout=min(6.0, rem), check=False)
                 continue
-            time.sleep(min(0.01, max(0.0, deadline - now)))
+            sleep_s = min(0.01, deadline - now)
+            if sleep_s <= 0:
+                break
+            time.sleep(sleep_s)
         raise RuntimeError(f"pointer_mismatch:expected={rx},{ry},got={px},{py},rc={res.returncode}")
 
     def move_and_verify(self, rx: int, ry: int) -> tuple[int, int]:
@@ -760,10 +812,11 @@ class InputBridge:
                     raise ValueError(f"invalid_repeat:{repeat}")
                 mods = self._parse_mods(req.get("mods", ""))
                 focus_wid = self.verify_nofocus_target(wid) if nofocus else self.ensure_focused(wid)
-                px, py = self.get_pointer()
                 if "x" in req or req.get("coord") == "outside":
                     rx, ry = self.resolve_coords(req, geom)
                     px, py = self.move_and_verify(rx, ry)
+                else:
+                    px, py = self.get_pointer()
                 pressed: list[str] = []
                 mod_release_errors: list[str] = []
                 try:
@@ -792,10 +845,11 @@ class InputBridge:
                 btn = self._validate_button(req.get("button", "1"))
                 mods = self._parse_mods(req.get("mods", ""))
                 focus_wid = self.verify_nofocus_target(wid) if nofocus else self.ensure_focused(wid)
-                px, py = self.get_pointer()
                 if "x" in req or req.get("coord") == "outside":
                     rx, ry = self.resolve_coords(req, geom)
                     px, py = self.move_and_verify(rx, ry)
+                else:
+                    px, py = self.get_pointer()
                 for m in mods:
                     self._run_xdo("keydown", m)
                     self.held_keys.add(m)
@@ -805,10 +859,11 @@ class InputBridge:
 
             if action == "mouseup":
                 btn = self._validate_button(req.get("button", "1"))
-                px, py = self.get_pointer()
                 if "x" in req or req.get("coord") == "outside":
                     rx, ry = self.resolve_coords(req, geom)
                     px, py = self.move_and_verify(rx, ry)
+                else:
+                    px, py = self.get_pointer()
                 res = self._run_xdo("mouseup", str(btn), check=False)
                 if res.returncode != 0:
                     raise RuntimeError(f"mouseup_failed:btn={btn},rc={res.returncode}")
