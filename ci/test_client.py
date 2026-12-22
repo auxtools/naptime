@@ -2196,6 +2196,65 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             self.assertEqual(c_ms_rec, 2)
             self.assertIn("missing MANUAL_SUMMARY", e_ms_rec)
 
+    def test_launcher_post_done_teardown_allowlist(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr3_teardown_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        base_tx = (
+            "naptime  DM 516.1682  DD 516.1682  MS Windows\n"
+            "CHECK client/session/basic session.dme:10 PASS\n"
+            "PASS client/session/basic\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "1 checks  0 mismatches  0 exceptions\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        allowed_lines = (
+            "BUG: Sequence number 63D3 expected but   16 received",
+            "BUG: Sequence number  B1E expected but   16 received",
+            "BUG: Finished erasure with refcount=23 (ref=5:0) DM (:0)",
+            "BUG: Finished erasure with refcount=24 (ref=5:0) DM (:0)",
+        )
+        for teardown_line in allowed_lines:
+            code, trimmed, err = wc.evaluate_output(
+                base_tx + teardown_line + "\n",
+                "516.1682",
+                verbose=True,
+                trace=True,
+            )
+            self.assertEqual((code, err), (0, ""), teardown_line)
+            self.assertEqual(trimmed, base_tx)
+            self.assertNotIn("BUG:", trimmed)
+
+            pre_done = base_tx.replace("RESULT PASS\n", teardown_line + "\nRESULT PASS\n")
+            c_pre, _, e_pre = wc.evaluate_output(pre_done, "516.1682", verbose=True, trace=True)
+            self.assertEqual(c_pre, 2)
+            self.assertIn("unexpected engine diagnostic", e_pre)
+
+        for bad_diag in (
+            "BUG: Unexpected crash during shutdown",
+            "BUG: Finished erasure with refcount=24 (ref=5:0) DM (:0) unexpected",
+        ):
+            c_unk, _, e_unk = wc.evaluate_output(
+                base_tx + bad_diag + "\n",
+                "516.1682",
+                verbose=True,
+                trace=True,
+            )
+            self.assertEqual(c_unk, 2, bad_diag)
+            self.assertIn("unexpected engine diagnostic", e_unk)
+
+        c_trail, _, e_trail = wc.evaluate_output(
+            base_tx + "stray trailing line\n",
+            "516.1682",
+            verbose=True,
+            trace=True,
+        )
+        self.assertEqual(c_trail, 2)
+        self.assertIn("final two lines", e_trail)
+
     def test_interactive_jump_emits_manual_skip_and_reconciles_neutral(self):
         wc_path = report.ROOT / "client" / "wine_client.py"
         spec = importlib.util.spec_from_file_location("wine_client_jump_manual_test", wc_path)

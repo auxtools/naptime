@@ -410,19 +410,54 @@ class InputBridge:
             raise ValueError(f"root_coord_offscreen:{rx},{ry}_screen={self.screen_w}x{self.screen_h}")
         return rx, ry
 
-    def ensure_focused(self, wid: str) -> str:
-        res = self._run_xdo("windowfocus", "--sync", wid, timeout=6.0, check=False)
+    def ensure_focused(self, wid: str, timeout: float = 0.5) -> str:
         focus_wid = self.get_focus()
-        if res.returncode != 0 or focus_wid != wid:
-            raise RuntimeError(f"focus_mismatch:expected={wid},got={focus_wid},rc={res.returncode}")
-        return focus_wid
+        if focus_wid == wid:
+            return focus_wid
+        start = time.monotonic()
+        deadline = start + timeout
+        halfway = start + (timeout / 2.0)
+        retried = False
+        res = self._run_xdo("windowfocus", wid, timeout=6.0, check=False)
+        while True:
+            focus_wid = self.get_focus()
+            if res.returncode == 0 and focus_wid == wid:
+                return focus_wid
+            now = time.monotonic()
+            if now >= deadline:
+                break
+            if not retried and now >= halfway:
+                retried = True
+                res = self._run_xdo("windowfocus", wid, timeout=6.0, check=False)
+                continue
+            time.sleep(min(0.01, max(0.0, deadline - now)))
+        raise RuntimeError(f"focus_mismatch:expected={wid},got={focus_wid},rc={res.returncode}")
+
+    def _move_pointer(self, rx: int, ry: int, timeout: float = 0.5) -> tuple[int, int]:
+        px, py = self.get_pointer()
+        if px == rx and py == ry:
+            return px, py
+        start = time.monotonic()
+        deadline = start + timeout
+        halfway = start + (timeout / 2.0)
+        retried = False
+        res = self._run_xdo("mousemove", str(rx), str(ry), timeout=6.0, check=False)
+        while True:
+            px, py = self.get_pointer()
+            if res.returncode == 0 and px == rx and py == ry:
+                return px, py
+            now = time.monotonic()
+            if now >= deadline:
+                break
+            if not retried and now >= halfway:
+                retried = True
+                res = self._run_xdo("mousemove", str(rx), str(ry), timeout=6.0, check=False)
+                continue
+            time.sleep(min(0.01, max(0.0, deadline - now)))
+        raise RuntimeError(f"pointer_mismatch:expected={rx},{ry},got={px},{py},rc={res.returncode}")
 
     def move_and_verify(self, rx: int, ry: int) -> tuple[int, int]:
-        res = self._run_xdo("mousemove", "--sync", str(rx), str(ry), timeout=6.0, check=False)
-        px, py = self.get_pointer()
-        if res.returncode != 0 or px != rx or py != ry:
-            raise RuntimeError(f"pointer_mismatch:expected={rx},{ry},got={px},{py},rc={res.returncode}")
-        return px, py
+        return self._move_pointer(rx, ry)
 
     def release_all(self) -> tuple[bool, list[str]]:
         failed: list[str] = []

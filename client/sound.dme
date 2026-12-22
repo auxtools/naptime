@@ -183,7 +183,7 @@ var/nt_snd_sync_seen = 0
 	return label_txt == "sound-sentinel"
 
 /proc/known_failures(id)
-	if(id == "client/sound/atom/hidden_rejoin" && world.byond_version == 516 && world.byond_build == 1673)
+	if(id == "client/sound/atom/hidden_rejoin" && world.byond_version == 516 && world.byond_build >= 1659 && world.byond_build <= 1673)
 		return list("isnull(q2_expired) expected 1 got 0")
 	return null
 

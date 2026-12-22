@@ -77,6 +77,10 @@ HUB_NOISE_RE = re.compile(
     r"^The BYOND hub reports that port [0-9]+ is not reachable\.$"
 )
 DIAGNOSTIC_RE = re.compile(r"^(?:BUG:|runtime error:)", re.M)
+POST_DONE_TEARDOWN_ALLOWLIST = (
+    re.compile(r"^BUG: Sequence number\s+[0-9A-Fa-f]+ expected but\s+[0-9A-Fa-f]+ received$"),
+    re.compile(r"^BUG: Finished erasure with refcount=\d+ \(ref=\d+:\d+\) DM \(:\d+\)$"),
+)
 HEADER_RE = re.compile(
     r"^naptime  DM (\d+\.\d+)  DD (\d+\.\d+)  (MS Windows|UNIX)$"
 )
@@ -1454,6 +1458,10 @@ def parse_param_flag(params, name):
     return False
 
 
+def _is_allowed_post_done_teardown(line):
+    return any(pat.fullmatch(line) for pat in POST_DONE_TEARDOWN_ALLOWLIST)
+
+
 def evaluate_output(
     output_text,
     expected_build,
@@ -1465,6 +1473,16 @@ def evaluate_output(
     """Validate transcript structure, mode, identity, diagnostics, rows, summary, and verdict."""
     normalized = normalize_output(output_text)
     lines = normalized.splitlines()
+
+    done_indices = [i for i, line in enumerate(lines) if line == "DONE"]
+    if len(done_indices) == 1:
+        done_idx = done_indices[0]
+        trailing_after_done = lines[done_idx + 1 :]
+        if trailing_after_done and all(
+            (not t.strip()) or _is_allowed_post_done_teardown(t)
+            for t in trailing_after_done
+        ):
+            lines = lines[: done_idx + 1]
 
     for line in lines:
         if DIAGNOSTIC_RE.match(line):

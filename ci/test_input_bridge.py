@@ -131,7 +131,7 @@ class InputBridgeTests(unittest.TestCase):
             if args[:1] == ("getwindowfocus",):
                 return cp(0, "1001\n")
             if args[:1] == ("mousemove",):
-                ptr["x"], ptr["y"] = int(args[2]), int(args[3])
+                ptr["x"], ptr["y"] = int(args[1]), int(args[2])
                 return cp(0)
             if args[:1] == ("getmouselocation",):
                 return cp(0, f"X={ptr['x']}\nY={ptr['y']}\n")
@@ -727,6 +727,202 @@ class InputBridgeTests(unittest.TestCase):
         )
         self.assertEqual(ack_bn["status"], "error")
         self.assertIn("list_windows_name_failed", str(ack_bn["detail"]))
+
+    def test_no_sync_flag_on_mousemove_and_windowfocus(self) -> None:
+        calls: list[tuple] = []
+        focus = {"wid": "9999"}
+        ptr = {"x": 10, "y": 20}
+
+        def fake_run(*args, **_kw):
+            calls.append(args)
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                self.assertNotIn("--sync", args)
+                focus["wid"] = args[1]
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, f"{focus['wid']}\n")
+            if args[:1] == ("mousemove",):
+                self.assertNotIn("--sync", args)
+                ptr["x"], ptr["y"] = int(args[1]), int(args[2])
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, f"X={ptr['x']}\nY={ptr['y']}\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(ack["focus_wid"], "1001")
+        self.assertEqual(ack["ptr_x"], 87)
+        self.assertEqual(ack["ptr_y"], 88)
+        self.assertTrue(any(c[:1] == ("windowfocus",) for c in calls))
+        self.assertTrue(any(c[:1] == ("mousemove",) for c in calls))
+        for c in calls:
+            self.assertNotIn("--sync", c)
+
+    def test_already_focused_and_at_coords_skip_windowfocus_and_mousemove(self) -> None:
+        focus_calls: list[tuple] = []
+        move_calls: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                focus_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                move_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=87\nY=88\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(focus_calls, [])
+        self.assertEqual(move_calls, [])
+
+    def test_delayed_pointer_and_focus_arrival_passes(self) -> None:
+        focus_polls = {"n": 0}
+        ptr_polls = {"n": 0}
+        move_calls: list[tuple] = []
+        focus_calls: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                focus_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                focus_polls["n"] += 1
+                # Initial check + first 2 polls return old wid; 3rd poll after windowfocus succeeds
+                return cp(0, "1001\n" if focus_polls["n"] >= 4 else "9999\n")
+            if args[:1] == ("mousemove",):
+                move_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                ptr_polls["n"] += 1
+                # Wait until mousemove has been issued, then arrive on the 3rd post-move poll
+                if move_calls and ptr_polls["n"] >= 5:
+                    return cp(0, "X=87\nY=88\n")
+                return cp(0, "X=10\nY=20\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(ack["focus_wid"], "1001")
+        self.assertEqual(ack["ptr_x"], 87)
+        self.assertEqual(ack["ptr_y"], 88)
+        self.assertEqual(focus_calls, [("windowfocus", "1001")])
+        self.assertEqual(move_calls, [("mousemove", "87", "88")])
+
+    def test_stuck_pointer_retries_once_and_returns_error(self) -> None:
+        move_calls: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                move_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=5\nY=6\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "move",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "error")
+        self.assertIn("pointer_mismatch:expected=87,88,got=5,6,rc=0", str(ack["detail"]))
+        self.assertEqual(move_calls, [("mousemove", "87", "88"), ("mousemove", "87", "88")])
 
 
 if __name__ == "__main__":

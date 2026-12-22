@@ -491,32 +491,32 @@ var/nt_in_drop_h = 64
 
 /proc/nt_in_type(client/C, text, submit = 1, nofocus = 1)
 	if(submit && istext(text) && length(text) && winget(C, "input1", "focus") == "true")
-		// Wait for typed characters to appear in input1 before sending Return (prevents X11/Wine Return-before-text race)
+		// Clear stale text, type without Return, verify winget("input1", "text") == text
+		// (retrying focus+clear+type up to 2 times if Wine/X11 drops or truncates keystrokes),
+		// and only then send Return.
+		winset(C, "input1", list("text" = ""))
+		winget(C, "input1", "text")
 		var/list/treq = list("action" = "type", "text" = url_encode(text), "submit" = 0)
 		if(nofocus)
 			treq["nofocus"] = 1
-		nt_in_must_rpc(treq)
-		var/wt = 0
 		var/got_txt = ""
-		while(wt < 30 && nt_client_is_active(C))
-			got_txt = winget(C, "input1", "text")
-			if(got_txt == text)
-				break
-			sleep(world.tick_lag)
-			wt++
-		if(got_txt != text)
-			// Re-focus input1 once if Wine/X11 dropped keystrokes before input1 settled
-			nt_in_click_client(C, nt_in_inp_x + 40, nt_in_inp_y + round(nt_in_inp_h / 2), 1)
-			winset(C, "input1", "text=")
-			winget(C, "input1", "text")
+		for(var/attempt = 1 to 3)
+			if(attempt > 1)
+				nt_in_click_client(C, nt_in_inp_x + 40, nt_in_inp_y + round(nt_in_inp_h / 2), 1)
+				winset(C, "input1", list("focus" = "true", "text" = ""))
+				winget(C, "input1", "text")
+				winget(C, "input1", "focus")
 			nt_in_must_rpc(treq)
-			wt = 0
+			var/wt = 0
+			got_txt = ""
 			while(wt < 30 && nt_client_is_active(C))
 				got_txt = winget(C, "input1", "text")
 				if(got_txt == text)
 					break
 				sleep(world.tick_lag)
 				wt++
+			if(got_txt == text)
+				break
 		return nt_in_key(C, "Return", nofocus)
 	var/list/req = list("action" = "type", "text" = url_encode(text), "submit" = submit)
 	if(nofocus)
