@@ -68,7 +68,8 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            wine wine32:i386 xvfb xauth xdotool imagemagick cabextract openssl ca-certificates
+            wine wine32:i386 libgl1:i386 libglx-mesa0:i386 libgl1-mesa-dri:i386 \
+            xvfb xauth xdotool imagemagick cabextract openssl ca-certificates
       - name: Prepare Wine DLL runtime
         shell: bash
         run: |
@@ -108,7 +109,7 @@ jobs:
           import sys
           from pathlib import Path
           dll_dir = Path(sys.argv[1])
-          for name in ("mfc140u.dll", "msvcp140.dll", "vcruntime140.dll", "d3dx9_43.dll"):
+          for name in ("mfc140u.dll", "msvcp140.dll", "vcruntime140.dll", "d3dx9_43.dll", "d3dcompiler_43.dll"):
               path = dll_dir / name
               data = path.read_bytes() if path.is_file() else b""
               if len(data) < 4096 or not data.startswith(b"MZ"):

@@ -692,6 +692,7 @@
 2961367	mutable_appearance does not have vis flags
 2961383	Weird for loop issue; for..in l to h bailing out unexpectedly
 2961932	call() has implicit waitfor 0
+2962320	CENTER screen_locs are being parsed wrong and messing up display
 2963265	/image is giving undefined Click() behavior
 2964093	icon/proc/MapColors with 16 arguments results in runtime error
 2964212	mutable_appearance overlays not being removed
@@ -715,6 +716,7 @@
 2973389	world.Export() fails to return if it receives anything but a 2xx code
 2973464	vector.z does not seem to behave similarly to vector.x and vector.y
 2973720	Runtimes do not get logged in dream daemon
+2973738	Animating outline filter's color fails if its source has a pixel offset
 2973824	image.pixloc access causes runtime error
 2975877	Linux DreamDaemon Crash Bug
 2976272	Strange behavior of time2text
@@ -748,6 +750,7 @@
 2983668	`\proper` and `\improper` should be stripped after string interpolation
 2983992	map issue
 2984326	matrix equivalence broke
+2985014	client.pixel_x/y + animate() issue
 2985650	get_steps_to() Glitchy 2: the sequel
 2985705	Garbage collection bugs (various)
 2985920	Garbage collection regression

@@ -141,6 +141,7 @@ var/list/nt_open_browsers = list()
 		C.screen.Cut()
 	if(islist(C.images))
 		C.images.Cut()
+	animate(C, time = 0)
 	C.color = null
 	C.pixel_x = 0
 	C.pixel_y = 0
@@ -244,7 +245,31 @@ var/list/nt_open_browsers = list()
 		if(!nt_client_is_active(nt_client))
 			nt_result(id, "ERROR", "client disconnected")
 			break
-		var/unavail = nt_client_unavailable_reason(id, nt_client)
+		var/probe_checks_before = nt_checks
+		var/unavail = null
+		var/probe_err = null
+		try
+			unavail = nt_client_unavailable_reason(id, nt_client)
+		catch(var/exception/probe_e)
+			probe_err = trimtext(probe_e.name)
+		if(nt_checks != probe_checks_before)
+			nt_result(id, "ERROR", "availability probe recorded assertions")
+			nt_client_capture_failure_context(nt_client, id)
+			break
+		if(probe_err)
+			nt_result(id, "ERROR", "availability probe threw [probe_err]")
+			nt_client_capture_failure_context(nt_client, id)
+			break
+		if(!isnull(unavail) && !istext(unavail))
+			nt_result(id, "ERROR", "availability probe returned non-text result")
+			nt_client_capture_failure_context(nt_client, id)
+			break
+		if(nt_client_extra)
+			nt_result(id, "ERROR", "unexpected extra client during availability probe")
+			break
+		if(!nt_client_is_active(nt_client))
+			nt_result(id, "ERROR", "client disconnected during availability probe")
+			break
 		if(istext(unavail) && length(unavail))
 			nt_result(id, "UNAVAILABLE", unavail)
 			continue

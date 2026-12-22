@@ -16,6 +16,8 @@ GENERATED = {
     "compiler/macro/stringify": ("large.dm", 1),
 }
 
+_PROC_CALL_RE = re.compile(r'(?:/proc/|\b)([A-Za-z_]\w*)\s*\(')
+
 
 def _client_dme_paths(root, client_suite=None):
     client_dir = root / "client"
@@ -27,16 +29,102 @@ def _client_dme_paths(root, client_suite=None):
     return [p for p in sorted(client_dir.glob("*.dme")) if p.name != "interactive.dme"]
 
 
+def _client_source_paths(root, client_suite=None):
+    root_resolved = Path(root).resolve()
+    paths = []
+    seen = set()
+    for dme in _client_dme_paths(root_resolved, client_suite):
+        for src in report._client_suite_sources(dme):
+            resolved = src.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                paths.append(src)
+    return paths
+
+
+def _read_client_sources(root, client_suite=None):
+    """Build suite-scoped static assertion ownership via per-suite proc call graphs."""
+    root = Path(root).resolve()
+    sites = {}
+    direct_sites = defaultdict(set)
+    targets = defaultdict(set)
+    bodies = defaultdict(set)
+    for dme in _client_dme_paths(root, client_suite):
+        suite_files = report._client_suite_sources(dme)
+        proc_bodies = {}
+        proc_sites = defaultdict(list)
+        case_target = {}
+        for path in suite_files:
+            source = path.read_text(encoding="utf-8")
+            rel = path.relative_to(root).as_posix()
+            for case, target in re.findall(r'\b(?:test|\w+_TEST)\("([^"]+)", (/proc/\w+)', source):
+                case_target[case] = target
+                targets[target].add(case)
+            cur_proc = None
+            cur_lines = []
+            for n, line in enumerate(source.splitlines(), 1):
+                if line.startswith("/"):
+                    if cur_proc is not None:
+                        proc_bodies[cur_proc] = "\n".join(cur_lines)
+                    header = line.split("(")[0].strip()
+                    cur_proc = header if header.startswith("/proc/") else None
+                    cur_lines = []
+                    continue
+                if cur_proc is not None:
+                    cur_lines.append(line)
+                    if re.match(r"\s*CHECK_(EQ|VALUE|CALL)\(", line):
+                        proc_sites[cur_proc].append(f"{rel}:{n}")
+            if cur_proc is not None:
+                proc_bodies[cur_proc] = "\n".join(cur_lines)
+
+        for case, target in case_target.items():
+            body = proc_bodies.get(target, "")
+            if body and "CHECK_" in body:
+                bodies[body.strip()].add(case)
+            for s in proc_sites.get(target, ()):
+                direct_sites[case].add(s)
+
+        # Build proc -> called procs map within this suite
+        defined_names = {p.removeprefix("/proc/"): p for p in proc_bodies}
+        callees = defaultdict(set)
+        for proc, body in proc_bodies.items():
+            for name in _PROC_CALL_RE.findall(body):
+                callee = defined_names.get(name)
+                if callee and callee != proc:
+                    callees[proc].add(callee)
+
+        # Compute exact legal caller set per assertion site
+        proc_owners = defaultdict(set)
+        for case, target in case_target.items():
+            stack = [target]
+            visited = set()
+            while stack:
+                cur = stack.pop()
+                if cur in visited:
+                    continue
+                visited.add(cur)
+                proc_owners[cur].add(case)
+                stack.extend(callees.get(cur, ()))
+
+        for proc, site_list in proc_sites.items():
+            owners = frozenset(proc_owners.get(proc, ()))
+            for s in site_list:
+                sites[s] = sites.get(s, frozenset()) | owners
+
+    duplicates = {tuple(sorted(ids)) for ids in [*targets.values(), *bodies.values()] if len(ids) > 1}
+    registered = set().union(*targets.values()) if targets else set()
+    return sites, registered, duplicates, direct_sites
+
+
 def read_sources(root, client=False, client_suite=None):
+    if client:
+        sites, registered, duplicates, _ = _read_client_sources(root, client_suite)
+        return sites, registered, duplicates
+    root = Path(root).resolve()
     sites = {}
     targets = defaultdict(set)
     bodies = defaultdict(set)
-    if client:
-        paths = _client_dme_paths(root, client_suite)
-        if not client_suite and (root / "client").is_dir():
-            paths.extend(p for p in sorted((root / "client").glob("*.dm")) if p.name != "interactive.dm")
-    else:
-        paths = [*root.glob("tests/*.dm"), *root.glob("isolated/*.dme"), *root.glob("isolated/*.dm")]
+    paths = [*root.glob("tests/*.dm"), *root.glob("isolated/*.dme"), *root.glob("isolated/*.dm")]
     for path in paths:
         source = path.read_text(encoding="utf-8")
         registrations = re.findall(r'\b(?:test|\w+_TEST)\("([^"]+)", (/proc/\w+)', source)
@@ -94,8 +182,9 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
             print(f"Unknown client suite  {client_suite}")
             return 1
         catalog = {k: v for k, v in catalog.items() if v["suite"] == client_suite}
+    direct_sites = {}
     if client:
-        sites, registered, duplicates = read_sources(root, client=True, client_suite=client_suite)
+        sites, registered, duplicates, direct_sites = _read_client_sources(root, client_suite=client_suite)
         rules = all_failure_rules(root, client=True, client_suite=client_suite)
     else:
         sites, registered, duplicates = read_sources(root)
@@ -125,6 +214,7 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
         ids = {}
         generated = defaultdict(set)
         traced = set()
+        traced_sites_by_case = defaultdict(set)
         bad = set()
         count = failed = errors = details = 0
         checks = None
@@ -141,13 +231,19 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
                 failed += state == "FAIL"
                 errors += state == "ERROR"
                 traced.add(case)
+                traced_sites_by_case[case].add(site)
                 if state != "PASS":
                     bad.add(case)
                 if case in ids:
                     issues.append(f"Late check  {case}  {path}")
                 if not client and case in GENERATED and site.startswith("isolated/" + GENERATED[case][0] + ":"):
                     generated[case].add(site)
-                elif site not in sites or sites[site] not in (case, None):
+                elif site not in sites:
+                    issues.append(f"Wrong site  {case}  {site}  {path}")
+                elif client:
+                    if case not in sites[site]:
+                        issues.append(f"Wrong site  {case}  {site}  {path}")
+                elif sites[site] not in (case, None):
                     issues.append(f"Wrong site  {case}  {site}  {path}")
                 hits.add(site)
                 count += 1
@@ -179,6 +275,11 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
         for case in traced:
             if ids.get(case) not in ("PASS", "XFAIL", "XPASS") or (case in bad and ids[case] != "XFAIL"):
                 issues.append(f"Wrong result  {case}  {path}")
+        if client:
+            for case in sorted(traced):
+                own = direct_sites.get(case)
+                if not own or not (traced_sites_by_case[case] & own):
+                    issues.append(f"Missing own site  {case}  {path}")
         if not client:
             for case, (_, size) in GENERATED.items():
                 if ids.get(case) in ("PASS", "XPASS") and len(generated[case]) != size:
@@ -215,7 +316,7 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
         issues.append(f"Always skipped  {case}")
     pending = [f"Unexpected pass  {case}" for case in sorted(unexpected)]
     for site in sorted(sites.keys() - hits):
-        if sites[site] in blocked:
+        if not client and sites[site] in blocked:
             pending.append(f"Compiler blocked  {site}")
         else:
             issues.append(f"Unreached  {site}")
@@ -235,4 +336,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.client_suite and not args.client:
         parser.error("--client-suite requires --client")
-    raise SystemExit(audit(args.logs, args.sources, args.require_mapped, args.client, args.client_suite))
+    raise SystemExit(audit(args.logs, args.sources, args.require_mapped, client=args.client, client_suite=args.client_suite))

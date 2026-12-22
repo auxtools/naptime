@@ -1,0 +1,933 @@
+// Deterministic rendering regression suite (Milestone 2).
+#include "skins/rendering.dmf"
+#include "../framework/runner.dm"
+#include "../framework/client.dm"
+#include "render_helper.dm"
+
+/world
+    name = "naptime_rendering"
+    icon_size = 32
+    view = 2
+    maxx = 21
+    maxy = 21
+    maxz = 1
+    turf = /turf/nt_black
+    area = /area/nt_black
+    mob = /mob/nt_render_mob
+
+var/icon/nt_black_turf_icon
+
+/area/nt_black
+    luminosity = 1
+
+/turf/nt_black
+    New()
+        ..()
+        if(!nt_black_turf_icon)
+            nt_black_turf_icon = nt_icon_solid("#000000")
+        icon = nt_black_turf_icon
+
+/mob/nt_render_mob
+    icon = null
+    invisibility = 101
+
+/obj/nt_render_fixture
+    layer = 10
+
+/proc/nt_client_register()
+    test("client/rendering/screen_loc/center_control", /proc/check_render_center_control, 2962320)
+    test("client/rendering/screen_loc/center_offset_x", /proc/check_render_center_offset_x, 2962320)
+    test("client/rendering/screen_loc/center_offset_y", /proc/check_render_center_offset_y, 2962320)
+    test("client/rendering/screen_loc/center_offset_xy", /proc/check_render_center_offset_xy, 2962320)
+    test("client/rendering/filter/outline_animate_pixel_x", /proc/check_render_outline_animate_pixel_x, 2973738)
+    test("client/rendering/filter/outline_animate_pixel_y", /proc/check_render_outline_animate_pixel_y, 2973738)
+    test("client/rendering/filter/outline_animate_pixel_w", /proc/check_render_outline_animate_pixel_w, 2973738)
+    test("client/rendering/filter/outline_animate_pixel_z", /proc/check_render_outline_animate_pixel_z, 2973738)
+    test("client/rendering/filter/outline_animate_offset", /proc/check_render_outline_animate_offset, 2973738)
+    test("client/rendering/client_color/animate_preserves_pixel_x", /proc/check_render_client_color_pixel_x, 2985014)
+    test("client/rendering/client_color/animate_preserves_pixel_y", /proc/check_render_client_color_pixel_y, 2985014)
+    test("client/rendering/client_color/animate_preserves_offset", /proc/check_render_client_color_offset, 2985014)
+    test("client/rendering/client_color/animate_explicit_offset_control", /proc/check_render_client_color_workaround, 2985014)
+
+/proc/nt_client_reset_skin(client/C)
+    nt_render_reset_frame_state()
+    if(!C)
+        return 0
+    animate(C)
+    C.color = null
+    C.pixel_x = 0
+    C.pixel_y = 0
+    C.pixel_w = 0
+    C.pixel_z = 0
+    C.screen = list()
+    C.images = list()
+    C.view = 2
+    var/turf/center_t = locate(11, 11, 1)
+    if(C.mob)
+        C.mob.loc = center_t
+        C.mob.icon = null
+        C.mob.invisibility = 101
+        C.eye = C.mob
+        C.perspective = MOB_PERSPECTIVE
+    else
+        C.eye = center_t
+        C.perspective = EYE_PERSPECTIVE
+
+    for(var/obj/nt_render_fixture/F in world)
+        animate(F, time = 0)
+        F.filters = null
+        del(F)
+
+    if(world.params["window_title"])
+        nt_render_window_title = world.params["window_title"]
+    else
+        nt_render_window_title = "naptime-render-[world.port]"
+
+    winset(C, null, "reset=true")
+    winset(C, "mainwindow", list("title" = nt_render_window_title, "size" = "160x160"))
+    winset(C, "map", list("pos" = "0,0", "size" = "160x160", "icon-size" = 32, "zoom" = 1, "letterbox" = "false"))
+    nt_render_install_swatches(C)
+
+    var/sentinel = winget(C, "sentinel", "text")
+    var/list/mg = params2list(winget(C, "map", "size;view-size;zoom"))
+    var/msize = mg["size"]
+    var/mview = mg["view-size"]
+    var/mzoom = text2num("[mg["zoom"]]")
+    var/wtitle = winget(C, "mainwindow", "title")
+    var/acked = nt_render_sync_client(C)
+    return (acked && sentinel == "naptime-render-ready" && msize == "160x160" && mview == "160x160" && mzoom == 1 && wtitle == nt_render_window_title)
+
+/proc/known_failures(id)
+    if(nt_client && nt_client.byond_version == 516 && nt_client.byond_build == 1653)
+        if(id == "client/rendering/screen_loc/center_control")
+            return list("center_view_size expected \"160x160\" got \"2048x160\"", "center_ok expected 1 got 0")
+        if(id == "client/rendering/screen_loc/center_offset_x")
+            return list("target_matches_ref expected 1 got 0", "target_all_black expected 0 got 1", "offset_x_ok expected 1 got 0")
+        if(id == "client/rendering/screen_loc/center_offset_y")
+            return list("target_matches_ref expected 1 got 0", "target_all_black expected 0 got 1", "offset_y_ok expected 1 got 0")
+        if(id == "client/rendering/screen_loc/center_offset_xy")
+            return list("target_matches_ref expected 1 got 0", "target_all_black expected 0 got 1", "offset_xy_ok expected 1 got 0")
+    if(nt_client && nt_client.byond_version == 516 && nt_client.byond_build == 1666)
+        if(id == "client/rendering/filter/outline_animate_pixel_x")
+            return list("subject_stuck_blue expected 0 got 1", "subject_intermediate expected 1 got 0", "subject_matches_peer expected 1 got 0", "outline_x_ok expected 1 got 0")
+        if(id == "client/rendering/filter/outline_animate_pixel_y")
+            return list("subject_stuck_blue expected 0 got 1", "subject_intermediate expected 1 got 0", "subject_matches_peer expected 1 got 0", "outline_y_ok expected 1 got 0")
+        if(id == "client/rendering/filter/outline_animate_pixel_w")
+            return list("subject_stuck_blue expected 0 got 1", "subject_intermediate expected 1 got 0", "subject_matches_peer expected 1 got 0", "outline_w_ok expected 1 got 0")
+        if(id == "client/rendering/filter/outline_animate_pixel_z")
+            return list("subject_stuck_blue expected 0 got 1", "subject_intermediate expected 1 got 0", "subject_matches_peer expected 1 got 0", "outline_z_ok expected 1 got 0")
+        if(id == "client/rendering/filter/outline_animate_offset")
+            return list("subject_stuck_blue expected 0 got 1", "subject_intermediate expected 1 got 0", "subject_matches_peer expected 1 got 0", "outline_offset_ok expected 1 got 0")
+    return null
+
+// ---------------------------------------------------------------------------
+// 2962320: CENTER screen_loc with offsets (516.1653 -> 516.1654)
+// ---------------------------------------------------------------------------
+
+/proc/nt_check_center_loc_case(case_tag, target_loc, tx, ty, check_center_black)
+    var/client/C = nt_client
+    var/icon/red_ico = nt_icon_solid("#ff0000")
+
+    var/obj/nt_render_fixture/ref_hud = new()
+    ref_hud.icon = red_ico
+    ref_hud.plane = 50
+    ref_hud.screen_loc = "1,3"
+
+    var/obj/nt_render_fixture/test_hud = new()
+    test_hud.icon = red_ico
+    test_hud.plane = 50
+    test_hud.screen_loc = target_loc
+
+    C.screen += ref_hud
+    C.screen += test_hud
+
+    // Clear previous frame state before testing the new scene so pre-capture failures never attach stale frames.
+    nt_render_reset_frame_state()
+    if(!nt_render_sync_client(C))
+        CRASH("sync failed before view-size check for [case_tag]")
+    var/center_view_size = winget(C, "map", "view-size")
+    CHECK_EQ(center_view_size, "160x160")
+    if(center_view_size != "160x160")
+        nt_save_render_failure(C, case_tag, "view_size_expanded:[center_view_size]", "loc=[target_loc] tile=([tx],[ty])", null, "")
+        return 0
+
+    var/list/meta = list()
+    var/icon/I = nt_render_capture(C, meta)
+    if(!I)
+        nt_save_render_failure(C, case_tag, "capture_error:[meta["error"]] raw=[meta["raw_path"]]", target_loc, null, "")
+        CRASH("capture failed for [case_tag]: [meta["error"]]")
+
+    // Independently verify reference sprite at tile (1,3): DM x=1..32, y=65..96 and its entire visible 1px black ring
+    var/list/ref_diff = list()
+    var/ref_ok = nt_region_solid(I, 1, 65, 32, 32, "#ff0000", ref_diff)
+    if(!ref_ok)
+        nt_save_render_failure(C, "[case_tag]_ref", ref_diff["summary"], "ref_tile_(1,3)_red", list("cmp_mode" = "solid", "x1" = 1, "y1" = 65, "w" = 32, "h" = 32, "expected_hex" = "#ff0000"))
+    CHECK_EQ(ref_ok, 1)
+
+    var/list/ref_ring_diff = list()
+    var/ref_ring_ok = nt_region_ring_solid(I, 1, 65, 32, 32, "#000000", ref_ring_diff)
+    if(!ref_ring_ok)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_ref_ring",
+            ref_ring_diff["summary"],
+            "ref_ring_black",
+            list("cmp_mode" = "ring_solid", "x1" = 1, "y1" = 65, "w" = 32, "h" = 32, "expected_hex" = "#000000")
+        )
+    CHECK_EQ(ref_ring_ok, 1)
+
+    // Same-screenshot full-tile comparison between numeric control (1,3) and target tile (tx,ty)
+    var/ex = (tx - 1) * 32 + 1
+    var/ey = (ty - 1) * 32 + 1
+    var/list/cmp_diff = list()
+    var/target_matches_ref = nt_regions_match(I, 1, 65, ex, ey, 32, 32, cmp_diff)
+    if(!target_matches_ref)
+        nt_save_render_failure(
+            C,
+            case_tag,
+            cmp_diff["summary"],
+            "loc=[target_loc] tile=([tx],[ty])",
+            list("cmp_mode" = "regions_match", "x1" = 1, "y1" = 65, "x2" = ex, "y2" = ey, "w" = 32, "h" = 32)
+        )
+    CHECK_EQ(target_matches_ref, 1)
+
+    // Discriminator: distinguish completely missing target tile (all black) from partial corruption or 1px shift
+    var/target_all_black = nt_region_solid(I, ex, ey, 32, 32, "#000000", null)
+    CHECK_EQ(target_all_black, 0)
+
+    // Full visible 1-pixel black ring around target tile
+    var/list/tgt_ring_diff = list()
+    var/target_ring_black = nt_region_ring_solid(I, ex, ey, 32, 32, "#000000", tgt_ring_diff)
+    if(!target_ring_black)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_ring",
+            tgt_ring_diff["summary"],
+            "target_ring_black",
+            list("cmp_mode" = "ring_solid", "x1" = ex, "y1" = ey, "w" = 32, "h" = 32, "expected_hex" = "#000000")
+        )
+    CHECK_EQ(target_ring_black, 1)
+
+    // Full 32x32 unshifted CENTER tile (3,3) must stay completely black for offset variants
+    var/old_center_black = 1
+    if(check_center_black)
+        var/list/old_diff = list()
+        old_center_black = nt_region_solid(I, 65, 65, 32, 32, "#000000", old_diff)
+        if(!old_center_black)
+            nt_save_render_failure(
+                C,
+                "[case_tag]_old_center",
+                old_diff["summary"],
+                "old_center_(3,3)_black",
+                list("cmp_mode" = "solid", "x1" = 65, "y1" = 65, "w" = 32, "h" = 32, "expected_hex" = "#000000")
+            )
+        CHECK_EQ(old_center_black, 1)
+    return (ref_ok && ref_ring_ok && target_matches_ref && !target_all_black && target_ring_black && old_center_black) ? 1 : 0
+
+/proc/check_render_center_control()
+    // First verify numeric-only HUD equality, full red reference, full black neighbor, and 2nd-generation phase
+    var/client/C = nt_client
+    var/icon/red_ico = nt_icon_solid("#ff0000")
+    var/obj/nt_render_fixture/num_a = new()
+    num_a.icon = red_ico
+    num_a.plane = 50
+    num_a.screen_loc = "1,3"
+    var/obj/nt_render_fixture/num_b = new()
+    num_b.icon = red_ico
+    num_b.plane = 50
+    num_b.screen_loc = "3,3"
+    C.screen += num_a
+    C.screen += num_b
+
+    var/list/mc1 = list()
+    var/icon/Ic1 = nt_render_capture(C, mc1)
+    if(!Ic1)
+        nt_save_render_failure(C, "2962320_num_ctrl", "capture_error:[mc1["error"]] raw=[mc1["raw_path"]]", "numeric_control", null, "")
+        CRASH("numeric control capture failed: [mc1["error"]]")
+    var/list/n1r_diff = list()
+    var/num1_ref = nt_region_solid(Ic1, 1, 65, 32, 32, "#ff0000", n1r_diff)
+    if(!num1_ref)
+        nt_save_render_failure(C, "2962320_num1_ref", n1r_diff["summary"], "gen1_ref_red", list("cmp_mode" = "solid", "x1" = 1, "y1" = 65, "w" = 32, "h" = 32, "expected_hex" = "#ff0000"))
+    var/list/n1b_diff = list()
+    var/num1_blk = nt_region_solid(Ic1, 33, 65, 32, 32, "#000000", n1b_diff)
+    if(!num1_blk)
+        nt_save_render_failure(C, "2962320_num1_blk", n1b_diff["summary"], "gen1_neighbor_black", list("cmp_mode" = "solid", "x1" = 33, "y1" = 65, "w" = 32, "h" = 32, "expected_hex" = "#000000"))
+    var/list/n1e_diff = list()
+    var/num1_eq = nt_regions_match(Ic1, 1, 65, 65, 65, 32, 32, n1e_diff)
+    if(!num1_eq)
+        nt_save_render_failure(C, "2962320_num1_eq", n1e_diff["summary"], "gen1_numeric_eq", list("cmp_mode" = "regions_match", "x1" = 1, "y1" = 65, "x2" = 65, "y2" = 65, "w" = 32, "h" = 32))
+    var/num1_neq = nt_regions_match(Ic1, 1, 65, 33, 65, 32, 32, null)
+    if(num1_neq)
+        nt_save_render_failure(C, "2962320_num1_neq", "unexpected_match_red_vs_black", "gen1_numeric_neq", list("cmp_mode" = "regions_match", "x1" = 1, "y1" = 65, "x2" = 33, "y2" = 65, "w" = 32, "h" = 32))
+    CHECK_EQ(num1_ref, 1)
+    CHECK_EQ(num1_blk, 1)
+    CHECK_EQ(num1_eq, 1)
+    CHECK_EQ(num1_neq, 0)
+
+    var/list/mc2 = list()
+    var/icon/Ic2 = nt_render_capture(C, mc2)
+    if(!Ic2)
+        nt_save_render_failure(C, "2962320_num_ctrl_gen2", "capture_error:[mc2["error"]] raw=[mc2["raw_path"]]", "second_generation", null, "")
+        CRASH("second generation capture failed: [mc2["error"]]")
+    var/num2_phase = (mc2["phase"] != mc1["phase"])
+    if(!num2_phase)
+        nt_save_render_failure(C, "2962320_num2_phase", "phase_unchanged:[mc2["phase"]]", "gen2_phase_changed", list("cmp_mode" = "solid", "x1" = 153, "y1" = 1, "w" = 8, "h" = 8, "expected_hex" = mc2["phase"]))
+    var/list/n2r_diff = list()
+    var/num2_ref = nt_region_solid(Ic2, 1, 65, 32, 32, "#ff0000", n2r_diff)
+    if(!num2_ref)
+        nt_save_render_failure(C, "2962320_num2_ref", n2r_diff["summary"], "gen2_ref_red", list("cmp_mode" = "solid", "x1" = 1, "y1" = 65, "w" = 32, "h" = 32, "expected_hex" = "#ff0000"))
+    var/list/n2b_diff = list()
+    var/num2_blk = nt_region_solid(Ic2, 33, 65, 32, 32, "#000000", n2b_diff)
+    if(!num2_blk)
+        nt_save_render_failure(C, "2962320_num2_blk", n2b_diff["summary"], "gen2_neighbor_black", list("cmp_mode" = "solid", "x1" = 33, "y1" = 65, "w" = 32, "h" = 32, "expected_hex" = "#000000"))
+    var/list/n2e_diff = list()
+    var/num2_eq = nt_regions_match(Ic2, 1, 65, 65, 65, 32, 32, n2e_diff)
+    if(!num2_eq)
+        nt_save_render_failure(C, "2962320_num2_eq", n2e_diff["summary"], "gen2_numeric_eq", list("cmp_mode" = "regions_match", "x1" = 1, "y1" = 65, "x2" = 65, "y2" = 65, "w" = 32, "h" = 32))
+    CHECK_EQ(num2_phase, 1)
+    CHECK_EQ(num2_ref, 1)
+    CHECK_EQ(num2_blk, 1)
+    CHECK_EQ(num2_eq, 1)
+
+    C.screen -= num_a
+    C.screen -= num_b
+    del(num_a)
+    del(num_b)
+
+    var/center_ok = nt_check_center_loc_case("2962320_center", "CENTER,CENTER", 3, 3, 0)
+    CHECK_EQ(center_ok, 1)
+
+/proc/check_render_center_offset_x()
+    var/offset_x_ok = nt_check_center_loc_case("2962320_center_x", "CENTER+1,CENTER", 4, 3, 1)
+    CHECK_EQ(offset_x_ok, 1)
+
+/proc/check_render_center_offset_y()
+    var/offset_y_ok = nt_check_center_loc_case("2962320_center_y", "CENTER,CENTER-1", 3, 2, 1)
+    CHECK_EQ(offset_y_ok, 1)
+
+/proc/check_render_center_offset_xy()
+    var/offset_xy_ok = nt_check_center_loc_case("2962320_center_xy", "CENTER+1,CENTER-1", 4, 2, 1)
+    CHECK_EQ(offset_xy_ok, 1)
+
+// ---------------------------------------------------------------------------
+// 2973738: Animated outline filter color with pixel offsets (516.1666 -> 516.1667)
+// ---------------------------------------------------------------------------
+
+/proc/nt_check_core_and_exterior(icon/I, core_x1, core_y1, list/err_out)
+    // Verify exact 12x12 white core (core_x1..core_x1+11, core_y1..core_y1+11),
+    // non-white outline pixels immediately outside all 4 edges, and black exterior 4px beyond each edge.
+    if(!nt_region_solid(I, core_x1, core_y1, 12, 12, "#ffffff", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1, "y1" = core_y1, "w" = 12, "h" = 12, "expected_hex" = "#ffffff")
+        return 0
+    // Immediate 4 flat mid-edges outside core must NOT be white (catches 1px translation errors on either axis)
+    var/mid_x = core_x1 + 5
+    var/mid_y = core_y1 + 5
+    var/list/edge_pts = list(
+        list(core_x1 - 1, mid_y),
+        list(core_x1 + 12, mid_y),
+        list(mid_x, core_y1 - 1),
+        list(mid_x, core_y1 + 12)
+    )
+    for(var/list/pt in edge_pts)
+        var/ep = nt_opaque_pixel(I.GetPixel(pt[1], pt[2]))
+        if(!ep || ep == "#ffffff")
+            if(err_out)
+                err_out["summary"] = "core_edge_not_outline_at_([pt[1]],[pt[2]])=[ep]"
+                err_out["cmp"] = list("cmp_mode" = "not_solid", "x1" = pt[1], "y1" = pt[2], "w" = 1, "h" = 1, "forbidden_hex" = "#ffffff")
+            return 0
+    // Exterior lines 5px outside the 12x12 core (beyond the 3px solid outline + 1px AA skirt) must be solid black
+    if(!nt_region_solid(I, core_x1 - 5, core_y1 + 2, 1, 8, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 - 5, "y1" = core_y1 + 2, "w" = 1, "h" = 8, "expected_hex" = "#000000")
+        return 0
+    if(!nt_region_solid(I, core_x1 + 16, core_y1 + 2, 1, 8, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 + 16, "y1" = core_y1 + 2, "w" = 1, "h" = 8, "expected_hex" = "#000000")
+        return 0
+    if(!nt_region_solid(I, core_x1 + 2, core_y1 - 5, 8, 1, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 + 2, "y1" = core_y1 - 5, "w" = 8, "h" = 1, "expected_hex" = "#000000")
+        return 0
+    if(!nt_region_solid(I, core_x1 + 2, core_y1 + 16, 8, 1, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = core_x1 + 2, "y1" = core_y1 + 16, "w" = 8, "h" = 1, "expected_hex" = "#000000")
+        return 0
+    return 1
+
+/proc/nt_check_outline_anim_case(case_tag, px, py, pw, pz)
+    var/client/C = nt_client
+
+    // Centered 12x12 white square (11..22, 11..22) with 10px transparent margin
+    var/icon/core_ico = nt_icon_box(11, 11, 22, 22, "#ffffff")
+
+    // Peer on tile (2,3) -> world (10,11,1); Subject on tile (4,3) -> world (12,11,1)
+    var/obj/nt_render_fixture/clock_atom = new(locate(10, 11, 1))
+    clock_atom.icon = core_ico
+    clock_atom.filters = filter(type = "outline", size = 3, color = "#0000ff")
+
+    var/obj/nt_render_fixture/shifted_atom = new(locate(12, 11, 1))
+    shifted_atom.icon = core_ico
+    shifted_atom.filters = filter(type = "outline", size = 3, color = "#0000ff")
+
+    // Core lower-left in DM coords: tile (2,3) base (32,64) + 11 = (43,75); tile (4,3) base (96,64) + 11 = (107,75)
+    // Right flat outline strip (3px wide: core_x1+12..core_x1+14, middle column core_x1+13, rows core_y1+2..core_y1+9)
+    var/clk_core_x = 43
+    var/clk_core_y = 75
+    var/clk_strip_x = clk_core_x + 13
+    var/clk_strip_y1 = clk_core_y + 2
+    var/clk_strip_y2 = clk_core_y + 9
+
+    var/unshf_strip_x = 107 + 13
+    var/unshf_strip_y1 = 75 + 2
+
+    // 1. Establish unshifted cycle and prove BOTH unshifted outlines transition through intermediate color together
+    var/f_clk0 = clock_atom.filters[1]
+    var/f_shf0 = shifted_atom.filters[1]
+    animate(f_clk0, color = "#ffff00", time = 20, loop = -1)
+    animate(color = "#0000ff", time = 20)
+    animate(f_shf0, color = "#ffff00", time = 20, loop = -1)
+    animate(color = "#0000ff", time = 20)
+
+    var/warm_deadline = world.time + 120
+    var/warm_found = 0
+    var/icon/Iwarm = null
+    while(world.time <= warm_deadline)
+        var/list/mw = list()
+        var/icon/Ifrm = nt_render_capture(C, mw, warm_deadline)
+        if(!Ifrm)
+            nt_save_render_failure(C, "[case_tag]_warm_err", "capture_error:[mw["error"]] raw=[mw["raw_path"]]", "unshifted_cycle", null, "")
+            CRASH("unshifted warmup capture failed for [case_tag]: [mw["error"]]")
+        if(nt_strip_coherent_band(Ifrm, clk_strip_x, clk_strip_y1, clk_strip_y2, 64, 191, 64, 191, 64, 191, 4))
+            warm_found = 1
+            Iwarm = Ifrm
+            break
+        sleep(world.tick_lag)
+
+    if(!warm_found)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_warm_nomid",
+            "missed_unshifted_warmup_phase",
+            "both_unshifted_intermediate",
+            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 64, "r_hi" = 191, "g_lo" = 64, "g_hi" = 191, "b_lo" = 64, "b_hi" = 191, "max_spread" = 4)
+        )
+        CRASH("missed unshifted warmup intermediate phase for [case_tag]")
+
+    var/list/warm_diff = list()
+    var/warm_peer_ok = nt_strips_match_tol(Iwarm, clk_strip_x, clk_strip_y1, unshf_strip_x, unshf_strip_y1, 1, 8, 8, warm_diff)
+    if(!warm_peer_ok)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_warm_mismatch",
+            warm_diff["summary"],
+            "unshifted_peer_match_tol=8",
+            list("cmp_mode" = "strip_tol", "x1" = clk_strip_x, "y1" = clk_strip_y1, "x2" = unshf_strip_x, "y2" = unshf_strip_y1, "w" = 1, "h" = 8, "tol" = 8)
+        )
+    CHECK_EQ(warm_peer_ok, 1)
+
+    // 2. Reset both outlines to blue, apply subject pixel offsets, and verify translated baseline
+    animate(f_clk0, color = "#0000ff", time = 0)
+    animate(f_shf0, color = "#0000ff", time = 0)
+    shifted_atom.pixel_x = px
+    shifted_atom.pixel_y = py
+    shifted_atom.pixel_w = pw
+    shifted_atom.pixel_z = pz
+
+    var/ox = px + pw
+    var/oy = py + pz
+    var/shf_core_x = 107 + ox
+    var/shf_core_y = 75 + oy
+    var/shf_strip_x = shf_core_x + 13
+    var/shf_strip_y1 = shf_core_y + 2
+    var/shf_strip_y2 = shf_core_y + 9
+
+    var/list/meta0 = list()
+    var/icon/I0 = nt_render_capture(C, meta0)
+    if(!I0)
+        nt_save_render_failure(C, "[case_tag]_base_err", "capture_error:[meta0["error"]] raw=[meta0["raw_path"]]", "baseline", null, "")
+        CRASH("baseline capture failed for [case_tag]: [meta0["error"]]")
+
+    var/list/c0_err = list()
+    var/base_clk_geom = nt_check_core_and_exterior(I0, clk_core_x, clk_core_y, c0_err)
+    if(!base_clk_geom)
+        nt_save_render_failure(C, "[case_tag]_base_clk_geom", c0_err["summary"], "clk_core_and_exterior", c0_err["cmp"])
+    CHECK_EQ(base_clk_geom, 1)
+
+    var/list/s0_err = list()
+    var/base_shf_geom = nt_check_core_and_exterior(I0, shf_core_x, shf_core_y, s0_err)
+    if(!base_shf_geom)
+        nt_save_render_failure(C, "[case_tag]_base_shf_geom", s0_err["summary"], "shf_core_and_exterior ox=[ox] oy=[oy]", s0_err["cmp"])
+    CHECK_EQ(base_shf_geom, 1)
+
+    var/list/b_clk_st = list()
+    var/base_clk_blue = nt_strip_coherent_band(I0, clk_strip_x, clk_strip_y1, clk_strip_y2, 0, 10, 0, 10, 245, 255, 4, b_clk_st)
+    if(!base_clk_blue)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_base_clk_blue",
+            b_clk_st["summary"],
+            "clk_initial_blue",
+            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 0, "r_hi" = 10, "g_lo" = 0, "g_hi" = 10, "b_lo" = 245, "b_hi" = 255, "max_spread" = 4)
+        )
+    CHECK_EQ(base_clk_blue, 1)
+
+    var/list/b_shf_st = list()
+    var/base_shf_blue = nt_strip_coherent_band(I0, shf_strip_x, shf_strip_y1, shf_strip_y2, 0, 10, 0, 10, 245, 255, 4, b_shf_st)
+    if(!base_shf_blue)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_base_shf_blue",
+            b_shf_st["summary"],
+            "shf_initial_blue",
+            list("cmp_mode" = "rgb_band", "x1" = shf_strip_x, "y1" = shf_strip_y1, "w" = 1, "h" = 8, "r_lo" = 0, "r_hi" = 10, "g_lo" = 0, "g_hi" = 10, "b_lo" = 245, "b_hi" = 255, "max_spread" = 4)
+        )
+    CHECK_EQ(base_shf_blue, 1)
+
+    // 3. Restart both linear blue -> yellow -> blue outline animations in the same world update
+    var/f_clk = clock_atom.filters[1]
+    var/f_shf = shifted_atom.filters[1]
+    animate(f_clk, color = "#ffff00", time = 30, loop = -1)
+    animate(color = "#0000ff", time = 30)
+    animate(f_shf, color = "#ffff00", time = 30, loop = -1)
+    animate(color = "#0000ff", time = 30)
+
+    // Shared deadline across the entire intermediate-phase wait; fail closed on any capture error
+    var/mid_deadline = world.time + 140
+    var/found_mid = 0
+    var/icon/Imid = null
+    var/list/mid_clk_st = list()
+    while(world.time <= mid_deadline)
+        var/list/m = list()
+        var/icon/Ifrm = nt_render_capture(C, m, mid_deadline)
+        if(!Ifrm)
+            nt_save_render_failure(C, "[case_tag]_mid_err", "capture_error:[m["error"]] raw=[m["raw_path"]]", "mid_phase", null, "")
+            CRASH("mid-animation capture failed for [case_tag]: [m["error"]]")
+        mid_clk_st = list()
+        if(nt_strip_coherent_band(Ifrm, clk_strip_x, clk_strip_y1, clk_strip_y2, 64, 191, 64, 191, 64, 191, 4, mid_clk_st))
+            found_mid = 1
+            Imid = Ifrm
+            break
+        sleep(world.tick_lag)
+
+    if(!found_mid)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_nomid",
+            "missed_intermediate_phase_on_peer last=[mid_clk_st["summary"]]",
+            "px=[px] py=[py] pw=[pw] pz=[pz]",
+            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 64, "r_hi" = 191, "g_lo" = 64, "g_hi" = 191, "b_lo" = 64, "b_hi" = 191, "max_spread" = 4)
+        )
+        CRASH("missed intermediate outline phase on peer for [case_tag]")
+
+    var/list/mc_err = list()
+    var/mid_clk_geom = nt_check_core_and_exterior(Imid, clk_core_x, clk_core_y, mc_err)
+    if(!mid_clk_geom)
+        nt_save_render_failure(C, "[case_tag]_mid_clk_geom", mc_err["summary"], "mid_clk_geom", mc_err["cmp"])
+    CHECK_EQ(mid_clk_geom, 1)
+
+    var/list/ms_err = list()
+    var/mid_shf_geom = nt_check_core_and_exterior(Imid, shf_core_x, shf_core_y, ms_err)
+    if(!mid_shf_geom)
+        nt_save_render_failure(C, "[case_tag]_mid_shf_geom", ms_err["summary"], "mid_shf_geom ox=[ox] oy=[oy]", ms_err["cmp"])
+    CHECK_EQ(mid_shf_geom, 1)
+
+    // Narrow discriminator for 516.1666 (subject stuck on blue) vs solid yellow or missing outline
+    var/list/mid_shf_st = list()
+    var/subject_stuck_blue = nt_strip_coherent_band(Imid, shf_strip_x, shf_strip_y1, shf_strip_y2, 0, 10, 0, 10, 245, 255, 4, mid_shf_st)
+    var/list/mid_inter_st = list()
+    var/subject_intermediate = nt_strip_coherent_band(Imid, shf_strip_x, shf_strip_y1, shf_strip_y2, 48, 207, 48, 207, 48, 207, 4, mid_inter_st)
+    var/list/strip_diff = list()
+    var/subject_matches_peer = nt_strips_match_tol(Imid, clk_strip_x, clk_strip_y1, shf_strip_x, shf_strip_y1, 1, 8, 8, strip_diff)
+    if(subject_stuck_blue || !subject_intermediate)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_mid_coherence",
+            "peer=[mid_clk_st["summary"]] subject=[mid_inter_st["summary"]] stuck_blue=[subject_stuck_blue] inter=[subject_intermediate]",
+            "px=[px] py=[py] pw=[pw] pz=[pz] band=48..207 spread<=4",
+            list("cmp_mode" = "rgb_band", "x1" = shf_strip_x, "y1" = shf_strip_y1, "w" = 1, "h" = 8, "r_lo" = 48, "r_hi" = 207, "g_lo" = 48, "g_hi" = 207, "b_lo" = 48, "b_hi" = 207, "max_spread" = 4)
+        )
+    if(!subject_matches_peer)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_mid_peer_tol",
+            "peer=[mid_clk_st["summary"]] subject=[mid_shf_st["summary"]] [strip_diff["summary"]]",
+            "px=[px] py=[py] pw=[pw] pz=[pz] tol=8",
+            list("cmp_mode" = "strip_tol", "x1" = clk_strip_x, "y1" = clk_strip_y1, "x2" = shf_strip_x, "y2" = shf_strip_y1, "w" = 1, "h" = 8, "tol" = 8)
+        )
+    CHECK_EQ(subject_stuck_blue, 0)
+    CHECK_EQ(subject_intermediate, 1)
+    CHECK_EQ(subject_matches_peer, 1)
+    return (warm_peer_ok && base_clk_geom && base_shf_geom && base_clk_blue && base_shf_blue && mid_clk_geom && mid_shf_geom && !subject_stuck_blue && subject_intermediate && subject_matches_peer) ? 1 : 0
+
+/proc/check_render_outline_animate_offset()
+    var/outline_offset_ok = nt_check_outline_anim_case("2973738_xy", 5, -3, 0, 0)
+    CHECK_EQ(outline_offset_ok, 1)
+
+/proc/check_render_outline_animate_pixel_x()
+    var/outline_x_ok = nt_check_outline_anim_case("2973738_x", 5, 0, 0, 0)
+    CHECK_EQ(outline_x_ok, 1)
+
+/proc/check_render_outline_animate_pixel_y()
+    var/outline_y_ok = nt_check_outline_anim_case("2973738_y", 0, -3, 0, 0)
+    CHECK_EQ(outline_y_ok, 1)
+
+/proc/check_render_outline_animate_pixel_w()
+    var/outline_w_ok = nt_check_outline_anim_case("2973738_w", 0, 0, 5, 0)
+    CHECK_EQ(outline_w_ok, 1)
+
+/proc/check_render_outline_animate_pixel_z()
+    var/outline_z_ok = nt_check_outline_anim_case("2973738_z", 0, 0, 0, -3)
+    CHECK_EQ(outline_z_ok, 1)
+
+// ---------------------------------------------------------------------------
+// 2985014 (516.1678): Animating client.color preserves client pixel offsets
+// ---------------------------------------------------------------------------
+
+/proc/nt_verify_hud_refs(icon/I, sx, hud_ref_y, list/err_out)
+    // Independently prove tint-immune HUD anchor (8x8) and HUD copy (6x6 + 1px black ring) are intact,
+    // recording exact comparison metadata for whichever sub-check fails.
+    if(!nt_region_solid(I, 33, 129, 8, 8, "#ffffff", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = 33, "y1" = 129, "w" = 8, "h" = 8, "expected_hex" = "#ffffff")
+        return 0
+    if(!nt_region_solid(I, sx, hud_ref_y, 6, 6, "#ffffff", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "solid", "x1" = sx, "y1" = hud_ref_y, "w" = 6, "h" = 6, "expected_hex" = "#ffffff")
+        return 0
+    if(!nt_region_ring_solid(I, sx, hud_ref_y, 6, 6, "#000000", err_out))
+        if(err_out)
+            err_out["cmp"] = list("cmp_mode" = "ring_solid", "x1" = sx, "y1" = hud_ref_y, "w" = 6, "h" = 6, "expected_hex" = "#000000")
+        return 0
+    return 1
+
+/proc/nt_check_client_color_offset_case(case_tag, cpx, cpy, explicit_in_animate = 0)
+    var/client/C = nt_client
+
+    // Narrow 6x6 white world marker centered on eye tile (11,11,1) -> zero-offset DM (78..83, 78..83)
+    var/obj/nt_render_fixture/marker = new(locate(11, 11, 1))
+    marker.icon = nt_icon_box(14, 14, 19, 19, "#ffffff")
+
+    // Broad white world strip on row 2 covering both shifted and unshifted camera positions
+    var/icon/strip_ico = nt_icon_solid("#ffffff")
+    var/obj/nt_render_fixture/strip1 = new(locate(10, 10, 1))
+    strip1.icon = strip_ico
+    var/obj/nt_render_fixture/strip2 = new(locate(11, 10, 1))
+    strip2.icon = strip_ico
+    var/obj/nt_render_fixture/strip3 = new(locate(12, 10, 1))
+    strip3.icon = strip_ico
+
+    // Fixed tint-immune HUD anchor on row 5 tile (2,5): DM (33..40, 129..136)
+    var/obj/nt_render_fixture/hud_anchor = new()
+    hud_anchor.icon = nt_icon_box(1, 1, 8, 8, "#ffffff")
+    hud_anchor.plane = 50
+    hud_anchor.appearance_flags = NO_CLIENT_COLOR
+    hud_anchor.screen_loc = "2,5"
+    C.screen += hud_anchor
+
+    // 1. Measure zero-offset footprint and untinted white strip endpoint
+    var/list/m0 = list()
+    var/icon/I0 = nt_render_capture(C, m0)
+    if(!I0)
+        nt_save_render_failure(C, "[case_tag]_zero_err", "capture_error:[m0["error"]] raw=[m0["raw_path"]]", "zero_offset", null, "")
+        CRASH("zero-offset capture failed for [case_tag]: [m0["error"]]")
+    var/list/z_diff = list()
+    var/zero_ok = nt_region_solid(I0, 78, 78, 6, 6, "#ffffff", z_diff)
+    if(!zero_ok)
+        nt_save_render_failure(C, "[case_tag]_zero", z_diff["summary"], "zero_offset_marker", list("cmp_mode" = "solid", "x1" = 78, "y1" = 78, "w" = 6, "h" = 6, "expected_hex" = "#ffffff"))
+    CHECK_EQ(zero_ok, 1)
+
+    var/zero_anc = nt_region_solid(I0, 33, 129, 8, 8, "#ffffff", null)
+    if(!zero_anc)
+        nt_save_render_failure(C, "[case_tag]_zero_anc", "hud_anchor_mismatch", "hud_anchor_white", list("cmp_mode" = "solid", "x1" = 33, "y1" = 129, "w" = 8, "h" = 8, "expected_hex" = "#ffffff"))
+    CHECK_EQ(zero_anc, 1)
+
+    var/list/strip_white = nt_pixel_rgb(I0.GetPixel(80, 52))
+    if(!strip_white)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_zero_strip",
+            "transparent_strip_pixel",
+            "white_strip",
+            list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 245, "r_hi" = 255, "g_lo" = 245, "g_hi" = 255, "b_lo" = 0, "b_hi" = 255)
+        )
+        CRASH("transparent white strip pixel for [case_tag]")
+    var/g_white = strip_white[2]
+    var/white_strip_ok = (strip_white[1] >= 245 && g_white >= 245)
+    if(!white_strip_ok)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_zero_strip_band",
+            "rgb=([strip_white[1]],[strip_white[2]],[strip_white[3]])",
+            "white_strip_r>=245_g>=245",
+            list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 245, "r_hi" = 255, "g_lo" = 245, "g_hi" = 255, "b_lo" = 0, "b_hi" = 255)
+        )
+    CHECK_EQ(white_strip_ok, 1)
+
+    // 2. Apply client pixel offsets (+cpx, +cpy); world shifts by (-cpx, -cpy)
+    var/sx = 78 - cpx
+    var/sy = 78 - cpy
+    C.pixel_x = cpx
+    C.pixel_y = cpy
+
+    // Stationary tint-immune HUD copy of expected shifted 6x6 footprint on row 5 (X=sx..sx+5, Y=140..145)
+    var/hud_ref_y = 140
+    var/obj/nt_render_fixture/hud_copy = new()
+    hud_copy.icon = nt_icon_box(sx - 64, hud_ref_y - 128, sx - 64 + 5, hud_ref_y - 128 + 5, "#ffffff")
+    hud_copy.plane = 50
+    hud_copy.appearance_flags = NO_CLIENT_COLOR
+    hud_copy.screen_loc = "3,5"
+    C.screen += hud_copy
+
+    var/list/m1 = list()
+    var/icon/I1 = nt_render_capture(C, m1)
+    if(!I1)
+        nt_save_render_failure(C, "[case_tag]_shifted_err", "capture_error:[m1["error"]] raw=[m1["raw_path"]]", "shifted_baseline", null, "")
+        CRASH("shifted baseline capture failed for [case_tag]: [m1["error"]]")
+    var/list/h1_err = list()
+    var/base_hud_ok = nt_verify_hud_refs(I1, sx, hud_ref_y, h1_err)
+    if(!base_hud_ok)
+        nt_save_render_failure(C, "[case_tag]_base_hud", h1_err["summary"], "base_hud_refs", h1_err["cmp"])
+    CHECK_EQ(base_hud_ok, 1)
+
+    var/list/b1_diff = list()
+    var/base_mask_ok = nt_regions_red_mask_match(I1, sx - 1, hud_ref_y - 1, sx - 1, sy - 1, 8, 8, 180, 30, b1_diff)
+    if(!base_mask_ok)
+        nt_save_render_failure(C, "[case_tag]_base_mask", b1_diff["summary"], "shifted_baseline_mask", list("cmp_mode" = "red_mask", "x1" = sx - 1, "y1" = hud_ref_y - 1, "x2" = sx - 1, "y2" = sy - 1, "w" = 8, "h" = 8, "red_hi" = 180, "red_lo" = 30))
+    CHECK_EQ(base_mask_ok, 1)
+
+    var/list/bo1_diff = list()
+    var/base_orig_black = nt_region_solid(I1, 78, 78, 6, 6, "#000000", bo1_diff)
+    if(!base_orig_black)
+        nt_save_render_failure(C, "[case_tag]_base_orig", bo1_diff["summary"], "base_old_pos_black", list("cmp_mode" = "solid", "x1" = 78, "y1" = 78, "w" = 6, "h" = 6, "expected_hex" = "#000000"))
+    CHECK_EQ(base_orig_black, 1)
+
+    // 3. Apply red-high tint (#ff2020), measure tinted green endpoint, and verify shifted silhouette before animation
+    C.color = "#ff2020"
+    var/list/m2 = list()
+    var/icon/I2 = nt_render_capture(C, m2)
+    if(!I2)
+        nt_save_render_failure(C, "[case_tag]_tinted_err", "capture_error:[m2["error"]] raw=[m2["raw_path"]]", "tinted_baseline", null, "")
+        CRASH("tinted baseline capture failed for [case_tag]: [m2["error"]]")
+    var/list/strip_tinted = nt_pixel_rgb(I2.GetPixel(80, 52))
+    if(!strip_tinted)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_tinted_strip",
+            "transparent_strip_pixel",
+            "tinted_strip",
+            list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 240, "r_hi" = 255, "g_lo" = 0, "g_hi" = 50, "b_lo" = 0, "b_hi" = 255)
+        )
+        CRASH("transparent tinted strip pixel for [case_tag]")
+    var/g_tinted = strip_tinted[2]
+    var/tinted_strip_ok = (strip_tinted[1] >= 240 && g_tinted <= 50)
+    if(!tinted_strip_ok)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_tinted_strip_band",
+            "rgb=([strip_tinted[1]],[strip_tinted[2]],[strip_tinted[3]])",
+            "tinted_strip_r>=240_g<=50",
+            list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 240, "r_hi" = 255, "g_lo" = 0, "g_hi" = 50, "b_lo" = 0, "b_hi" = 255)
+        )
+    CHECK_EQ(tinted_strip_ok, 1)
+
+    var/list/h2_err = list()
+    var/tint_hud_ok = nt_verify_hud_refs(I2, sx, hud_ref_y, h2_err)
+    if(!tint_hud_ok)
+        nt_save_render_failure(C, "[case_tag]_tint_hud", h2_err["summary"], "tint_hud_refs", h2_err["cmp"])
+    CHECK_EQ(tint_hud_ok, 1)
+
+    var/list/t_mask_diff = list()
+    var/tint_mask_ok = nt_regions_red_mask_match(I2, sx - 1, hud_ref_y - 1, sx - 1, sy - 1, 8, 8, 180, 30, t_mask_diff)
+    if(!tint_mask_ok)
+        nt_save_render_failure(C, "[case_tag]_tint_mask", t_mask_diff["summary"], "tinted_pre_anim_mask", list("cmp_mode" = "red_mask", "x1" = sx - 1, "y1" = hud_ref_y - 1, "x2" = sx - 1, "y2" = sy - 1, "w" = 8, "h" = 8, "red_hi" = 180, "red_lo" = 30))
+    CHECK_EQ(tint_mask_ok, 1)
+
+    var/tint_orig_black = nt_region_solid(I2, 78, 78, 6, 6, "#000000", null)
+    if(!tint_orig_black)
+        nt_save_render_failure(C, "[case_tag]_tint_orig", "old_pos_not_black_when_tinted", "tint_old_pos_black", list("cmp_mode" = "solid", "x1" = 78, "y1" = 78, "w" = 6, "h" = 6, "expected_hex" = "#000000"))
+    CHECK_EQ(tint_orig_black, 1)
+
+    var/g_span = g_white - g_tinted
+    var/g_lo = g_tinted + round(g_span / 4)
+    var/g_hi = g_white - round(g_span / 4)
+
+    // 4. Animate client.color back to null; share one bounded deadline for mid-animation wait
+    if(explicit_in_animate)
+        animate(C, color = null, pixel_x = cpx, pixel_y = cpy, time = 30)
+    else
+        animate(C, color = null, time = 30)
+
+    var/mid_deadline = world.time + 120
+    var/found_mid = 0
+    var/icon/Imid = null
+    var/mid_g = 0
+    while(world.time <= mid_deadline)
+        var/list/m = list()
+        var/icon/Ifrm = nt_render_capture(C, m, mid_deadline)
+        if(!Ifrm)
+            nt_save_render_failure(C, "[case_tag]_mid_err", "capture_error:[m["error"]] raw=[m["raw_path"]]", "mid_tint", null, "")
+            CRASH("mid-tint capture failed for [case_tag]: [m["error"]]")
+        var/list/st = nt_pixel_rgb(Ifrm.GetPixel(80, 52))
+        if(!st)
+            nt_save_render_failure(
+                C,
+                "[case_tag]_mid_strip",
+                "transparent_strip_pixel",
+                "mid_strip",
+                list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 240, "r_hi" = 255, "g_lo" = g_lo, "g_hi" = g_hi, "b_lo" = 0, "b_hi" = 255)
+            )
+            CRASH("transparent mid-tint strip pixel for [case_tag]")
+        if(st[1] >= 240 && st[2] >= g_lo && st[2] <= g_hi)
+            found_mid = 1
+            Imid = Ifrm
+            mid_g = st[2]
+            break
+        sleep(world.tick_lag)
+
+    if(!found_mid)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_nomid",
+            "missed_intermediate_tint_frame",
+            "g_range=[g_lo]..[g_hi]",
+            list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 240, "r_hi" = 255, "g_lo" = g_lo, "g_hi" = g_hi, "b_lo" = 0, "b_hi" = 255)
+        )
+        CRASH("missed intermediate tint frame for [case_tag]")
+
+    var/list/hm_err = list()
+    var/hud_ok = nt_verify_hud_refs(Imid, sx, hud_ref_y, hm_err)
+    if(!hud_ok)
+        nt_save_render_failure(C, "[case_tag]_mid_hud", "mid_g=[mid_g] [hm_err["summary"]]", "mid_hud_refs", hm_err["cmp"])
+    CHECK_EQ(hud_ok, 1)
+
+    var/list/mask_diff = list()
+    var/mask_ok = nt_regions_red_mask_match(Imid, sx - 1, hud_ref_y - 1, sx - 1, sy - 1, 8, 8, 180, 30, mask_diff)
+    if(!mask_ok)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_mid_mask",
+            "mid_g=[mid_g] [mask_diff["summary"]]",
+            "cpx=[cpx] cpy=[cpy] explicit=[explicit_in_animate]",
+            list("cmp_mode" = "red_mask", "x1" = sx - 1, "y1" = hud_ref_y - 1, "x2" = sx - 1, "y2" = sy - 1, "w" = 8, "h" = 8, "red_hi" = 180, "red_lo" = 30)
+        )
+    CHECK_EQ(mask_ok, 1)
+
+    var/list/orig_diff = list()
+    var/orig_black = nt_region_solid(Imid, 78, 78, 6, 6, "#000000", orig_diff)
+    if(!orig_black)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_mid_orig",
+            "mid_g=[mid_g] [orig_diff["summary"]]",
+            "mid_old_pos_black",
+            list("cmp_mode" = "solid", "x1" = 78, "y1" = 78, "w" = 6, "h" = 6, "expected_hex" = "#000000")
+        )
+    CHECK_EQ(orig_black, 1)
+
+    // 5. Wait for terminal untinted endpoint (matching measured baseline white) plus a fresh settled frame
+    var/end_deadline = world.time + 140
+    var/found_end = 0
+    var/icon/Iend = null
+    while(world.time <= end_deadline)
+        var/list/m = list()
+        var/icon/Ifrm = nt_render_capture(C, m, end_deadline)
+        if(!Ifrm)
+            nt_save_render_failure(C, "[case_tag]_end_err", "capture_error:[m["error"]] raw=[m["raw_path"]]", "terminal_frame", null, "")
+            CRASH("terminal capture failed for [case_tag]: [m["error"]]")
+        var/list/st = nt_pixel_rgb(Ifrm.GetPixel(80, 52))
+        if(!st)
+            nt_save_render_failure(
+                C,
+                "[case_tag]_end_strip",
+                "transparent_strip_pixel",
+                "terminal_strip",
+                list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 245, "r_hi" = 255, "g_lo" = g_white - 4, "g_hi" = 255, "b_lo" = g_white - 4, "b_hi" = 255)
+            )
+            CRASH("transparent terminal strip pixel for [case_tag]")
+        if(st[1] >= 245 && st[2] >= g_white - 4 && st[3] >= g_white - 4)
+            found_end = 1
+            Iend = Ifrm
+            break
+        sleep(world.tick_lag)
+
+    if(!found_end)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_noend",
+            "missed_terminal_untinted_frame",
+            "g_white=[g_white]",
+            list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 245, "r_hi" = 255, "g_lo" = g_white - 4, "g_hi" = 255, "b_lo" = g_white - 4, "b_hi" = 255)
+        )
+        CRASH("missed terminal untinted frame for [case_tag]")
+
+    var/list/he_err = list()
+    var/end_hud_ok = nt_verify_hud_refs(Iend, sx, hud_ref_y, he_err)
+    if(!end_hud_ok)
+        nt_save_render_failure(C, "[case_tag]_end_hud", he_err["summary"], "end_hud_refs", he_err["cmp"])
+    CHECK_EQ(end_hud_ok, 1)
+
+    var/list/em_diff = list()
+    var/end_mask_ok = nt_regions_red_mask_match(Iend, sx - 1, hud_ref_y - 1, sx - 1, sy - 1, 8, 8, 180, 30, em_diff)
+    if(!end_mask_ok)
+        nt_save_render_failure(C, "[case_tag]_end_mask", em_diff["summary"], "terminal_mask", list("cmp_mode" = "red_mask", "x1" = sx - 1, "y1" = hud_ref_y - 1, "x2" = sx - 1, "y2" = sy - 1, "w" = 8, "h" = 8, "red_hi" = 180, "red_lo" = 30))
+    CHECK_EQ(end_mask_ok, 1)
+
+    var/list/eo_diff = list()
+    var/end_orig_black = nt_region_solid(Iend, 78, 78, 6, 6, "#000000", eo_diff)
+    if(!end_orig_black)
+        nt_save_render_failure(C, "[case_tag]_end_orig", eo_diff["summary"], "terminal_old_pos_black", list("cmp_mode" = "solid", "x1" = 78, "y1" = 78, "w" = 6, "h" = 6, "expected_hex" = "#000000"))
+    CHECK_EQ(end_orig_black, 1)
+
+    // Confirm one subsequent fresh settled frame still holds untinted white and shifted marker
+    sleep(world.tick_lag * 2)
+    var/list/ms = list()
+    var/icon/Iset = nt_render_capture(C, ms)
+    if(!Iset)
+        nt_save_render_failure(C, "[case_tag]_settled_err", "capture_error:[ms["error"]] raw=[ms["raw_path"]]", "settled_frame", null, "")
+        CRASH("settled frame capture failed for [case_tag]: [ms["error"]]")
+    var/list/st_set = nt_pixel_rgb(Iset.GetPixel(80, 52))
+    var/set_white_ok = (st_set && st_set[1] >= 245 && st_set[2] >= g_white - 4 && st_set[3] >= g_white - 4)
+    if(!set_white_ok)
+        var/set_rgb_txt = st_set ? "rgb=([st_set[1]],[st_set[2]],[st_set[3]])" : "transparent_strip_pixel"
+        nt_save_render_failure(
+            C,
+            "[case_tag]_settled_white",
+            set_rgb_txt,
+            "settled_white_strip_g>=[g_white - 4]",
+            list("cmp_mode" = "rgb_band", "x1" = 80, "y1" = 52, "w" = 1, "h" = 1, "r_lo" = 245, "r_hi" = 255, "g_lo" = g_white - 4, "g_hi" = 255, "b_lo" = g_white - 4, "b_hi" = 255)
+        )
+    var/list/hs_err = list()
+    var/set_hud_ok = nt_verify_hud_refs(Iset, sx, hud_ref_y, hs_err)
+    if(!set_hud_ok)
+        nt_save_render_failure(C, "[case_tag]_settled_hud", hs_err["summary"], "settled_hud_refs", hs_err["cmp"])
+    var/list/sm_diff = list()
+    var/set_mask_ok = nt_regions_red_mask_match(Iset, sx - 1, hud_ref_y - 1, sx - 1, sy - 1, 8, 8, 180, 30, sm_diff)
+    if(!set_mask_ok)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_settled_mask",
+            sm_diff["summary"],
+            "settled_post_terminal_mask",
+            list("cmp_mode" = "red_mask", "x1" = sx - 1, "y1" = hud_ref_y - 1, "x2" = sx - 1, "y2" = sy - 1, "w" = 8, "h" = 8, "red_hi" = 180, "red_lo" = 30)
+        )
+    CHECK_EQ(set_white_ok, 1)
+    CHECK_EQ(set_hud_ok, 1)
+    CHECK_EQ(set_mask_ok, 1)
+    return (zero_ok && zero_anc && white_strip_ok && base_hud_ok && base_mask_ok && base_orig_black && tinted_strip_ok && tint_hud_ok && tint_mask_ok && tint_orig_black && hud_ok && mask_ok && orig_black && end_hud_ok && end_mask_ok && end_orig_black && set_white_ok && set_hud_ok && set_mask_ok) ? 1 : 0
+
+/proc/check_render_client_color_offset()
+    var/color_offset_ok = nt_check_client_color_offset_case("2985014_xy", 12, -9, 0)
+    CHECK_EQ(color_offset_ok, 1)
+
+/proc/check_render_client_color_pixel_x()
+    var/color_x_ok = nt_check_client_color_offset_case("2985014_x", 12, 0, 0)
+    CHECK_EQ(color_x_ok, 1)
+
+/proc/check_render_client_color_pixel_y()
+    var/color_y_ok = nt_check_client_color_offset_case("2985014_y", 0, -9, 0)
+    CHECK_EQ(color_y_ok, 1)
+
+/proc/check_render_client_color_workaround()
+    var/color_workaround_ok = nt_check_client_color_offset_case("2985014_workaround", 12, -9, 1)
+    CHECK_EQ(color_workaround_ok, 1)

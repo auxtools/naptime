@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -298,8 +299,6 @@ class ClientReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected engine error"):
             report.parse(diag_log, "wine")
 
-        # Client mode requires complete matching DM/DD + MS Windows header,
-        # while headless compiler-only logs keep working without require_daemon.
         full_log = make_client_log("515.1637", [("client/skin/round_trip", "PASS", "", ())])
         dm_only_log = full_log.replace("naptime  DM 515.1637  DD 515.1637  MS Windows", "naptime  DM 515.1637", 1)
         no_sys_log = full_log.replace("naptime  DM 515.1637  DD 515.1637  MS Windows", "naptime  DM 515.1637  DD 515.1637", 1)
@@ -314,7 +313,22 @@ class ClientReportTests(unittest.TestCase):
 class ClientMatrixTests(unittest.TestCase):
     def test_client_default_and_full_builds(self):
         default_builds = list(matrix.builds("wine", full=False, client=True))
-        self.assertEqual(default_builds[:4], ["515.1637", "515.1638", "515.1645", "515.1646"])
+        expected_prefix = [
+            "515.1637",
+            "515.1638",
+            "515.1645",
+            "515.1646",
+            "516.1652",
+            "516.1653",
+            "516.1654",
+            "516.1655",
+            "516.1656",
+            "516.1666",
+            "516.1667",
+            "516.1677",
+            "516.1678",
+        ]
+        self.assertEqual(default_builds[: len(expected_prefix)], expected_prefix)
         self.assertEqual(default_builds[-1], matrix.VERSIONS[-1])
         self.assertEqual(len(default_builds), len(set(default_builds)))
 
@@ -434,24 +448,44 @@ class ClientMatrixTests(unittest.TestCase):
             )
             seen_cmds = []
 
-            def fake_run(cmd, cwd, capture_output, timeout):
-                seen_cmds.append(cmd)
-                return fake_run.reply
+            class FakePopen:
+                def __init__(self, cmd, stdout, stderr, cwd, **kwargs):
+                    seen_cmds.append(cmd)
+                    self.returncode = FakePopen.reply.returncode
+                    stdout.write(FakePopen.reply.stdout)
+                    stdout.flush()
+                    self._stderr = FakePopen.reply.stderr
 
-            with patch("ci.matrix.subprocess.run", side_effect=fake_run):
-                fake_run.reply = subprocess.CompletedProcess([], 0, ok_log.encode(), b"")
+                def communicate(self, timeout=None):
+                    return (None, self._stderr)
+
+            with patch("ci.matrix.subprocess.Popen", FakePopen):
+                FakePopen.reply = subprocess.CompletedProcess([], 0, ok_log.encode(), b"")
                 self.assertTrue(matrix.run_client("515.1637", "skin", root, expected_cases))
                 self.assertIn("--client", seen_cmds[-1])
                 self.assertIn("--client-suite", seen_cmds[-1])
                 self.assertIn("--verbose", seen_cmds[-1])
                 self.assertIn("--trace", seen_cmds[-1])
 
-                fake_run.reply = subprocess.CompletedProcess([], 3, unavail_log.encode(), b"")
+                FakePopen.reply = subprocess.CompletedProcess([], 3, unavail_log.encode(), b"")
                 with redirect_stdout(io.StringIO()) as out:
                     self.assertFalse(matrix.run_client("515.1637", "skin", root, expected_cases))
                 self.assertIn("wholly unavailable", out.getvalue())
 
-                fake_run.reply = subprocess.CompletedProcess([], 3, xpass_log.encode(), b"")
+                # Required suite with UNSUPPORTED + remaining eligible rows UNAVAILABLE must also fail
+                mixed_unavail = make_client_log(
+                    "515.1637",
+                    [
+                        ("client/skin/round_trip", "UNSUPPORTED", "requires 516", ()),
+                        ("client/skin/winget/json", "UNAVAILABLE", "missing display", ()),
+                    ],
+                )
+                FakePopen.reply = subprocess.CompletedProcess([], 3, mixed_unavail.encode(), b"")
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertFalse(matrix.run_client("515.1637", "skin", root, expected_cases))
+                self.assertIn("wholly unavailable", out.getvalue())
+
+                FakePopen.reply = subprocess.CompletedProcess([], 3, xpass_log.encode(), b"")
                 with redirect_stdout(io.StringIO()) as out:
                     self.assertFalse(matrix.run_client("515.1637", "skin", root, expected_cases))
                 self.assertIn("unexpected pass", out.getvalue())
@@ -480,6 +514,193 @@ class ClientMatrixTests(unittest.TestCase):
             self.assertEqual((dest / "d3dx9_43.dll").read_bytes(), b"MZ-D3DX9")
             self.assertEqual((dest / "d3dcompiler_43.dll").read_bytes(), b"MZ-COMP")
 
+            # Missing D3DCompiler CAB must fail loudly (required for rendering HLSL filters)
+            zip_missing_comp = root / "516.1693_no_comp.zip"
+            with zipfile.ZipFile(zip_missing_comp, "w") as zf:
+                zf.writestr("byond/directx/Jun2010_d3dx9_43_x86.cab", b"FAKECAB")
+            with (
+                patch("ci.matrix.download_archive", return_value=zip_missing_comp),
+                self.assertRaisesRegex(ValueError, "Jun2010_D3DCompiler_43_x86.cab"),
+            ):
+                matrix.extract_d3dx9(root / "dest_missing_cab", "516.1693")
+
+            # CAB failing to yield d3dcompiler_43.dll must fail loudly
+            def fake_cabextract_no_comp(cmd, check=True):
+                out_dir = Path(cmd[cmd.index("-d") + 1])
+                (out_dir / "d3dx9_43.dll").write_bytes(b"MZ-D3DX9")
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with (
+                patch("ci.matrix.download_archive", return_value=zip_path),
+                patch("ci.matrix.subprocess.run", side_effect=fake_cabextract_no_comp),
+                self.assertRaisesRegex(ValueError, "d3dcompiler_43.dll"),
+            ):
+                matrix.extract_d3dx9(root / "dest_missing_dll", "516.1693")
+
+    def test_milestone2_suite_routing_and_rendering_unavailable_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(
+                root,
+                reports_extra=(
+                    "2962320\tCENTER screen_locs are being parsed wrong and messing up display",
+                ),
+            )
+            (root / "client" / "rendering.dme").write_text(
+                '#include "../framework/runner.dm"\n'
+                '#include "../framework/client.dm"\n'
+                '#include "render_helper.dm"\n'
+                "/proc/nt_client_register()\n"
+                '    test("client/rendering/screen_loc/center_control", /proc/check_center_ctrl, 2962320)\n'
+                '    test("client/rendering/screen_loc/center_offset_x", /proc/check_center_x, 2962320)\n'
+                "/proc/shared_center_helper()\n"
+                "    CHECK_EQ(1, 1)\n"
+                "/proc/check_center_ctrl()\n"
+                "    shared_center_helper()\n"
+                "    helper_check_pixel()\n"
+                "    CHECK_EQ(3, 3)\n"
+                "/proc/check_center_x()\n"
+                "    shared_center_helper()\n"
+                "    CHECK_EQ(4, 4)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "render_helper.dm").write_text(
+                "/proc/helper_check_pixel()\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(report.select_client_suites("", False, root), ["rendering", "skin"])
+            self.assertEqual(
+                report.select_client_suites("client/rendering/screen_loc/center_offset_x", True, root),
+                ["rendering"],
+            )
+            self.assertEqual(report.select_client_suites("client/skin/winget", False, root), ["skin"])
+            self.assertEqual(report.select_client_suites("client", False, root), ["rendering", "skin"])
+            self.assertEqual(report.select_client_suites("client/nonexistent", False, root), [])
+
+            # Audit --client --client-suite rendering picks up shared helper procs + #include render_helper.dm
+            cases = report.client_catalog(root)
+            sites, reg, dups = audit.read_sources(root, client=True, client_suite="rendering")
+            self.assertEqual(reg, {"client/rendering/screen_loc/center_control", "client/rendering/screen_loc/center_offset_x"})
+            self.assertEqual(dups, set())
+            self.assertIn("client/rendering.dme:8", sites)
+            self.assertIn("client/render_helper.dm:2", sites)
+            expected_callers = frozenset({
+                "client/rendering/screen_loc/center_control",
+                "client/rendering/screen_loc/center_offset_x",
+            })
+            self.assertEqual(sites["client/rendering.dme:8"], expected_callers)
+            self.assertEqual(sites["client/render_helper.dm:2"], frozenset({"client/rendering/screen_loc/center_control"}))
+
+            log_path = root / "516.1654-rendering.log"
+            log_path.write_text(
+                make_client_log(
+                    "516.1654",
+                    [
+                        ("client/rendering/screen_loc/center_control", "PASS", "", ()),
+                        ("client/rendering/screen_loc/center_offset_x", "PASS", "", ()),
+                    ],
+                    checks={
+                        "client/rendering/screen_loc/center_control": [
+                            ("rendering.dme:8", "PASS"),
+                            ("render_helper.dm:2", "PASS"),
+                            ("rendering.dme:12", "PASS"),
+                        ],
+                        "client/rendering/screen_loc/center_offset_x": [
+                            ("client\\rendering.dme:8", "PASS"),
+                            ("rendering.dme:15", "PASS"),
+                        ],
+                    },
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = audit.audit([log_path], [], False, client=True, client_suite="rendering")
+                self.assertEqual(code, 0, out.getvalue())
+                self.assertIn("2/2 cases  4/4 static assertion sites", out.getvalue())
+
+            # Negative test (Finding #1): warm-up-only sibling crediting must fail audit!
+            (root / "client" / "rendering.dme").write_text(
+                '#include "../framework/runner.dm"\n'
+                '#include "../framework/client.dm"\n'
+                "/proc/nt_client_register()\n"
+                '    test("client/rendering/filter/outline_animate_pixel_x", /proc/check_px, 2962320)\n'
+                '    test("client/rendering/filter/outline_animate_pixel_y", /proc/check_py, 2962320)\n'
+                "/proc/shared_outline_helper()\n"
+                "    CHECK_EQ(1, 1)\n"
+                "    CHECK_EQ(2, 2)\n"
+                "/proc/check_px()\n"
+                "    shared_outline_helper()\n"
+                "/proc/check_py()\n"
+                "    shared_outline_helper()\n",
+                encoding="utf-8",
+            )
+            sibling_cases = report.client_catalog(root)
+            warmup_log = root / "516.1654-warmup-only.log"
+            warmup_log.write_text(
+                make_client_log(
+                    "516.1654",
+                    [
+                        ("client/rendering/filter/outline_animate_pixel_x", "PASS", "", ()),
+                        ("client/rendering/filter/outline_animate_pixel_y", "PASS", "", ()),
+                    ],
+                    checks={
+                        "client/rendering/filter/outline_animate_pixel_x": [
+                            ("rendering.dme:7", "PASS"),
+                            ("rendering.dme:8", "PASS"),
+                        ],
+                        "client/rendering/filter/outline_animate_pixel_y": [
+                            ("rendering.dme:7", "PASS"),
+                        ],
+                    },
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=sibling_cases),
+            ):
+                out_w = io.StringIO()
+                with redirect_stdout(out_w):
+                    code_w = audit.audit([warmup_log], [], False, client=True, client_suite="rendering")
+                self.assertEqual(code_w, 1, out_w.getvalue())
+                self.assertIn("Missing own site  client/rendering/filter/outline_animate_pixel_y", out_w.getvalue())
+
+            # Wholly unavailable rendering suite must never pass green
+            unavail_render = make_client_log(
+                "516.1653",
+                [
+                    ("client/rendering/screen_loc/center_control", "UNAVAILABLE", "missing capture", ()),
+                    ("client/rendering/screen_loc/center_offset_x", "UNAVAILABLE", "missing capture", ()),
+                ],
+            )
+            class FakePopenUnavail:
+                def __init__(self, cmd, stdout, stderr, cwd, **kwargs):
+                    self.returncode = 3
+                    stdout.write(unavail_render.encode())
+                    stdout.flush()
+
+                def communicate(self, timeout=None):
+                    return (None, b"")
+
+            with (
+                patch("ci.matrix.subprocess.Popen", FakePopenUnavail),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertFalse(
+                    matrix.run_client(
+                        "516.1653",
+                        "rendering",
+                        root,
+                        {"client/rendering/screen_loc/center_control", "client/rendering/screen_loc/center_offset_x"},
+                    )
+                )
+            self.assertIn("wholly unavailable", out.getvalue())
+
 
 class ClientAuditTests(unittest.TestCase):
     def test_client_audit_passes_with_bare_and_windows_paths(self):
@@ -490,8 +711,9 @@ class ClientAuditTests(unittest.TestCase):
             sites, _, _ = audit.read_sources(root, client=True)
             # Determine exact CHECK_EQ line numbers in SAMPLE_SKIN_DME
             by_owner = {}
-            for site, owner in sites.items():
-                by_owner.setdefault(owner, []).append(site.split(":", 1)[1])
+            for site, owners in sites.items():
+                for owner in (owners if isinstance(owners, (set, frozenset)) else (owners,)):
+                    by_owner.setdefault(owner, []).append(site.split(":", 1)[1])
 
             log_515 = root / "515.1637-skin.log"
             log_515.write_text(
@@ -551,8 +773,9 @@ class ClientAuditTests(unittest.TestCase):
             cases = report.client_catalog(root)
             sites, _, _ = audit.read_sources(root, client=True)
             by_owner = {}
-            for site, owner in sites.items():
-                by_owner.setdefault(owner, []).append(site.split(":", 1)[1])
+            for site, owners in sites.items():
+                for owner in (owners if isinstance(owners, (set, frozenset)) else (owners,)):
+                    by_owner.setdefault(owner, []).append(site.split(":", 1)[1])
 
             # Wrong site attribution + missing future_only execution
             log_bad = root / "bad.log"
@@ -662,7 +885,19 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn("contents: read", text)
         self.assertIn("persist-credentials: false", text)
         self.assertIn("runs-on: ubuntu-24.04", text)
-        for pkg in ("wine", "wine32:i386", "xvfb", "xauth", "xdotool", "imagemagick", "cabextract", "openssl"):
+        for pkg in (
+            "wine",
+            "wine32:i386",
+            "libgl1:i386",
+            "libglx-mesa0:i386",
+            "libgl1-mesa-dri:i386",
+            "xvfb",
+            "xauth",
+            "xdotool",
+            "imagemagick",
+            "cabextract",
+            "openssl",
+        ):
             self.assertIn(pkg, text)
 
         # Deterministic VC++ runtime + d3dx9_43 extraction + display & artifact wiring
@@ -693,6 +928,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn('NAPTIME_WINE_TMPDIR="$RUNNER_TEMP/client-tmp"', text)
         self.assertIn("prepare-d3dx9", text)
         self.assertIn("d3dx9_43.dll", text)
+        self.assertIn("d3dcompiler_43.dll", text)
         self.assertIn("mfc140u.dll", text)
         self.assertIn("msvcp140.dll", text)
         self.assertIn("vcruntime140.dll", text)
@@ -703,7 +939,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn("python3 -m ci.audit", text)
         self.assertIn("if: always()", text)
 
-        # GitHub Actions forbids runner.* context in workflow-level or job-level env: blocks
         lines = text.splitlines()
         in_top_env = False
         in_job_env = False
@@ -796,14 +1031,192 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             )
             self.assertEqual(res_bad.returncode, 2, res_bad.stdout + res_bad.stderr)
 
+    def test_run_sh_client_filter_unmatched_and_catalog_errors(self):
+        run_sh = report.ROOT / "run.sh"
+        for argv in (
+            ["--client", "--filter", "client/rendering/absent"],
+            ["--client", "--filter", "client/rendering/absent", "--list"],
+            ["--client", "--filter", "client/rendering/absent", "--exact", "--verbose"],
+        ):
+            with self.subTest(argv=argv):
+                res = subprocess.run(
+                    ["bash", str(run_sh), *argv],
+                    cwd=report.ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("ERROR selection  no cases", res.stderr)
+
+        res_cli = subprocess.run(
+            [sys.executable, "-m", "ci.report", "client-suites", "--filter", "client/rendering/absent"],
+            cwd=report.ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(res_cli.returncode, 2, res_cli.stdout + res_cli.stderr)
+        self.assertIn("ERROR selection  no cases", res_cli.stderr)
+
+        # Genuine catalog errors during filter routing must surface their real diagnostic
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "client").mkdir()
+            (root / "report").mkdir()
+            shutil.copytree(report.ROOT / "ci", root / "ci", ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "client" / "wine_client.py").write_text("# stub\n", encoding="utf-8")
+            (root / "report" / "reports.tsv").write_text("2924046\tknown title\n", encoding="utf-8")
+            (root / "report" / "topics.tsv").write_text("headless/only\t#topic\n", encoding="utf-8")
+            (root / "client" / "skin.dme").write_text(
+                '/proc/nt_client_register()\n'
+                '    test("client/skin/round_trip", /proc/check_rt, list(9999999))\n'
+                "/proc/check_rt()\n    CHECK_EQ(1, 1)\n",
+                encoding="utf-8",
+            )
+            run_copy = root / "run.sh"
+            run_copy.write_text(run_sh.read_text(encoding="utf-8"), encoding="utf-8")
+            run_copy.chmod(0o755)
+
+            res_err = subprocess.run(
+                ["bash", str(run_copy), "--client", "--filter", "client/skin/round_trip"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_err.returncode, 2, res_err.stdout + res_err.stderr)
+            self.assertIn("Missing report titles", res_err.stderr)
+            self.assertNotIn("ERROR selection  no cases", res_err.stderr)
+
+    def test_m2_helper_ownership_include_discovery_and_timeout_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "client").mkdir(parents=True)
+            (root / "report").mkdir(parents=True)
+            (root / "report" / "reports.tsv").write_text(
+                "2924046\twinget as json function has an odd return for strings\n",
+                encoding="utf-8",
+            )
+            (root / "report" / "topics.tsv").write_text("headless/only\t#topic\n", encoding="utf-8")
+            (root / "client" / "render_helper.dm").write_text(
+                "/proc/helper_center()\n    CHECK_EQ(1, 1)\n"
+                "/proc/helper_color()\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "proactive_rendering.dm").write_text(
+                '/proc/register_proactive()\n    test("client/rendering/proactive/basic", /proc/test_pro_basic)\n'
+                "/proc/test_pro_basic()\n    CHECK_EQ(3, 3)\n",
+                encoding="utf-8",
+            )
+            # Unrelated unincluded DM file must be ignored by catalog and audit
+            (root / "client" / "unused_helper.dm").write_text(
+                "/proc/unused_fn()\n    CHECK_EQ(9, 9)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "rendering.dme").write_text(
+                '#include "render_helper.dm"\n'
+                '#include "proactive_rendering.dm"\n'
+                '/proc/nt_client_register()\n'
+                '    test("client/rendering/center", /proc/test_center)\n'
+                '    test("client/rendering/color", /proc/test_color)\n'
+                '    register_proactive()\n'
+                "/proc/test_center()\n    helper_center()\n    CHECK_EQ(4, 4)\n"
+                "/proc/test_color()\n    helper_color()\n    CHECK_EQ(5, 5)\n",
+                encoding="utf-8",
+            )
+            cases = report.client_catalog(root)
+            self.assertEqual(
+                set(cases),
+                {"client/rendering/center", "client/rendering/color", "client/rendering/proactive/basic"},
+            )
+            self.assertEqual(report.select_client_suites("client/rendering/proactive", root=root), ["rendering"])
+            sites, _, _ = audit.read_sources(root, client=True)
+            self.assertFalse(any("unused_helper.dm" in s for s in sites))
+            self.assertEqual(sites["client/render_helper.dm:2"], frozenset({"client/rendering/center"}))
+            self.assertEqual(sites["client/render_helper.dm:4"], frozenset({"client/rendering/color"}))
+
+            # Cross-attributing color helper to center case must fail audit
+            spoof_log = root / "spoof.log"
+            spoof_log.write_text(
+                make_client_log(
+                    "516.1693",
+                    [
+                        ("client/rendering/center", "PASS", "", ()),
+                        ("client/rendering/color", "PASS", "", ()),
+                        ("client/rendering/proactive/basic", "PASS", "", ()),
+                    ],
+                    checks={
+                        "client/rendering/center": [
+                            ("render_helper.dm:2", "PASS"),
+                            ("render_helper.dm:4", "PASS"),
+                            ("rendering.dme:9", "PASS"),
+                        ],
+                        "client/rendering/color": [("render_helper.dm:2", "PASS")],
+                        "client/rendering/proactive/basic": [("proactive_rendering.dm:4", "PASS")],
+                    },
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = audit.audit([spoof_log], [], False, client=True)
+                self.assertEqual(code, 1)
+                self.assertIn("Wrong site  client/rendering/center  client/render_helper.dm:4", out.getvalue())
+                self.assertIn("Missing own site  client/rendering/color", out.getvalue())
+
+            # matrix.execute preserves partial log on timeout and terminates process group
+            partial_log = root / "timeout.log"
+            with self.assertRaises(subprocess.TimeoutExpired), redirect_stdout(io.StringIO()):
+                matrix.execute(
+                    [sys.executable, "-c", "import sys, time; print('PARTIAL_LINE', flush=True); time.sleep(30)"],
+                    "wine",
+                    "516.1693",
+                    "rendering",
+                    partial_log,
+                    expected_cases={"client/rendering/center"},
+                    timeout=0.3,
+                    require_daemon=True,
+                )
+            self.assertIn("PARTIAL_LINE", partial_log.read_text(encoding="utf-8"))
+
+            # run.sh preserves real catalog errors instead of masking as no matches
+            run_sh = report.ROOT / "run.sh"
+            (root / "client" / "wine_client.py").write_text("# stub\n", encoding="utf-8")
+            (root / "ci").mkdir()
+            for fname in ("__init__.py", "report.py"):
+                src = report.ROOT / "ci" / fname
+                if src.is_file():
+                    (root / "ci" / fname).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            (root / "client" / "rendering.dme").write_text(
+                '/proc/nt_client_register()\n    test("client/rendering/bad", /proc/missing_proc)\n',
+                encoding="utf-8",
+            )
+            run_copy = root / "run.sh"
+            run_copy.write_text(run_sh.read_text(encoding="utf-8"), encoding="utf-8")
+            run_copy.chmod(0o755)
+            res = subprocess.run(
+                ["bash", str(run_copy), "--client", "--filter", "client/rendering"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 2)
+            self.assertIn("Missing test target", res.stderr)
+            self.assertNotIn("ERROR selection  no cases", res.stderr)
+
     def test_wine_client_evaluate_output_verbose_and_trace_reconciliation(self):
         wc_path = report.ROOT / "client" / "wine_client.py"
-        spec = importlib.util.spec_from_file_location("_naptime_test_wine_client", wc_path)
+        spec = importlib.util.spec_from_file_location("_naptime_test_wine_client_m2", wc_path)
         self.assertIsNotNone(spec)
         wc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(wc)
 
-        # 1. Genuine bare non-verbose PASS output
         bare_pass = (
             "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
             "4 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
@@ -814,7 +1227,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIsNotNone(trimmed)
 
-        # 2. Genuine verbose + trace PASS output
         good_verbose_trace = (
             "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
             "CHECK client/skin/round_trip skin.dme:132 PASS\n"
@@ -834,7 +1246,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIsNotNone(trimmed)
 
-        # 3. Genuine verbose + trace XFAIL output (failing CHECK matches XFAIL + 1 mismatches)
         good_xfail_trace = (
             "naptime  DM 515.1637  DD 515.1637  MS Windows\n"
             "CHECK client/skin/winget/json skin.dme:161 PASS\n"
@@ -849,7 +1260,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         code, _, err = wc.evaluate_output(good_xfail_trace, "515.1637", list_only=False, verbose=True, trace=True)
         self.assertEqual((code, err), (0, ""))
 
-        # 4. Empty/no-match selection preserved cleanly in both bare and verbose+trace modes
         no_match_bare = (
             "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
             "ERROR selection  no cases\n"
@@ -869,7 +1279,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertEqual((code, err), (2, ""))
         self.assertTrue(trimmed.endswith("RESULT ERROR\nDONE\n"))
 
-        # 5. Mutation 1: dropped verbose PASS row + dropped check totals rejected under verbose=True
         mut_dropped = good_verbose_trace.replace("PASS client/skin/round_trip\n", "").replace(
             "4 checks  0 mismatches  0 exceptions\n", ""
         )
@@ -882,7 +1291,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("PASS rows", err)
 
-        # 6. Mutation 2: CHECK ... FAIL (and CHECK ... ERROR) paired with PASS case rejected
         mut_check_fail = good_verbose_trace.replace(
             "CHECK client/skin/round_trip skin.dme:132 PASS",
             "CHECK client/skin/round_trip skin.dme:132 FAIL",
@@ -909,7 +1317,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertTrue(err)
 
-        # 7. Listing summary accepted only when list_only=True
         listing = (
             "naptime  DM 515.1637  DD 515.1637  MS Windows\n"
             "client/skin/round_trip\n"
@@ -1074,7 +1481,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             self.assertEqual(verified["pe_digest"], pe_sha256.hex())
             self.assertIn("CN=Microsoft Corporation", verified["signer_subject"])
 
-            # 1-byte PE mutation rejected
             bad_pe = bytearray(pe)
             bad_pe[0x210] ^= 0x01
             bad_pe_path = t / "bad_pe.exe"
@@ -1082,7 +1488,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             with self.assertRaisesRegex(verify_vcredist.VerificationError, "PE Authenticode digest mismatch"):
                 verify_vcredist.verify_executable(bad_pe_path, t / "ca.pem", openssl=openssl)
 
-            # 1-byte signature mutation rejected
             bad_sig = bytearray(pe)
             bad_sig[-24] ^= 0x01
             bad_sig_path = t / "bad_sig.exe"
@@ -1090,7 +1495,6 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             with self.assertRaises(verify_vcredist.VerificationError):
                 verify_vcredist.verify_executable(bad_sig_path, t / "ca.pem", openssl=openssl)
 
-            # Wrong root CA rejected even when ambient SSL_CERT_FILE / SSL_CERT_DIR contain the real CA
             vv_src = (report.ROOT / "ci" / "verify_vcredist.py").read_text(encoding="utf-8")
             self.assertIn('"-no-CApath"', vv_src)
             self.assertIn('"-no-CAstore"', vv_src)

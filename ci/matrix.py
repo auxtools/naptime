@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,22 @@ from ci import changes, releases, report
 ROOT = report.ROOT
 
 PLATFORMS = ("linux", "wine", "windows")
-CLIENT_DEFAULT_BUILDS = ("515.1637", "515.1638", "515.1645", "515.1646")
+CLIENT_DEFAULT_BUILDS = (
+    "515.1637",
+    "515.1638",
+    "515.1645",
+    "515.1646",
+    "516.1652",
+    "516.1653",
+    "516.1654",
+    "516.1655",
+    "516.1656",
+    "516.1666",
+    "516.1667",
+    "516.1677",
+    "516.1678",
+)
+REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering"})
 VERSIONS = (ROOT / "builds.txt").read_text().split()
 ARCHIVES = {name: digest for digest, name in (row.split() for row in (ROOT / "ci/archives.sha256").read_text().splitlines())}
 CASES = report.catalog()
@@ -34,10 +50,9 @@ def builds(platform, full, client=False):
         yield from available
         return
     if client:
-        selected = [v for v in CLIENT_DEFAULT_BUILDS if v in available]
-        if available[-1] not in selected:
-            selected.append(available[-1])
-        yield from dict.fromkeys(selected)
+        selected = {v for v in CLIENT_DEFAULT_BUILDS if v in available}
+        selected.add(available[-1])
+        yield from sorted(selected, key=releases.number)
         return
     yield from dict.fromkeys((available[0], available[-1]))
 
@@ -104,19 +119,23 @@ def extract_d3dx9(dest, version=None):
             names = set(source.namelist())
             if cab_rel not in names:
                 raise ValueError(f"Missing {cab_rel} in {chosen}")
-            cabs = [source.extract(cab_rel, tmp_path)]
-            if compiler_cab_rel in names:
-                cabs.append(source.extract(compiler_cab_rel, tmp_path))
+            if compiler_cab_rel not in names:
+                raise ValueError(f"Missing {compiler_cab_rel} in {chosen}")
+            cabs = [
+                source.extract(cab_rel, tmp_path),
+                source.extract(compiler_cab_rel, tmp_path),
+            ]
         extracted = tmp_path / "out"
         extracted.mkdir()
         subprocess.run(["cabextract", "-q", "-d", str(extracted), *cabs], check=True)
         d3dx9 = next((p for p in extracted.iterdir() if p.name.lower() == "d3dx9_43.dll"), None)
         if d3dx9 is None or not d3dx9.is_file() or d3dx9.stat().st_size == 0:
             raise ValueError(f"Failed to extract d3dx9_43.dll from {cab_rel}")
-        shutil.copy2(d3dx9, dest / "d3dx9_43.dll")
         d3dcompiler = next((p for p in extracted.iterdir() if p.name.lower() == "d3dcompiler_43.dll"), None)
-        if d3dcompiler is not None and d3dcompiler.is_file() and d3dcompiler.stat().st_size > 0:
-            shutil.copy2(d3dcompiler, dest / "d3dcompiler_43.dll")
+        if d3dcompiler is None or not d3dcompiler.is_file() or d3dcompiler.stat().st_size == 0:
+            raise ValueError(f"Failed to extract d3dcompiler_43.dll from {compiler_cab_rel}")
+        shutil.copy2(d3dx9, dest / "d3dx9_43.dll")
+        shutil.copy2(d3dcompiler, dest / "d3dcompiler_43.dll")
     return dest / "d3dx9_43.dll"
 
 
@@ -130,17 +149,53 @@ def validate(platform, version, suite, log, expected_cases=None, require_daemon=
     return rows
 
 
+def _is_suite_wholly_unavailable(rows):
+    eligible = [state for state, _ in rows.values() if state != "u"]
+    return bool(eligible) and all(state == "a" for state in eligible)
+
+
 def execute(cmd, platform, version, suite, path, expected_cases=None, timeout=240, require_daemon=False):
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout)
-    log = result.stdout.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    popen_kwargs = dict(cwd=ROOT, stderr=subprocess.PIPE)
+    if os.name == "posix":
+        popen_kwargs["start_new_session"] = True
+    with path.open("wb") as out_file:
+        proc = subprocess.Popen(cmd, stdout=out_file, **popen_kwargs)
+        try:
+            _, stderr_bytes = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                proc.terminate()
+            try:
+                _, stderr_bytes = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    proc.kill()
+                _, stderr_bytes = proc.communicate()
+            raw = path.read_bytes()
+            log = raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+            path.write_text(log, encoding="utf-8")
+            print(log[-2000:], (stderr_bytes or b"").decode(errors="replace")[-1000:])
+            raise
+    raw = path.read_bytes()
+    log = raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
     path.write_text(log, encoding="utf-8")
     try:
         rows = validate(platform, version, suite, log, expected_cases=expected_cases, require_daemon=require_daemon)
         expected = report.EXIT_CODES[log.splitlines()[-2].split()[1]]
-        if result.returncode != expected:
-            raise ValueError(f"Unexpected exit {result.returncode}")
+        if proc.returncode != expected:
+            raise ValueError(f"Unexpected exit {proc.returncode}")
     except ValueError:
-        print(log[-2000:], result.stderr.decode(errors="replace")[-1000:])
+        print(log[-2000:], (stderr_bytes or b"").decode(errors="replace")[-1000:])
         raise
     return rows, expected, log
 
@@ -188,8 +243,8 @@ def run_client(version, suite, folder, expected_cases):
             print(version, name, state, message)
         if state == "x":
             has_xpass = True
-    if suite == "skin" and rows and all(state == "a" for state, _ in rows.values()):
-        print(f"{version} {suite}: skin suite is wholly unavailable", flush=True)
+    if suite in REQUIRED_CLIENT_SUITES and _is_suite_wholly_unavailable(rows):
+        print(f"{version} {suite}: {suite} suite is wholly unavailable", flush=True)
         return False
     if has_xpass:
         print(f"{version} {suite}: unexpected pass requires review", flush=True)
@@ -245,16 +300,16 @@ def combine(full, client=False, client_suite=None):
         selected_cases, by_suite, selected_suites = client_catalog_suites(client_suite)
         logs = []
         incomplete = False
-        skin_unavailable = False
+        required_unavailable = False
         for version in builds("wine", full, client=True):
             for suite in selected_suites:
                 path = Path("results") / "client" / "wine" / f"{version}-{suite}.log"
                 try:
                     text = path.read_text(encoding="utf-8")
                     rows = validate("wine", version, suite, text, expected_cases=by_suite[suite], require_daemon=True)
-                    if suite == "skin" and rows and all(state == "a" for state, _ in rows.values()):
-                        skin_unavailable = True
-                        print(f"{path}: skin suite is wholly unavailable")
+                    if suite in REQUIRED_CLIENT_SUITES and _is_suite_wholly_unavailable(rows):
+                        required_unavailable = True
+                        print(f"{path}: {suite} suite is wholly unavailable")
                     logs.append(("wine", path, text))
                 except (OSError, ValueError) as exc:
                     incomplete = True
@@ -273,7 +328,7 @@ def combine(full, client=False, client_suite=None):
             )
         if incomplete:
             return 2
-        if skin_unavailable:
+        if required_unavailable:
             return 1
         return status
     logs = []
