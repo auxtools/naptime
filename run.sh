@@ -11,7 +11,8 @@ Run naptime in a temporary directory.
   --suite NAME          Run an isolated suite instead of the main suite.
                         Use diagnostics, progress, compiler_projects, or a .dme name in isolated/.
   --client              Run automated Dream Seeker client suites in client/ under Wine and Xvfb.
-  --client-suite NAME   Run a single automated client suite (requires --client).
+  --client-isolated     Run supervised isolated client units listed in client/isolated/manifest.json (requires --client).
+  --client-suite NAME   Run a single automated client suite or isolated unit stem (requires --client).
   --interactive         Run manual Dream Seeker trials in client/interactive.dme (requires --client).
   --build VERSION       Run a build listed in builds.txt using BYOND_ROOT.
   --filter PREFIX       Select cases equal to PREFIX or starting with PREFIX/.
@@ -57,6 +58,7 @@ fi
 
 world=naptime
 client_mode=0
+client_isolated=0
 client_suite=
 interactive_mode=0
 build=
@@ -69,6 +71,7 @@ while (( $# )); do
         -h|--help) usage; exit 0 ;;
         --wine) platform=windows; launcher=(wine); continue ;;
         --client) client_mode=1; continue ;;
+        --client-isolated) client_isolated=1; continue ;;
         --interactive) interactive_mode=1; continue ;;
         --list|--trace|--verbose|--exact) params+="${option#--}=1&"; continue ;;
         --suite|--client-suite|--build|--filter|--seed) [[ -n ${1:-} && $1 != --* ]] || fail "Missing value for $option" ;;
@@ -92,7 +95,11 @@ while (( $# )); do
 done
 if (( interactive_mode )); then
     [[ $client_mode == 1 ]] || fail "--interactive requires --client"
+    [[ $client_isolated == 0 ]] || fail "Cannot combine --client-isolated with --interactive"
     [[ -z $client_suite ]] || fail "Cannot combine --interactive with --client-suite"
+fi
+if (( client_isolated )); then
+    [[ $client_mode == 1 ]] || fail "--client-isolated requires --client"
 fi
 [[ -z $client_suite || $client_mode == 1 ]] || fail "--client-suite requires --client"
 [[ $client_mode == 0 || $world == naptime ]] || fail "Cannot combine --suite with --client"
@@ -100,7 +107,7 @@ fi
 [[ -z $filter || $filter =~ ^[a-z0-9_/]+$ ]] || fail "Invalid filter"
 [[ $params != *exact=1* || -n $filter ]] || fail "--exact requires --filter"
 if (( client_mode )); then
-    if [[ -n $client_suite ]] && [[ $client_suite == interactive || ! -f client/$client_suite.dme ]]; then
+    if (( ! client_isolated )) && [[ -n $client_suite ]] && [[ $client_suite == interactive || ! -f client/$client_suite.dme ]]; then
         fail "Unknown client suite $client_suite"
     fi
     if (( host_windows )); then
@@ -180,9 +187,61 @@ if (( interactive_mode )); then
 fi
 
 if (( client_mode )); then
-    [[ -f client/wine_client.py ]] || fail "Missing client/wine_client.py"
     python_bin=${PYTHON:-python3}
     command -v "$python_bin" >/dev/null 2>&1 || fail "Missing Python interpreter $python_bin"
+    if (( client_isolated )); then
+        [[ -f client/isolated/manifest.json ]] || fail "Missing client/isolated/manifest.json"
+        if [[ $params == *list=1* ]]; then
+            list_cmd=("$python_bin" -m ci.report client-list --client-isolated)
+            [[ -n $client_suite ]] && list_cmd+=(--client-suite "$client_suite")
+            [[ -n $filter ]] && list_cmd+=(--filter "$filter")
+            [[ $params == *exact=1* ]] && list_cmd+=(--exact)
+            status=0
+            "${list_cmd[@]}" || status=$?
+            exit "$status"
+        fi
+        [[ -f client/wine_client.py ]] || fail "Missing client/wine_client.py"
+        route_cmd=("$python_bin" -m ci.report client-suites --client-isolated)
+        [[ -n $client_suite ]] && route_cmd+=(--client-suite "$client_suite")
+        [[ -n $filter ]] && route_cmd+=(--filter "$filter")
+        [[ $params == *exact=1* ]] && route_cmd+=(--exact)
+        route_err=$(mktemp)
+        route_status=0
+        routed=$("${route_cmd[@]}" 2>"$route_err") || route_status=$?
+        if (( route_status != 0 )); then
+            if [[ -s $route_err ]]; then
+                cat "$route_err" >&2
+            else
+                echo "Failed to resolve isolated client units (exit $route_status)" >&2
+            fi
+            rm -f "$route_err"
+            exit 2
+        fi
+        rm -f "$route_err"
+        client_suites=()
+        while IFS= read -r suite_line; do
+            [[ -n $suite_line ]] && client_suites+=("$suite_line")
+        done <<< "$routed"
+        (( ${#client_suites[@]} )) || fail "ERROR selection  no cases"
+        client_params="${params}filter=$filter"
+        client_exit=0
+        for suite_name in "${client_suites[@]}"; do
+            cmd=("$python_bin" client/wine_client.py --isolated-suite "$suite_name" --isolated-manifest "$PWD/client/isolated/manifest.json" --repo-root "$PWD" --params "$client_params")
+            [[ -n $bin ]] && cmd+=(--bin-dir "$bin")
+            [[ -n $build ]] && cmd+=(--build "$build")
+            [[ -n ${NAPTIME_ISOLATED_RAW_LOG_DIR:-} ]] && cmd+=(--raw-log-dir "$NAPTIME_ISOLATED_RAW_LOG_DIR")
+            status=0
+            "${cmd[@]}" || status=$?
+            case $status in
+                0) ;;
+                1) (( client_exit != 2 )) && client_exit=1 ;;
+                3) (( client_exit == 0 )) && client_exit=3 ;;
+                *) client_exit=2 ;;
+            esac
+        done
+        exit "$client_exit"
+    fi
+    [[ -f client/wine_client.py ]] || fail "Missing client/wine_client.py"
     client_suites=()
     if [[ -n $client_suite ]]; then
         client_suites=("$client_suite")

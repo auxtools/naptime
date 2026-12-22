@@ -1,0 +1,97 @@
+// Isolated Wave 2 probe for report 2907707 (515.1636 -> 515.1637):
+// A sleeping proc waiting on client.MeasureText() must wake cleanly when del(client) occurs.
+#include "../../framework/runner.dm"
+
+/world
+	name = "naptime_isolated_2907707"
+	maxx = 5
+	maxy = 5
+	maxz = 1
+	fps = 20
+
+var/nt_iso_started = 0
+var/nt_iso_waiter_entered = 0
+var/nt_iso_waiter_resumed = 0
+var/nt_iso_deleted_while_pending = 0
+var/nt_iso_done = 0
+
+/proc/nt_iso_verify_client(client/C)
+	var/cver = "[C.byond_version].[C.byond_build]"
+	if(!istext(C.key) || findtextEx(C.key, "Guest") != 1 || cver != "[world.byond_version].[world.byond_build]" || cver != "[DM_VERSION].[DM_BUILD]" || (world.params["expect_build"] && cver != world.params["expect_build"]))
+		nt_result("client/version", "ERROR", "unexpected client [C.key] [cver]")
+		return 0
+	return 1
+
+/client/New()
+	..()
+	if(!nt_iso_verify_client(src))
+		if(!nt_iso_done)
+			nt_iso_done = 1
+			finish()
+			del(world)
+		return
+	if(nt_iso_started)
+		return
+	nt_iso_started = 1
+	world.nt_iso_run(src)
+
+/proc/nt_iso_emit()
+	test("client/session/measure_text/disconnect", /proc/test_iso_2907707, 2907707)
+
+/world/proc/nt_iso_run(client/C)
+	spawn(2)
+		// Wait for initial handshake before starting pending MeasureText().
+		winget(C, null, "windows")
+		// Launch MeasureText() waiter in one spawn and require BOTH entered and still waiting
+		// together before deleting the client in the paired spawn.
+		spawn(0)
+			nt_iso_waiter_entered = 1
+			var/res = C.MeasureText("disconnect_waiter_probe_payload", null, 0)
+			nt_iso_waiter_resumed = 1
+			res = res
+		spawn(0)
+			if(nt_iso_waiter_entered && !nt_iso_waiter_resumed)
+				nt_iso_deleted_while_pending = 1
+			del(C)
+		var/ticks = 0
+		while(!nt_iso_waiter_resumed && ticks < 40)
+			sleep(1)
+			ticks++
+		if(nt_iso_done)
+			return
+		nt_iso_done = 1
+		nt_iso_emit()
+		finish()
+		del(world)
+
+/proc/test_iso_2907707()
+	CHECK_EQ(nt_iso_waiter_entered, 1)
+	CHECK_EQ(nt_iso_deleted_while_pending, 1)
+	CHECK_EQ(nt_iso_waiter_resumed, 1)
+
+/proc/known_failures(id)
+	return null
+
+/world/New()
+	world.visibility = 0
+	world.sleep_offline = 0
+	nt_start()
+	if(world.params["list"])
+		nt_iso_emit()
+		finish()
+		del(world)
+		return
+	..()
+	spawn(0)
+		var/ticks = 0
+		while(!world.port && ticks < 50)
+			sleep(1)
+			ticks++
+		fdel("client-ready.txt")
+		text2file("[world.port]", "client-ready.txt")
+	spawn(300)
+		if(!nt_iso_done)
+			nt_iso_done = 1
+			nt_result("client/session/measure_text/disconnect", "ERROR", "timed out waiting for client")
+			finish()
+			del(world)

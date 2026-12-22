@@ -1,4 +1,5 @@
 63738	Cannot use datum members as first argument of call()
+64361	sounds leak between games when connecting
 65019	startup() not working as expected
 65407	flash parameter does not do anything D:
 65437	Skin window "can close" checkbox bug?
@@ -7,6 +8,7 @@
 65457	step_to() freeze with world.view > 32
 65489	Unexpected bytes in HTTP Content after calling World.Export
 67422	ckey does not work the same
+67610	Dream seeker not closing?
 68164	Interface problem: using a skin proc on "one" when "one" and "One" exist as control
 68192	icon_states(icon,1) gives coordinate states for 32X64 pixel icons
 69462	Spawn()
@@ -71,6 +73,8 @@
 95340	Messages from logins being blocked are not displayed to the player
 95733	client.Export(F) for non-savefile F failing
 96015	Audio: Gaps between sounds.
+96475	Dream Daemon Killing Connection
+96533	Server crashes when I try to edit location
 96550	Macro deletion bug
 96687	Invisible Objects still Opaque
 96867	Verb Bugs
@@ -128,6 +132,7 @@
 114697	locate(tag) when the tag starts with a reference
 114704	Syntax error not flagged as such
 115176	world.Export() frequently "ignores" returned string on high CPU load
+115295	del(client) does not tell client the disconnect is intentional
 116326	-0 appearing.
 116611	"File Download" Dialog appears when closing in-game popups
 117220	Output Flicker
@@ -204,6 +209,7 @@
 1306460	Multiple Maps Not Sharing the same Hardware Behavior
 1310510	Macro Sets Cloned at Runtime Cannot Be Removed
 1312375	Dreamseeker does not respect sound.environment properly
+1312554	setting echo and environment can cause a seeker crash
 1315764	Can't implement more features
 1319708	Black connecting box
 1326682	Corrupt save file issues
@@ -244,6 +250,7 @@
 1483467	control_freak disables profiler
 1494273	Findtext, spaces and newlines
 1496099	Cursor Icon Animation Support Failing
+1496517	Seeker doesn't shut down properly
 1500172	Dream Deamon crash, proc arguments
 1504806	Deamon world.maxx, y, z crashes.
 1508008	sqlite
@@ -255,6 +262,7 @@
 1524436	turf/Entered Issue with changed bound_width / bound_height
 1535800	Syntax highlighting misses commented comment indicators
 1552174	world.view ignores client.view
+1552650	DreamSeeker Process Doesn't End Properly
 1557063	Log function no longer works in VS2013
 1558721	Pressing F1 for Options and Messages brings up "Failed to launch help."
 1558895	time2text no longer works; completely hangs world
@@ -313,6 +321,7 @@
 1957927	Error log truncated
 1958055	cannot use throw without parenthesis in most cases (despite reference showing such)
 1958074	using world/Error() to catch a throw(/exception) invisibily creates new exception
+1958133	When a mob logs out during an input, the input does not return a
 1958696	Duplicate variable for exceptions?
 1958991	Infinite loop on animated turf deletion
 1959087	Supercall in turf/Write does something horrible
@@ -372,6 +381,7 @@
 2079322	Cross() on an atom/movable does not call it's owner's Bump() if multiple dense objs on same tile
 2080853	Appearance flags do not give compile-time value in initial()
 2082593	Recent Crashing
+2083722	client.Export() does not delete client-side savefiles.
 2083899	510.1342 Breaks on grid Overlays
 2085279	Whenever I relog, I can't remove the overlays
 2085295	world.fps is set incorrectly
@@ -446,6 +456,7 @@
 2202789	Options & Messages is broken
 2204189	BYOND Dream Daemon Linux Deleting Game Objs
 2205094	Gamepad mapping (again)
+2213856	Changing an Atom's Color (Appearance?) Leaks Memory
 2213996	ANIMATION_PARALLEL is in fact broken
 2215619	json_encode spits out non-JSON-valid encodings of unicode
 2219030	PIXEL_SCALE doesn't work.
@@ -469,6 +480,7 @@
 2266463	Bad returns can crash Daemon
 2273994	oview(x,ref) still returning ref at null loc
 2274403	Unable to read constant values with initial()
+2282749	Assigning a value to a mobs (c)key that already has a client causes logout to not be called.
 2284338	DM encounters infinite loop when instancing bad parent_type
 2285984	_dm_interface
 2291810	Dream Deaemon crash with Malloc()
@@ -536,6 +548,7 @@
 2369089	DreamDaemon Crash on world/Reboot or /Del
 2370368	json_encode(vars) doesn't work as expected
 2370795	Syntax error causes DS to fail to open at all.
+2371532	DD crashing on world.Reboot
 2372083	Recursive mutable_appearances crash Dream Daemon
 2374455	client.pixel_w is backwards
 2374534	screen_loc BOTTOM broken again.
@@ -891,6 +904,7 @@
 2880913	Generator.Turn() does not appear to function.
 2881971	Creating an area that is already instanciated returns type
 2883595	vars does not behave simlar to associative list on comparison
+2884089	input() and alert() refuse to show after reboot
 2884691	world.vars throwing runtimes when referenced
 2884851	Calling Return Is Giving Odd Error.
 2885674	Passing start position to regex doesn't reset the search position of global regex patterns
@@ -910,6 +924,7 @@
 2904211	Negative growth values can increase the size of particles
 2904735	VIS_INHERIT_ID prevents particles from being shown
 2904976	`splittext()` with regex delimiter doesn't substring properly
+2907707	MeasureText continues sleeping post disconnect
 2909701	Inconsistent Overlay Removal with Atom Appearances
 2910425	Some interface elements aren't drawing correctly since the VC++ update
 2910812	ClientNewCallback() is always called after client/New()
@@ -1081,10 +1096,12 @@
 2983437	Pointer Issue
 2983497	Maptext text overflow Bug
 2983529	Bag of sounds
+2983534	DreamSeeker process won't die
 2983668	`\proper` and `\improper` should be stripped after string interpolation
 2983792	Cannot invoke right click verbs on atoms with image overrides when specifying "in world"
 2983992	map issue
 2984072	Wave filter renders incorrectly
+2984321	client/New() fails to shut down after client deletion
 2984323	sounds played by an atom ignore volume of sound!
 2984326	matrix equivalence broke
 2984928	516.1675 maptext styling doesn't work
@@ -1095,6 +1112,7 @@
 2985705	Garbage collection bugs (various)
 2985804	animate()'s delay arg not working
 2985920	Garbage collection regression
+2985934	Autoreconnect loses connection parameters
 2986016	mouse_pointer_icon lag
 2986172	savefile.dir not working with Find() or in operator
 2986367	vector.Copy() and pixloc.Copy() reference count error

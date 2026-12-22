@@ -1,0 +1,104 @@
+// Isolated Wave 2 probe for report 2984321 (516.1673 -> 516.1674):
+// Changing client.key/ckey inside a client proc when implicit Login/Logout disconnects
+// must terminate the original client proc rather than continuing after client deletion.
+#include "../../framework/runner.dm"
+
+/world
+	name = "naptime_isolated_2984321"
+	maxx = 5
+	maxy = 5
+	maxz = 1
+	fps = 20
+
+var/nt_iso_started = 0
+var/client/nt_iso_target_client = null
+var/nt_iso_logout_seen = 0
+var/nt_iso_del_seen = 0
+var/nt_iso_after_key_change = 0
+var/nt_iso_done = 0
+
+/mob/Logout()
+	nt_iso_logout_seen++
+	if(nt_iso_target_client)
+		var/client/C = nt_iso_target_client
+		nt_iso_target_client = null
+		del(C)
+	return ..()
+
+/proc/nt_iso_verify_client(client/C)
+	var/cver = "[C.byond_version].[C.byond_build]"
+	if(!istext(C.key) || findtextEx(C.key, "Guest") != 1 || cver != "[world.byond_version].[world.byond_build]" || cver != "[DM_VERSION].[DM_BUILD]" || (world.params["expect_build"] && cver != world.params["expect_build"]))
+		nt_result("client/version", "ERROR", "unexpected client [C.key] [cver]")
+		return 0
+	return 1
+
+/client/New()
+	..()
+	if(!nt_iso_verify_client(src))
+		if(!nt_iso_done)
+			nt_iso_done = 1
+			finish()
+			del(world)
+		return
+	if(nt_iso_started)
+		return
+	nt_iso_started = 1
+	nt_iso_target_client = src
+	world.nt_iso_watch()
+	// Create a second mob with a distinct key so assigning src.key transfers off the first mob
+	// and triggers implicit Logout() (which deletes the client) during client/New() (2984321).
+	var/mob/m2 = new(locate(2, 2, 1))
+	m2.key = "Wave2DifferentKey"
+	src.key = "Wave2DifferentKey"
+	// On fixed 516.1674+, this line must NOT execute after the client was deleted in Logout().
+	nt_iso_after_key_change++
+
+/client/Del()
+	nt_iso_del_seen++
+	return ..()
+
+/proc/nt_iso_emit()
+	test("client/session/key/disconnect_proc", /proc/test_iso_2984321, 2984321)
+
+/world/proc/nt_iso_watch()
+	spawn(6)
+		if(nt_iso_done)
+			return
+		nt_iso_done = 1
+		nt_iso_emit()
+		finish()
+		del(world)
+
+/proc/test_iso_2984321()
+	CHECK_EQ(nt_iso_logout_seen >= 1, 1)
+	CHECK_EQ(nt_iso_del_seen >= 1, 1)
+	CHECK_EQ(nt_iso_after_key_change, 0)
+
+/proc/known_failures(id)
+	if(id == "client/session/key/disconnect_proc" && ((world.byond_version == 515 && world.byond_build == 1637) || (world.byond_version == 516 && world.byond_build == 1673)))
+		return list("nt_iso_after_key_change expected 0 got 1")
+	return null
+
+/world/New()
+	world.visibility = 0
+	world.sleep_offline = 0
+	nt_start()
+	if(world.params["list"])
+		nt_iso_emit()
+		finish()
+		del(world)
+		return
+	..()
+	spawn(0)
+		var/ticks = 0
+		while(!world.port && ticks < 50)
+			sleep(1)
+			ticks++
+		fdel("client-ready.txt")
+		text2file("[world.port]", "client-ready.txt")
+	spawn(300)
+		if(!nt_iso_done)
+			nt_iso_done = 1
+			nt_result("client/session/key/disconnect_proc", "ERROR", "timed out waiting for client")
+			finish()
+			del(world)

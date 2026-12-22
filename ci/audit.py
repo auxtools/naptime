@@ -30,7 +30,14 @@ REQUIRED_CLIENT_SUITES = frozenset({
 _PROC_CALL_RE = re.compile(r'(?:/proc/|\b)([A-Za-z_]\w*)\s*\(')
 
 
-def _client_dme_paths(root, client_suite=None):
+def _client_dme_paths(root, client_suite=None, client_isolated=False):
+    root = Path(root).resolve()
+    if client_isolated:
+        units = report.load_client_isolated_manifest(root)
+        if client_suite:
+            matched = [root / u["dme"] for u in units if u["stem"] == client_suite]
+            return matched
+        return [root / u["dme"] for u in units]
     client_dir = root / "client"
     if not client_dir.is_dir():
         return []
@@ -40,11 +47,11 @@ def _client_dme_paths(root, client_suite=None):
     return [p for p in sorted(client_dir.glob("*.dme")) if p.name != "interactive.dme"]
 
 
-def _client_source_paths(root, client_suite=None):
+def _client_source_paths(root, client_suite=None, client_isolated=False):
     root_resolved = Path(root).resolve()
     paths = []
     seen = set()
-    for dme in _client_dme_paths(root_resolved, client_suite):
+    for dme in _client_dme_paths(root_resolved, client_suite, client_isolated=client_isolated):
         for src in report._client_suite_sources(dme):
             resolved = src.resolve()
             if resolved not in seen:
@@ -53,14 +60,16 @@ def _client_source_paths(root, client_suite=None):
     return paths
 
 
-def _read_client_sources(root, client_suite=None):
+def _read_client_sources(root, client_suite=None, client_isolated=False):
     """Build suite-scoped static assertion ownership via per-suite proc call graphs."""
     root = Path(root).resolve()
     sites = {}
     direct_sites = defaultdict(set)
     targets = defaultdict(set)
     bodies = defaultdict(set)
-    for dme in _client_dme_paths(root, client_suite):
+    case_dirs = {}
+    for dme in _client_dme_paths(root, client_suite, client_isolated=client_isolated):
+        suite_dir = dme.parent.relative_to(root).as_posix()
         suite_files = report._client_suite_sources(dme)
         proc_bodies = {}
         proc_sites = defaultdict(list)
@@ -71,6 +80,7 @@ def _read_client_sources(root, client_suite=None):
             for case, target in re.findall(r'\b(?:test|\w+_TEST)\("([^"]+)", (/proc/\w+)', source):
                 case_target[case] = target
                 targets[target].add(case)
+                case_dirs[case] = suite_dir
             cur_proc = None
             cur_lines = []
             for n, line in enumerate(source.splitlines(), 1):
@@ -122,12 +132,12 @@ def _read_client_sources(root, client_suite=None):
 
     duplicates = {tuple(sorted(ids)) for ids in [*targets.values(), *bodies.values()] if len(ids) > 1}
     registered = set().union(*targets.values()) if targets else set()
-    return sites, registered, duplicates, direct_sites
+    return sites, registered, duplicates, direct_sites, case_dirs
 
 
-def read_sources(root, client=False, client_suite=None):
+def read_sources(root, client=False, client_suite=None, client_isolated=False):
     if client:
-        sites, registered, duplicates, _ = _read_client_sources(root, client_suite)
+        sites, registered, duplicates, _, _ = _read_client_sources(root, client_suite, client_isolated=client_isolated)
         return sites, registered, duplicates
     root = Path(root).resolve()
     sites = {}
@@ -216,10 +226,10 @@ def failure_rules(source):
     return Counter(ids)
 
 
-def all_failure_rules(root, client=False, client_suite=None):
+def all_failure_rules(root, client=False, client_suite=None, client_isolated=False):
     rules = Counter()
     if client:
-        paths = _client_dme_paths(root, client_suite)
+        paths = _client_dme_paths(root, client_suite, client_isolated=client_isolated)
     else:
         paths = [root / "compat/known.dm", *root.glob("isolated/*.dme")]
     for path in paths:
@@ -227,23 +237,40 @@ def all_failure_rules(root, client=False, client_suite=None):
     return rules
 
 
-def audit(logs, sources, require_mapped, client=False, client_suite=None):
+def audit(logs, sources, require_mapped, client=False, client_suite=None, client_isolated=False):
+    if client_isolated and not client:
+        print("--client-isolated requires --client")
+        return 1
     root = report.ROOT
     try:
-        catalog = report.client_catalog() if client else report.catalog()
+        if client:
+            catalog = report.client_isolated_catalog() if client_isolated else report.client_catalog()
+        else:
+            catalog = report.catalog()
     except ValueError as exc:
         print(exc)
         return 1
     if client and client_suite:
         available_suites = {case["suite"] for case in catalog.values()}
         if client_suite not in available_suites:
-            print(f"Unknown client suite  {client_suite}")
+            kind = "isolated client suite" if client_isolated else "client suite"
+            print(f"Unknown {kind}  {client_suite}")
             return 1
         catalog = {k: v for k, v in catalog.items() if v["suite"] == client_suite}
     direct_sites = {}
+    case_dirs = {}
+    two_windows_by_case = {}
     if client:
-        sites, registered, duplicates, direct_sites = _read_client_sources(root, client_suite=client_suite)
-        rules = all_failure_rules(root, client=True, client_suite=client_suite)
+        sites, registered, duplicates, direct_sites, case_dirs = _read_client_sources(
+            root, client_suite=client_suite, client_isolated=client_isolated
+        )
+        rules = all_failure_rules(root, client=True, client_suite=client_suite, client_isolated=client_isolated)
+        if client_isolated:
+            iso_units = {u["stem"]: u for u in report.load_client_isolated_manifest(root)}
+            for cid, meta in catalog.items():
+                unit = iso_units.get(meta.get("suite"))
+                if unit and unit.get("mode") == "two_windows":
+                    two_windows_by_case[cid] = unit
     else:
         sites, registered, duplicates = read_sources(root)
         rules = all_failure_rules(root)
@@ -264,6 +291,10 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
                 or lines[-2] not in ("RESULT PASS", "RESULT NEUTRAL")):
             issues.append(f"Bad run  {path}")
             continue
+        if sum(1 for line in lines if line.startswith("naptime  DM ")) != 1:
+            issues.append(f"Duplicate header  {path}")
+            continue
+        log_ver = ""
         try:
             platform = "wine" if client else ("windows" if lines[0].endswith("MS Windows") else "linux")
             log_ver, rows = report.parse(text, platform, require_daemon=client)
@@ -280,9 +311,11 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
         generated = defaultdict(set)
         traced = set()
         traced_sites_by_case = defaultdict(set)
+        traced_rows_by_case = defaultdict(list)
         bad = set()
         count = failed = errors = details = 0
         checks = None
+        check_totals = None
         for line in lines:
             if line.startswith("CHECK "):
                 match = re.fullmatch(r"CHECK (\S+) (\S+:\d+) (PASS|FAIL|ERROR)", line)
@@ -292,11 +325,16 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
                 case, site, state = match.groups()
                 site = site.replace("\\", "/").removeprefix("./")
                 if "/" not in site:
-                    site = ("client/" if client else "isolated/") + site
+                    if client_isolated:
+                        owner_dir = case_dirs.get(case, "client/isolated")
+                        site = f"{owner_dir}/{site}"
+                    else:
+                        site = ("client/" if client else "isolated/") + site
                 failed += state == "FAIL"
                 errors += state == "ERROR"
                 traced.add(case)
                 traced_sites_by_case[case].add(site)
+                traced_rows_by_case[case].append((site, state))
                 if state != "PASS":
                     bad.add(case)
                 if case in ids:
@@ -336,6 +374,7 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
                     issues.append(f"Bad check summary  {path}")
                     continue
                 checks, mismatches, exceptions = map(int, match.groups())
+                check_totals = (checks, mismatches, exceptions)
                 if failed != mismatches or errors > exceptions or details != mismatches + exceptions:
                     issues.append(f"Inconsistent failure counts  {path}")
         for case in traced:
@@ -346,6 +385,83 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
                 own = direct_sites.get(case)
                 if not own or not (traced_sites_by_case[case] & own):
                     issues.append(f"Missing own site  {case}  {path}")
+                tw_unit = two_windows_by_case.get(case)
+                if tw_unit is not None:
+                    tw_roles = tuple(tw_unit.get("roles") or ("A", "B"))
+                    tw_per_role = tw_unit.get("expected_checks_per_role") or len(own or ())
+                    expected_total = len(tw_roles) * tw_per_role
+                    case_rows = traced_rows_by_case[case]
+                    if len(case_rows) != expected_total:
+                        issues.append(
+                            f"Two-window check count mismatch  {case}  got {len(case_rows)} expected {expected_total}  {path}"
+                        )
+                    site_counts = Counter(s for s, _ in case_rows)
+                    for own_site in sorted(own or ()):
+                        if site_counts[own_site] != len(tw_roles):
+                            issues.append(
+                                f"Two-window site count mismatch  {case}  {own_site}  "
+                                f"got {site_counts[own_site]} expected {len(tw_roles)}  {path}"
+                            )
+                    # When archived raw role transcripts sit beside this log, reconcile combined CHECK rows
+                    # and check totals against both validated roles.
+                    tw_stem = tw_unit["stem"]
+                    raw_dir = path.parent.parent / "raw-roles" / log_ver if log_ver else None
+                    if raw_dir is not None and raw_dir.is_dir():
+                        expected_combined_rows = []
+                        expected_role_totals = [0, 0, 0]
+                        raw_ok = True
+                        for rname in tw_roles:
+                            rpath = raw_dir / f"{tw_stem}-role-{rname}.raw.txt"
+                            if not rpath.is_file():
+                                issues.append(f"Missing archived raw role  {case}  {rname}  {path}")
+                                raw_ok = False
+                                break
+                            rraw = report.read_log(rpath)
+                            rlines = rraw.splitlines()
+                            hdr_idxs = [i for i, ln in enumerate(rlines) if ln.startswith("naptime  DM ")]
+                            if len(hdr_idxs) != 1:
+                                issues.append(f"Bad archived raw role header  {case}  {rname}  {path}")
+                                raw_ok = False
+                                break
+                            rtrimmed = rlines[hdr_idxs[0] :]
+                            r_rows = []
+                            r_summary = None
+                            for rln in rtrimmed:
+                                if rln.startswith("CHECK "):
+                                    rm = re.fullmatch(r"CHECK (\S+) (\S+:\d+) (PASS|FAIL|ERROR)", rln)
+                                    if not rm or rm.group(1) != case:
+                                        issues.append(f"Bad archived raw role check  {case}  {rname}  {path}")
+                                        raw_ok = False
+                                        break
+                                    rsite = rm.group(2).replace("\\", "/").removeprefix("./")
+                                    if "/" not in rsite:
+                                        rsite = f"{case_dirs.get(case, 'client/isolated')}/{rsite}"
+                                    r_rows.append((rsite, rm.group(3)))
+                                elif re.match(r"\d+ checks ", rln):
+                                    rsm = re.fullmatch(r"(\d+) checks  (\d+) mismatches  (\d+) exceptions", rln)
+                                    if not rsm or r_summary is not None:
+                                        issues.append(f"Bad archived raw role summary  {case}  {rname}  {path}")
+                                        raw_ok = False
+                                        break
+                                    r_summary = tuple(map(int, rsm.groups()))
+                            if not raw_ok:
+                                break
+                            if r_summary is None or r_summary[0] != len(r_rows):
+                                issues.append(f"Bad archived raw role totals  {case}  {rname}  {path}")
+                                raw_ok = False
+                                break
+                            expected_combined_rows.extend(r_rows)
+                            for idx_t in range(3):
+                                expected_role_totals[idx_t] += r_summary[idx_t]
+                        if raw_ok:
+                            if case_rows != expected_combined_rows:
+                                issues.append(
+                                    f"Two-window combined CHECK rows disagree with raw roles  {case}  {path}"
+                                )
+                            if check_totals != tuple(expected_role_totals):
+                                issues.append(
+                                    f"Two-window combined check totals disagree with raw roles  {case}  {path}"
+                                )
         if not client:
             for case, (_, size) in GENERATED.items():
                 if ids.get(case) in ("PASS", "XPASS") and len(generated[case]) != size:
@@ -379,7 +495,7 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
     for case in sorted(expected - listed):
         issues.append(f"Missing result  {case}")
     optional_unavailable = set()
-    if client:
+    if client and not client_isolated:
         for case in listed - executed:
             suite_name = catalog.get(case, {}).get("suite")
             obs = states_by_case[case]
@@ -425,8 +541,20 @@ if __name__ == "__main__":
     parser.add_argument("--sources", action="append", type=Path, default=[], help="Check a TSV index of case IDs")
     parser.add_argument("--require-mapped", action="store_true", help="Require an index entry for every case")
     parser.add_argument("--client", action="store_true", help="Audit automated client suites only")
+    parser.add_argument("--client-isolated", action="store_true", help="Audit isolated client units from client/isolated/manifest.json")
     parser.add_argument("--client-suite", default=None, help="Restrict client audit to one suite")
     args = parser.parse_args()
+    if args.client_isolated and not args.client:
+        parser.error("--client-isolated requires --client")
     if args.client_suite and not args.client:
         parser.error("--client-suite requires --client")
-    raise SystemExit(audit(args.logs, args.sources, args.require_mapped, client=args.client, client_suite=args.client_suite))
+    raise SystemExit(
+        audit(
+            args.logs,
+            args.sources,
+            args.require_mapped,
+            client=args.client,
+            client_suite=args.client_suite,
+            client_isolated=args.client_isolated,
+        )
+    )
