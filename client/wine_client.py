@@ -40,15 +40,19 @@ DIRECTX_CAB_MAP = {
     "d3dcompiler_43.dll": "Jun2010_D3DCompiler_43_x86.cab",
 }
 
-CAPTURE_BRIDGE_SUITES = frozenset({"rendering"})
+CAPTURE_BRIDGE_SUITES = frozenset({"rendering", "rendering_wave23", "rendering_wave45"})
 INPUT_BRIDGE_SUITES = frozenset({"input"})
-D3DCOMPILER_SUITES = frozenset({"rendering", "input", "interactive"})
-ALSA_NULL_SUITES = frozenset({"sound"})
+D3DCOMPILER_SUITES = frozenset(
+    {"rendering", "rendering_wave23", "rendering_wave45", "input", "interactive"}
+)
+ALSA_NULL_SUITES = frozenset({"sound", "sound_wave2"})
 BROWSER_SUITES = frozenset({"browser"})
 
 DEFAULT_SUITE_RUN_TIMEOUTS = {
     "skin": 420,
     "rendering": 300,
+    "rendering_wave23": 300,
+    "rendering_wave45": 300,
     "browser": 300,
     "input": 300,
     "session": 240,
