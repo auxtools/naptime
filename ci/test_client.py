@@ -1106,10 +1106,12 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             matrix.REQUIRED_CLIENT_SUITES,
             frozenset({
                 "skin",
+                "skin_wave34",
                 "rendering",
                 "rendering_wave23",
                 "rendering_wave45",
                 "input",
+                "input_wave23",
                 "sound",
                 "session",
                 "session_wave2",
@@ -4770,6 +4772,205 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 self.assertEqual(len(key_calls_ok), 1)
                 self.assertEqual(sup_ok.poll(ds), "")
                 self.assertEqual(sup_ok.verify_complete(ds), "")
+
+    def test_pr16_wave_suites_and_standalone_audit_raw_role_validation(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr16_suites_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        # 1. input_wave23 auto-enables --input-bridge, d3dcompiler, and 300s timeout.
+        self.assertIn("input_wave23", wc.INPUT_BRIDGE_SUITES)
+        self.assertIn("input_wave23", wc.D3DCOMPILER_SUITES)
+        self.assertTrue(wc.needs_d3dcompiler("input_wave23"))
+        overrides, _ = wc.resolve_wine_dll_overrides("input_wave23", None)
+        self.assertIn("d3dcompiler_43=n,b", overrides)
+        self.assertEqual(wc.effective_run_timeout(wc.parse_args(["--suite", "input_wave23"])), 300)
+
+        # 2. skin_wave34 and input_wave23 are required in both ci/matrix.py and ci/audit.py; browser stays optional.
+        self.assertEqual(audit.REQUIRED_CLIENT_SUITES, matrix.REQUIRED_CLIENT_SUITES)
+        self.assertIn("skin_wave34", matrix.REQUIRED_CLIENT_SUITES)
+        self.assertIn("input_wave23", matrix.REQUIRED_CLIENT_SUITES)
+        self.assertNotIn("browser", matrix.REQUIRED_CLIENT_SUITES)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            (root / "report" / "reports.tsv").write_text(
+                "2924046\twinget as json function has an odd return for strings\n"
+                "64361\ttwo windows sound channels\n",
+                encoding="utf-8",
+            )
+            shutil.copy2(report.ASSETS / "template.html", root / "report" / "template.html")
+            for suite_name, cid in (
+                ("skin_wave34", "client/skin/wave34/smoke"),
+                ("input_wave23", "client/input/wave23/smoke"),
+            ):
+                (root / "client" / f"{suite_name}.dme").write_text(
+                    '/proc/nt_client_register()\n'
+                    f'    test("{cid}", /proc/check_{suite_name})\n'
+                    f"/proc/check_{suite_name}()\n"
+                    "    CHECK_EQ(1, 1)\n",
+                    encoding="utf-8",
+                )
+            cases = report.client_catalog(root)
+            log_dir = root / "results" / "client" / "wine"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with (
+                    patch("ci.report.ROOT", root),
+                    patch("ci.report.ASSETS", root / "report"),
+                    patch("ci.report.client_catalog", return_value=cases),
+                    patch("ci.report.lookup", return_value={}),
+                    patch("ci.matrix.builds", side_effect=lambda *a, **kw: iter(["516.1693"])),
+                ):
+                    for suite_name, cid in (
+                        ("skin_wave34", "client/skin/wave34/smoke"),
+                        ("input_wave23", "client/input/wave23/smoke"),
+                    ):
+                        unavail = make_client_log(
+                            "516.1693",
+                            [(cid, "UNAVAILABLE", "missing runtime", ())],
+                        )
+                        p = log_dir / f"516.1693-{suite_name}.log"
+                        p.write_text(unavail, encoding="utf-8")
+                        out_c = io.StringIO()
+                        with redirect_stdout(out_c):
+                            self.assertEqual(
+                                matrix.combine(full=False, client=True, client_suite=suite_name),
+                                1,
+                                out_c.getvalue(),
+                            )
+                        self.assertIn(f"{suite_name} suite is wholly unavailable", out_c.getvalue())
+                        out_a = io.StringIO()
+                        with redirect_stdout(out_a):
+                            self.assertEqual(
+                                audit.audit([p], [], False, client=True, client_suite=suite_name),
+                                1,
+                                out_a.getvalue(),
+                            )
+                        self.assertIn(f"Always skipped  {cid}", out_a.getvalue())
+            finally:
+                os.chdir(prev_cwd)
+
+            # 3. Standalone ci/audit.py per-role raw archive validation (PR #15 R2 nonblocking finding):
+            # Clean 7-A / 7-B split passes; malformed 8-A / 6-B split, wrong Role B build, and missing
+            # Role B terminal pair all fail standalone audit even when the combined 14-check log is untouched!
+            iso_dir = root / "client" / "isolated"
+            iso_dir.mkdir(parents=True)
+            cid2 = "client/sound/channel/two_windows"
+            (iso_dir / "sound_two_windows.dme").write_text(
+                '/proc/nt_w3_emit()\n'
+                f'    test("{cid2}", /proc/test_w3_64361, 64361)\n'
+                "/proc/test_w3_64361()\n"
+                + "".join(f"    CHECK_EQ({i}, {i})\n" for i in range(1, 8)),
+                encoding="utf-8",
+            )
+            (iso_dir / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "units": [
+                            {
+                                "stem": "sound_two_windows",
+                                "dme": "client/isolated/sound_two_windows.dme",
+                                "family": "sound",
+                                "mode": "two_windows",
+                                "roles": ["A", "B"],
+                                "expected_checks_per_role": 7,
+                                "sound_null": True,
+                            }
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            iso_cases = report.client_isolated_catalog(root)
+            wine_dir = root / "results" / "client-isolated" / "wine"
+            raw_dir = root / "results" / "client-isolated" / "raw-roles" / "516.1665"
+            wine_dir.mkdir(parents=True)
+            raw_dir.mkdir(parents=True)
+
+            checks_7 = [f"CHECK {cid2} sound_two_windows.dme:{ln} PASS" for ln in range(4, 11)]
+
+            def mk_log(ver, check_lines, include_terminal=True):
+                lines = [
+                    f"naptime  DM {ver}  DD {ver}  MS Windows",
+                    *check_lines,
+                    f"PASS {cid2}",
+                    "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable",
+                    f"{len(check_lines)} checks  0 mismatches  0 exceptions",
+                ]
+                if include_terminal:
+                    lines.extend(["RESULT PASS", "DONE"])
+                return "\n".join(lines) + "\n"
+
+            comb_path = wine_dir / "516.1665-sound_two_windows.log"
+            comb_path.write_text(mk_log("516.1665", checks_7 + checks_7), encoding="utf-8")
+            raw_a = raw_dir / "sound_two_windows-role-A.raw.txt"
+            raw_b = raw_dir / "sound_two_windows-role-B.raw.txt"
+
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_isolated_catalog", return_value=iso_cases),
+            ):
+                # Clean 7-A / 7-B split passes standalone audit.
+                raw_a.write_text("Guest logged in\n" + mk_log("516.1665", checks_7), encoding="utf-8")
+                raw_b.write_text("Guest logged in\n" + mk_log("516.1665", checks_7), encoding="utf-8")
+                out_ok = io.StringIO()
+                with redirect_stdout(out_ok):
+                    self.assertEqual(
+                        audit.audit(
+                            [comb_path], [], False, client=True, client_suite="sound_two_windows", client_isolated=True
+                        ),
+                        0,
+                        out_ok.getvalue(),
+                    )
+
+                # Malformed 8-A / 6-B split (same concatenated 14 rows!) MUST fail standalone audit.
+                raw_a.write_text(mk_log("516.1665", checks_7 + [checks_7[0]]), encoding="utf-8")
+                raw_b.write_text(mk_log("516.1665", checks_7[1:]), encoding="utf-8")
+                out_split = io.StringIO()
+                with redirect_stdout(out_split):
+                    self.assertEqual(
+                        audit.audit(
+                            [comb_path], [], False, client=True, client_suite="sound_two_windows", client_isolated=True
+                        ),
+                        1,
+                        out_split.getvalue(),
+                    )
+                self.assertIn("Duplicate archived raw role site", out_split.getvalue())
+
+                # Role B build mismatch (516.1693 vs 516.1665) MUST fail standalone audit.
+                raw_a.write_text(mk_log("516.1665", checks_7), encoding="utf-8")
+                raw_b.write_text(mk_log("516.1693", checks_7), encoding="utf-8")
+                out_ver = io.StringIO()
+                with redirect_stdout(out_ver):
+                    self.assertEqual(
+                        audit.audit(
+                            [comb_path], [], False, client=True, client_suite="sound_two_windows", client_isolated=True
+                        ),
+                        1,
+                        out_ver.getvalue(),
+                    )
+                self.assertIn("Archived raw role build mismatch", out_ver.getvalue())
+
+                # Missing Role B terminal RESULT/DONE pair MUST fail standalone audit.
+                raw_b.write_text(mk_log("516.1665", checks_7, include_terminal=False), encoding="utf-8")
+                out_term = io.StringIO()
+                with redirect_stdout(out_term):
+                    self.assertEqual(
+                        audit.audit(
+                            [comb_path], [], False, client=True, client_suite="sound_two_windows", client_isolated=True
+                        ),
+                        1,
+                        out_term.getvalue(),
+                    )
+                self.assertIn("Bad archived raw role terminal pair", out_term.getvalue())
 
 
 if __name__ == "__main__":

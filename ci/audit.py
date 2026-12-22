@@ -18,10 +18,12 @@ GENERATED = {
 
 REQUIRED_CLIENT_SUITES = frozenset({
     "skin",
+    "skin_wave34",
     "rendering",
     "rendering_wave23",
     "rendering_wave45",
     "input",
+    "input_wave23",
     "sound",
     "session",
     "session_wave2",
@@ -409,6 +411,7 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None, client
                     if raw_dir is not None and raw_dir.is_dir():
                         expected_combined_rows = []
                         expected_role_totals = [0, 0, 0]
+                        role_verdicts = set()
                         raw_ok = True
                         for rname in tw_roles:
                             rpath = raw_dir / f"{tw_stem}-role-{rname}.raw.txt"
@@ -424,7 +427,43 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None, client
                                 raw_ok = False
                                 break
                             rtrimmed = rlines[hdr_idxs[0] :]
+                            res_idxs = [i for i, ln in enumerate(rtrimmed) if ln.startswith("RESULT ")]
+                            done_idxs = [i for i, ln in enumerate(rtrimmed) if ln == "DONE"]
+                            if (
+                                len(rtrimmed) < 4
+                                or len(res_idxs) != 1
+                                or len(done_idxs) != 1
+                                or done_idxs[0] != len(rtrimmed) - 1
+                                or res_idxs[0] != len(rtrimmed) - 2
+                            ):
+                                issues.append(f"Bad archived raw role terminal pair  {case}  {rname}  {path}")
+                                raw_ok = False
+                                break
+                            try:
+                                r_ver, r_parsed_rows = report.parse(
+                                    "\n".join(rtrimmed) + "\n", "wine", require_daemon=True
+                                )
+                            except ValueError as exc:
+                                issues.append(f"Bad archived raw role transcript  {case}  {rname}  {exc}  {path}")
+                                raw_ok = False
+                                break
+                            if r_ver != log_ver:
+                                issues.append(
+                                    f"Archived raw role build mismatch  {case}  {rname}  "
+                                    f"got {r_ver} expected {log_ver}  {path}"
+                                )
+                                raw_ok = False
+                                break
+                            if set(r_parsed_rows) != {case} or r_parsed_rows[case][0] not in ("p", "b"):
+                                issues.append(f"Bad archived raw role verdict  {case}  {rname}  {path}")
+                                raw_ok = False
+                                break
+                            r_state = r_parsed_rows[case][0]
+                            role_verdicts.add(r_state)
                             r_rows = []
+                            r_seen_sites = set()
+                            r_failed_checks = 0
+                            r_error_checks = 0
                             r_summary = None
                             for rln in rtrimmed:
                                 if rln.startswith("CHECK "):
@@ -436,7 +475,25 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None, client
                                     rsite = rm.group(2).replace("\\", "/").removeprefix("./")
                                     if "/" not in rsite:
                                         rsite = f"{case_dirs.get(case, 'client/isolated')}/{rsite}"
-                                    r_rows.append((rsite, rm.group(3)))
+                                    if rsite in r_seen_sites:
+                                        issues.append(
+                                            f"Duplicate archived raw role site  {case}  {rname}  {rsite}  {path}"
+                                        )
+                                        raw_ok = False
+                                        break
+                                    if own and rsite not in own:
+                                        issues.append(
+                                            f"Unexpected archived raw role site  {case}  {rname}  {rsite}  {path}"
+                                        )
+                                        raw_ok = False
+                                        break
+                                    r_seen_sites.add(rsite)
+                                    r_chk_state = rm.group(3)
+                                    if r_chk_state == "FAIL":
+                                        r_failed_checks += 1
+                                    elif r_chk_state == "ERROR":
+                                        r_error_checks += 1
+                                    r_rows.append((rsite, r_chk_state))
                                 elif re.match(r"\d+ checks ", rln):
                                     rsm = re.fullmatch(r"(\d+) checks  (\d+) mismatches  (\d+) exceptions", rln)
                                     if not rsm or r_summary is not None:
@@ -446,7 +503,25 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None, client
                                     r_summary = tuple(map(int, rsm.groups()))
                             if not raw_ok:
                                 break
-                            if r_summary is None or r_summary[0] != len(r_rows):
+                            if own and r_seen_sites != own:
+                                missing_sites = sorted(own - r_seen_sites)
+                                issues.append(
+                                    f"Missing archived raw role site(s)  {case}  {rname}  {missing_sites}  {path}"
+                                )
+                                raw_ok = False
+                                break
+                            if len(r_rows) != tw_per_role:
+                                issues.append(
+                                    f"Archived raw role check count mismatch  {case}  {rname}  "
+                                    f"got {len(r_rows)} expected {tw_per_role}  {path}"
+                                )
+                                raw_ok = False
+                                break
+                            if (
+                                r_summary is None
+                                or r_summary[0] != len(r_rows)
+                                or (r_state == "p" and (r_failed_checks or r_error_checks or r_summary[1] or r_summary[2]))
+                            ):
                                 issues.append(f"Bad archived raw role totals  {case}  {rname}  {path}")
                                 raw_ok = False
                                 break
@@ -454,6 +529,12 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None, client
                             for idx_t in range(3):
                                 expected_role_totals[idx_t] += r_summary[idx_t]
                         if raw_ok:
+                            expected_comb_id = "XFAIL" if "b" in role_verdicts else "PASS"
+                            if ids.get(case) != expected_comb_id:
+                                issues.append(
+                                    f"Two-window combined verdict disagrees with raw roles  {case}  "
+                                    f"got {ids.get(case)} expected {expected_comb_id}  {path}"
+                                )
                             if case_rows != expected_combined_rows:
                                 issues.append(
                                     f"Two-window combined CHECK rows disagree with raw roles  {case}  {path}"

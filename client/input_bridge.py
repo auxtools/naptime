@@ -262,6 +262,70 @@ class InputBridge:
             f"got_focus={focus_wid}(pid={focus_pid})"
         )
 
+    def resolve_owned_prompt(
+        self, owner_wid: str, pattern: str, expected_wid: str = ""
+    ) -> tuple[str, str, str]:
+        """Resolve a unique visible dialog matching pattern owned by owner_wid's PID."""
+        pat = pattern.strip()
+        if not pat:
+            raise ValueError("missing_prompt_pattern")
+        owner_pid = self.get_window_pid(owner_wid)
+        if not owner_pid:
+            raise RuntimeError(f"prompt_owner_pid_missing:wid={owner_wid}")
+        wins = self.list_visible_windows(pat)
+        owned: list[tuple[str, str]] = []
+        foreign: list[str] = []
+        for w, nm in wins:
+            if w == owner_wid:
+                raise RuntimeError(f"prompt_matches_main_window:wid={owner_wid},pattern={pat}")
+            mpid = self.get_window_pid(w)
+            if mpid == owner_pid:
+                owned.append((w, nm))
+            else:
+                foreign.append(f"{w}(pid={mpid or 'none'})")
+        if foreign:
+            raise RuntimeError(
+                f"prompt_foreign_window:wids={','.join(foreign)},owner_pid={owner_pid}"
+            )
+        if not owned:
+            raise RuntimeError(f"prompt_not_found:pattern={pat}")
+        if len(owned) > 1:
+            raise RuntimeError(
+                f"prompt_ambiguous:pattern={pat},count={len(owned)},"
+                f"wids={','.join(w for w, _ in owned)}"
+            )
+        dlg_wid, dlg_title = owned[0]
+        if expected_wid and dlg_wid != expected_wid:
+            raise RuntimeError(f"prompt_wid_mismatch:expected={expected_wid},got={dlg_wid}")
+        return owner_pid, dlg_wid, dlg_title
+
+    def verify_prompt_focus(
+        self, owner_wid: str, dlg_wid: str, owner_pid: str, expected_focus: str = ""
+    ) -> str:
+        """Verify X11 focus belongs to the bound dialog (or unmanaged owner window in bare Xvfb)."""
+        focus_wid = self.get_focus()
+        if not focus_wid:
+            raise RuntimeError(f"prompt_focus_missing:expected={dlg_wid}|{owner_wid}")
+        if expected_focus and focus_wid != expected_focus:
+            raise RuntimeError(f"prompt_focus_changed:before={expected_focus},after={focus_wid}")
+        if focus_wid not in (dlg_wid, owner_wid):
+            focus_pid = self.get_window_pid(focus_wid)
+            raise RuntimeError(
+                f"prompt_focus_mismatch:expected={dlg_wid}|{owner_wid}(pid={owner_pid}),"
+                f"got={focus_wid}(pid={focus_pid or 'none'})"
+            )
+        focus_pid = self.get_window_pid(focus_wid)
+        if focus_pid != owner_pid:
+            raise RuntimeError(
+                f"prompt_focus_pid_mismatch:wid={focus_wid},pid={focus_pid or 'none'},owner_pid={owner_pid}"
+            )
+        dlg_pid = self.get_window_pid(dlg_wid)
+        if dlg_pid != owner_pid:
+            raise RuntimeError(
+                f"prompt_dialog_pid_mismatch:wid={dlg_wid},pid={dlg_pid or 'none'},owner_pid={owner_pid}"
+            )
+        return focus_wid
+
     def list_pid_windows_strict(self, pid: str, timeout: float = 4.0) -> list[str]:
         if not _is_positive_ascii_int(pid):
             raise RuntimeError(f"invalid_pid:{pid!r}")
@@ -295,13 +359,16 @@ class InputBridge:
             return b""
         cx = max(0, min(self.screen_w - w, rx))
         cy = max(0, min(self.screen_h - h, ry))
-        res = subprocess.run(
-            [self.import_bin, "-window", "root", "-crop", f"{w}x{h}+{cx}+{cy}", "-depth", "8", "ppm:-"],
-            env=self.env,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            res = subprocess.run(
+                [self.import_bin, "-window", "root", "-crop", f"{w}x{h}+{cx}+{cy}", "-depth", "8", "ppm:-"],
+                env=self.env,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return b""
         if res.returncode != 0:
             return b""
         try:
@@ -647,6 +714,38 @@ class InputBridge:
                 return {**base, "status": "ok", "out": out_name}
 
             if action == "list_windows":
+                if req.get("owned") == "1":
+                    pat = urllib.parse.unquote_plus(req.get("pattern", "")).strip()
+                    if not pat:
+                        raise ValueError("missing_prompt_pattern")
+                    owner_wid, _ = self.resolve_window(title)
+                    owner_pid = self.get_window_pid(owner_wid)
+                    if not owner_pid:
+                        raise RuntimeError(f"prompt_owner_pid_missing:wid={owner_wid}")
+                    wins = self.list_visible_windows(pat)
+                    owned_wins: list[tuple[str, str]] = []
+                    foreign_wids: list[str] = []
+                    for w, nm in wins:
+                        if w == owner_wid:
+                            raise RuntimeError(f"prompt_matches_main_window:wid={owner_wid},pattern={pat}")
+                        mpid = self.get_window_pid(w)
+                        if mpid == owner_pid:
+                            owned_wins.append((w, nm))
+                        else:
+                            foreign_wids.append(f"{w}(pid={mpid or 'none'})")
+                    if foreign_wids:
+                        raise RuntimeError(
+                            f"prompt_foreign_window:wids={','.join(foreign_wids)},owner_pid={owner_pid}"
+                        )
+                    encoded = ";".join(f"{w}:{urllib.parse.quote(nm, safe='')}" for w, nm in owned_wins)
+                    return {
+                        **base,
+                        "status": "ok",
+                        "owner_wid": owner_wid,
+                        "owner_pid": owner_pid,
+                        "count": len(owned_wins),
+                        "windows": encoded,
+                    }
                 pat = urllib.parse.unquote(req.get("pattern", "."))
                 wins = self.list_visible_windows(pat)
                 encoded = ";".join(f"{w}:{urllib.parse.quote(nm, safe='')}" for w, nm in wins)
@@ -765,6 +864,8 @@ class InputBridge:
                             saw_after_wids = True
                             after_wids = set(cur_wids)
                             cur_new_wids = sorted(after_wids - before_wids)
+                            if cur_new_wids or wid in after_wids:
+                                new_wids = cur_new_wids
                     if before_patch:
                         rem_p = max(0.01, deadline - time.monotonic())
                         after_patch = self.sample_root_patch(
@@ -773,9 +874,8 @@ class InputBridge:
                         if after_patch:
                             saw_after_patch = True
                             cur_patch_changed = after_patch != before_patch
+                            patch_changed = cur_patch_changed
                     if cur_new_wids or cur_patch_changed:
-                        new_wids = cur_new_wids
-                        patch_changed = cur_patch_changed
                         now = time.monotonic()
                         if first_detected_at is None:
                             first_detected_at = now
@@ -797,11 +897,10 @@ class InputBridge:
                             break
                         time.sleep(sleep_s)
                         continue
-                    # Transient single-frame flicker disappeared before settling: keep polling.
+                    # No positive sample on this poll: reset settle timers, but preserve
+                    # unresolved new_wids/patch_changed until a valid sample confirms baseline.
                     first_detected_at = None
                     both_ready_at = None
-                    new_wids = []
-                    patch_changed = False
                     rem_deadline = deadline - time.monotonic()
                     if rem_deadline <= 0.0:
                         break
@@ -1297,6 +1396,45 @@ class InputBridge:
                     self._run_xdo("key", "Return")
                 px, py = self.get_pointer()
                 return {**base, "status": "ok", "focus_wid": focus_wid, "ptr_x": px, "ptr_y": py}
+
+            if action == "prompt_type":
+                pat = urllib.parse.unquote_plus(req.get("pattern", "")).strip()
+                if not pat:
+                    raise ValueError("missing_prompt_pattern")
+                expected_wid = req.get("prompt_wid", "").strip()
+                if not _is_positive_ascii_int(expected_wid):
+                    raise ValueError(f"invalid_prompt_wid:{expected_wid!r}")
+                text = urllib.parse.unquote_plus(req.get("text", ""))
+                submit = req.get("submit", "1")
+                if submit not in ("0", "1"):
+                    raise ValueError(f"invalid_submit:{submit!r}")
+                owner_pid, dlg_wid, dlg_title = self.resolve_owned_prompt(
+                    wid, pat, expected_wid=expected_wid
+                )
+                focus_before = self.verify_prompt_focus(wid, dlg_wid, owner_pid)
+                if text:
+                    type_res = self._run_xdo("type", "--delay", "10", "--", text, check=False)
+                    if type_res.returncode != 0:
+                        raise RuntimeError(f"prompt_type_failed:rc={type_res.returncode}")
+                focus_after = focus_before
+                if submit == "1":
+                    self.resolve_owned_prompt(wid, pat, expected_wid=dlg_wid)
+                    focus_after = self.verify_prompt_focus(
+                        wid, dlg_wid, owner_pid, expected_focus=focus_before
+                    )
+                    ret_res = self._run_xdo("key", "Return", check=False)
+                    if ret_res.returncode != 0:
+                        raise RuntimeError(f"prompt_submit_failed:rc={ret_res.returncode}")
+                px, py = self.get_pointer()
+                return {
+                    **base,
+                    "status": "ok",
+                    "prompt_wid": dlg_wid,
+                    "prompt_title": urllib.parse.quote(dlg_title, safe=""),
+                    "focus_wid": focus_after,
+                    "ptr_x": px,
+                    "ptr_y": py,
+                }
 
             if action == "capture_map":
                 if not self.import_bin:

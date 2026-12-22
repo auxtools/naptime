@@ -42,9 +42,9 @@ DIRECTX_CAB_MAP = {
 }
 
 CAPTURE_BRIDGE_SUITES = frozenset({"rendering", "rendering_wave23", "rendering_wave45"})
-INPUT_BRIDGE_SUITES = frozenset({"input"})
+INPUT_BRIDGE_SUITES = frozenset({"input", "input_wave23"})
 D3DCOMPILER_SUITES = frozenset(
-    {"rendering", "rendering_wave23", "rendering_wave45", "input", "interactive"}
+    {"rendering", "rendering_wave23", "rendering_wave45", "input", "input_wave23", "interactive"}
 )
 ALSA_NULL_SUITES = frozenset({"sound", "sound_wave2"})
 BROWSER_SUITES = frozenset({"browser"})
@@ -56,6 +56,7 @@ DEFAULT_SUITE_RUN_TIMEOUTS = {
     "rendering_wave45": 300,
     "browser": 300,
     "input": 300,
+    "input_wave23": 300,
     "session": 240,
     "sound": 180,
     "session_wave2": 240,

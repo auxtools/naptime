@@ -1,0 +1,43 @@
+#include "skins/input.dmf"
+#include "skins/input_dms.dms"
+#include "../framework/runner.dm"
+#include "../framework/client.dm"
+#include "input_helper.dm"
+#include "input_shared.dm"
+#include "input_wave23_helpers.dm"
+#include "input_wave2.dm"
+#include "input_wave3.dm"
+
+/proc/nt_client_register()
+	nt_input_wave2_register()
+	nt_input_wave3_register()
+
+/proc/nt_client_reset_skin(client/C)
+	nt_in_disarm()
+	nt_w2_cleanup_ui(C)
+	nt_w3_input_cleanup(C)
+	return nt_in_reset_baseline(C)
+
+/proc/known_failures(id)
+	// Populated strictly from verified Wave 2 and Wave 3 build-boundary runs.
+	// Each case ID appears once around its nested build branches for ci/audit.py uniqueness.
+	var/list/known = null
+	if(nt_client)
+		var/v = nt_client.byond_version
+		var/b = nt_client.byond_build
+		if(id == "client/input/menu/transparent_bounds")
+			if(v == 516 && b == 1666)
+				known = list("w2_half_transparent_hits expected 1 got 0")
+		if(id == "client/input/macro/newline_commands")
+			if(v == 515 && (b in list(1637, 1638, 1641)))
+				known = list("mm_first expected \"M1\" got \"M1\\nnt-w2-mark M2\"", "mm_len expected 2 got 1")
+		if(id == "client/input/menu/right_click_view_override")
+			if((v == 515 && (b in list(1637, 1638, 1645, 1646))) || (v == 516 && (b in list(1652, 1653, 1654, 1655, 1656, 1666, 1667, 1677, 1678, 1681, 1682, 1685))))
+				known = list("w2_view_src_hits expected 1 got 0")
+		if(id == "client/input/prompt/file_none_and_password")
+			if((v == 515 && (b in list(1637, 1638, 1645, 1646))) || (v == 516 && b == 1652))
+				known = list("repeated_icon_loop expected 0 got 1")
+	// Flush failure diagnostics immediately before framework cleanup (covers final and exact filtered runs)
+	if(nt_failures && nt_failures.len && (!known || !nt_matches(known)))
+		nt_in_save_diag(id)
+	return known

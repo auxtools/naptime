@@ -663,6 +663,204 @@ class InputBridgeTests(unittest.TestCase):
             self.assertIn("popup_baseline_incomplete", str(ack["detail"]))
             self.assertEqual(clicks["n"], 0)
 
+    def test_open_popup_allow_no_popup_handles_near_deadline_patch_timeout(self) -> None:
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n")
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=87\nY=88\n")
+            return cp(0)
+
+        ppm_ok = b"P6\n9 9\n255\n" + (b"\x20\x20\x20" * 81)
+        req = {
+            "seq": "1",
+            "gen": "1",
+            "title": "Naptime Input",
+            "action": "open_popup",
+            "allow_no_popup": "1",
+            "coord": "dm",
+            "x": "48",
+            "y": "112",
+            "map_x": "0",
+            "map_y": "0",
+            "map_w": "160",
+            "map_h": "160",
+            "inner_w": "240",
+            "inner_h": "240",
+            "timeout": "0.12",
+        }
+
+        # 1. Early after-patch succeeds, later near-deadline import times out -> clean popup_opened=0.
+        calls1 = {"n": 0}
+
+        def fake_subproc_near_deadline(cmd, **kw):
+            calls1["n"] += 1
+            if calls1["n"] <= 2:
+                return subprocess.CompletedProcess(cmd, 0, stdout=ppm_ok, stderr=b"")
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0.01))
+
+        bridge1 = self._make_bridge(fake_run)
+        bridge1.import_bin = "/usr/bin/import"
+        with mock.patch("input_bridge.subprocess.run", side_effect=fake_subproc_near_deadline):
+            ack1 = bridge1.handle_request(req)
+        self.assertEqual(ack1["status"], "ok", ack1)
+        self.assertEqual(ack1["popup_opened"], 0)
+        self.assertEqual(ack1["obs_valid"], 1)
+
+        # 2. before_patch timing out must fail closed before clicking.
+        def fake_subproc_all_timeout(cmd, **kw):
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 5.0))
+
+        bridge2 = self._make_bridge(fake_run)
+        bridge2.import_bin = "/usr/bin/import"
+        with mock.patch("input_bridge.subprocess.run", side_effect=fake_subproc_all_timeout):
+            ack2 = bridge2.handle_request(req)
+        self.assertEqual(ack2["status"], "error", ack2)
+        self.assertIn("before_patch_missing", str(ack2["detail"]))
+
+        # 3. before_patch succeeds, all after_patch calls time out -> fail closed (obs_valid=0).
+        calls3 = {"n": 0}
+
+        def fake_subproc_after_timeout(cmd, **kw):
+            calls3["n"] += 1
+            if calls3["n"] == 1:
+                return subprocess.CompletedProcess(cmd, 0, stdout=ppm_ok, stderr=b"")
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0.01))
+
+        bridge3 = self._make_bridge(fake_run)
+        bridge3.import_bin = "/usr/bin/import"
+        with mock.patch("input_bridge.subprocess.run", side_effect=fake_subproc_after_timeout):
+            ack3 = bridge3.handle_request(req)
+        self.assertEqual(ack3["status"], "error", ack3)
+        self.assertIn("popup_observation_invalid", str(ack3["detail"]))
+
+    def test_open_popup_allow_no_popup_preserves_unresolved_change_across_timeout(self) -> None:
+        def make_fake_run(pid_seq=None):
+            st = {"pid_idx": 0}
+
+            def fake_run(*args, **_kw):
+                if args[:2] == ("search", "--onlyvisible"):
+                    if "--pid" in args and pid_seq is not None:
+                        i = min(st["pid_idx"], len(pid_seq) - 1)
+                        st["pid_idx"] += 1
+                        item = pid_seq[i]
+                        if isinstance(item, Exception):
+                            raise item
+                        return item
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowname",):
+                    return cp(0, "Naptime Input\n")
+                if args[:1] == ("getwindowgeometry",):
+                    return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if args[:1] == ("windowfocus",):
+                    return cp(0)
+                if args[:1] == ("getwindowfocus",):
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowpid",):
+                    return cp(0, "4242\n")
+                if args[:1] == ("getmouselocation",):
+                    return cp(0, "X=87\nY=88\n")
+                return cp(0)
+
+            return fake_run
+
+        ppm_a = b"P6\n9 9\n255\n" + (b"\x20\x20\x20" * 81)
+        ppm_b = b"P6\n9 9\n255\n" + (b"\xe0\xe0\xe0" * 81)
+        req = {
+            "seq": "1",
+            "gen": "1",
+            "title": "Naptime Input",
+            "action": "open_popup",
+            "allow_no_popup": "1",
+            "coord": "dm",
+            "x": "48",
+            "y": "112",
+            "map_x": "0",
+            "map_y": "0",
+            "map_w": "160",
+            "map_h": "160",
+            "inner_w": "240",
+            "inner_h": "240",
+            "timeout": "0.10",
+            "settle": "0.08",
+        }
+
+        def run_patch_sequence(seq: list[bytes | None]):
+            clk = {"t": 100.0}
+            idx = {"n": 0}
+
+            def fake_monotonic() -> float:
+                return clk["t"]
+
+            def fake_sleep(dt: float) -> None:
+                clk["t"] += dt
+
+            def fake_subproc(cmd, **kw):
+                i = min(idx["n"], len(seq) - 1)
+                idx["n"] += 1
+                item = seq[i]
+                if item is None:
+                    clk["t"] += kw.get("timeout", 0.05)
+                    raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0.05))
+                return subprocess.CompletedProcess(cmd, 0, stdout=item, stderr=b"")
+
+            bridge = self._make_bridge(make_fake_run())
+            bridge.import_bin = "/usr/bin/import"
+            with mock.patch("input_bridge.time.monotonic", side_effect=fake_monotonic):
+                with mock.patch("input_bridge.time.sleep", side_effect=fake_sleep):
+                    with mock.patch("input_bridge.subprocess.run", side_effect=fake_subproc):
+                        return bridge.handle_request(req)
+
+        # 1. A -> B -> timeout: unresolved change MUST fail as popup_not_settled (never popup_opened=0).
+        ack_bt = run_patch_sequence([ppm_a, ppm_b, None])
+        self.assertEqual(ack_bt["status"], "error", ack_bt)
+        self.assertIn("popup_not_settled", str(ack_bt["detail"]))
+
+        # 2. A -> B -> A (and A -> B -> A -> timeout): confirmed return to baseline permits popup_opened=0.
+        ack_ba = run_patch_sequence([ppm_a, ppm_b, ppm_a])
+        self.assertEqual(ack_ba["status"], "ok", ack_ba)
+        self.assertEqual(ack_ba["popup_opened"], 0)
+        self.assertEqual(ack_ba["obs_valid"], 1)
+
+        ack_bat = run_patch_sequence([ppm_a, ppm_b, ppm_a, None])
+        self.assertEqual(ack_bat["status"], "ok", ack_bat)
+        self.assertEqual(ack_bat["popup_opened"], 0)
+        self.assertEqual(ack_bat["obs_valid"], 1)
+
+        # 3. A -> A -> timeout: unchanged-then-timeout still permits popup_opened=0.
+        ack_at = run_patch_sequence([ppm_a, ppm_a, None])
+        self.assertEqual(ack_at["status"], "ok", ack_at)
+        self.assertEqual(ack_at["popup_opened"], 0)
+        self.assertEqual(ack_at["obs_valid"], 1)
+
+        # 4. Symmetric PID channel: baseline {1001} -> new window {1001,1003} -> pid query timeout -> popup_not_settled.
+        clk_p = {"t": 200.0}
+
+        def fake_mono_p() -> float:
+            return clk_p["t"]
+
+        def fake_sleep_p(dt: float) -> None:
+            clk_p["t"] += dt
+
+        pid_seq = [cp(0, "1001\n"), cp(0, "1001\n1003\n"), subprocess.TimeoutExpired(["xdotool"], 0.05)]
+        bridge_p = self._make_bridge(make_fake_run(pid_seq=pid_seq))
+        bridge_p.import_bin = None
+        with mock.patch("input_bridge.time.monotonic", side_effect=fake_mono_p):
+            with mock.patch("input_bridge.time.sleep", side_effect=fake_sleep_p):
+                ack_pt = bridge_p.handle_request(req)
+        self.assertEqual(ack_pt["status"], "error", ack_pt)
+        self.assertIn("popup_not_settled", str(ack_pt["detail"]))
+
     def test_open_popup_ignores_transient_flicker_and_waits_for_settle(self) -> None:
         # 1. Single-frame pixel flicker without any persistent popup MUST NOT return ok.
         state = {"patch_calls": 0, "pid_calls": 0}
@@ -2329,6 +2527,450 @@ var/mock_last_error = ""
             self.assertEqual(r_nosub["type"], "1")
             self.assertEqual(r_nosub["ret"], "0")
             self.assertEqual(r_nosub["unck"], "0")
+
+
+class PromptTypeBridgeAndHelperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.world_dir = Path(self.tmp.name) / "world"
+        self.art_dir = Path(self.tmp.name) / "art"
+        self.world_dir.mkdir()
+        self.art_dir.mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _make_bridge(self, fake_run):
+        with mock.patch("shutil.which", return_value="/usr/bin/xdotool"):
+            with mock.patch.object(ib.InputBridge, "_query_display_size"):
+                bridge = ib.InputBridge(self.world_dir, self.art_dir, display=":99")
+        bridge.import_bin = None
+        bridge._run_xdo = fake_run  # type: ignore[method-assign]
+        return bridge
+
+    def _run_prompt_scenario(
+        self,
+        *,
+        pattern: str = "W2Untyped",
+        prompt_wid: str = "1002",
+        text: str = "ok1832",
+        submit: str = "1",
+        owner_pid: str = "4242",
+        match_windows: list[tuple[str, str, str]] | None = None,
+        match_windows_after_type: list[tuple[str, str, str]] | None = None,
+        focus_before: str = "1002",
+        focus_after_type: str | None = None,
+        extra_pids: dict[str, str] | None = None,
+        type_rc: int = 0,
+        return_rc: int = 0,
+    ) -> tuple[dict, list[tuple[str, ...]]]:
+        """Replay a prompt_type request against mocked xdotool state."""
+        if match_windows is None:
+            match_windows = [("1002", "W2Untyped", owner_pid)]
+        state = {"typed": False}
+        dispatched: list[tuple[str, ...]] = []
+
+        def current_matches() -> list[tuple[str, str, str]]:
+            if state["typed"] and match_windows_after_type is not None:
+                return match_windows_after_type
+            return match_windows
+
+        def pid_map() -> dict[str, str]:
+            pm = {"1001": owner_pid, "1003": owner_pid, "9000": "9999"}
+            if extra_pids:
+                pm.update(extra_pids)
+            for w, _, p in current_matches():
+                pm[w] = p
+            return pm
+
+        def name_map() -> dict[str, str]:
+            nm = {"1001": "Naptime Input", "1003": "W2 Clone Window", "9000": "Foreign App"}
+            for w, title, _ in current_matches():
+                nm[w] = title
+            return nm
+
+        def fake_run(*args, timeout=8.0, check=True):
+            if args[:3] == ("search", "--onlyvisible", "--name"):
+                pat = args[3]
+                if pat == "^Naptime\\ Input$":
+                    return cp(0, "1001\n")
+                wids = [w for w, _, _ in current_matches()]
+                return cp(0, "\n".join(wids) + "\n") if wids else cp(1, "")
+            if args[:1] == ("getwindowname",):
+                w = args[1]
+                return cp(0, name_map().get(w, "") + "\n")
+            if args[:2] == ("getwindowgeometry", "--shell"):
+                return cp(0, "WINDOW=1001\nX=10\nY=20\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowpid",):
+                w = args[1]
+                p = pid_map().get(w, "")
+                return cp(0, f"{p}\n") if p else cp(1, "")
+            if args[:1] == ("getwindowfocus",):
+                cur_focus = (
+                    focus_after_type
+                    if (state["typed"] and focus_after_type is not None)
+                    else focus_before
+                )
+                return cp(0, f"{cur_focus}\n") if cur_focus else cp(0, "")
+            if args[:2] == ("getmouselocation", "--shell"):
+                return cp(0, "X=50\nY=60\n")
+            if args[:1] == ("type",):
+                dispatched.append(args)
+                state["typed"] = True
+                return cp(type_rc)
+            if args[:1] == ("key",):
+                dispatched.append(args)
+                return cp(return_rc)
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "prompt_type",
+                "pattern": pattern,
+                "prompt_wid": prompt_wid,
+                "text": text,
+                "submit": submit,
+            }
+        )
+        return ack, dispatched
+
+    def test_list_windows_owned_enforces_owner_pid_and_rejects_foreign_or_main(self) -> None:
+        scenarios = [
+            ("unique_owned", "W2Untyped", "4242", [("1002", "W2Untyped", "4242")], "ok", 1, ""),
+            ("zero_matches", "W2Untyped", "4242", [], "ok", 0, ""),
+            ("duplicate_owned", "W2Untyped", "4242", [("1002", "W2Untyped", "4242"), ("1003", "W2Untyped", "4242")], "ok", 2, ""),
+            ("foreign_match", "W2Untyped", "4242", [("2001", "W2Untyped", "9999")], "error", None, "prompt_foreign_window"),
+            ("matches_main", "Naptime", "4242", [("1001", "Naptime Input", "4242")], "error", None, "prompt_matches_main_window"),
+            ("empty_pattern", "   ", "4242", [], "error", None, "missing_prompt_pattern"),
+            ("zero_owner_and_dialog_pid", "W2Untyped", "0", [("1002", "W2Untyped", "0")], "error", None, "prompt_owner_pid_missing"),
+            ("non_ascii_owner_and_dialog_pid", "W2Untyped", "٢٠٠", [("1002", "W2Untyped", "٢٠٠")], "error", None, "prompt_owner_pid_missing"),
+            ("dialog_zero_pid", "W2Untyped", "4242", [("1002", "W2Untyped", "0")], "error", None, "prompt_foreign_window"),
+            ("dialog_non_ascii_pid", "W2Untyped", "4242", [("1002", "W2Untyped", "٢٠٠")], "error", None, "prompt_foreign_window"),
+        ]
+        for name, pat, opid, matches, want_status, want_count, want_err in scenarios:
+            with self.subTest(name=name):
+                def fake_run(*args, timeout=8.0, check=True, _m=matches, _op=opid):
+                    if args[:3] == ("search", "--onlyvisible", "--name"):
+                        if args[3] == "^Naptime\\ Input$":
+                            return cp(0, "1001\n")
+                        wids = [w for w, _, _ in _m]
+                        return cp(0, "\n".join(wids) + "\n") if wids else cp(1, "")
+                    if args[:1] == ("getwindowname",):
+                        if args[1] == "1001":
+                            return cp(0, "Naptime Input\n")
+                        for w, t, _ in _m:
+                            if w == args[1]:
+                                return cp(0, f"{t}\n")
+                        return cp(1, "")
+                    if args[:2] == ("getwindowgeometry", "--shell"):
+                        return cp(0, "WINDOW=1001\nX=10\nY=20\nWIDTH=240\nHEIGHT=240\n")
+                    if args[:1] == ("getwindowpid",):
+                        if args[1] == "1001":
+                            return cp(0, f"{_op}\n")
+                        for w, _, p in _m:
+                            if w == args[1]:
+                                return cp(0, f"{p}\n")
+                        return cp(1, "")
+                    return cp(0)
+
+                bridge = self._make_bridge(fake_run)
+                ack = bridge.handle_request(
+                    {
+                        "seq": "1",
+                        "gen": "1",
+                        "title": "Naptime Input",
+                        "action": "list_windows",
+                        "pattern": pat,
+                        "owned": "1",
+                    }
+                )
+                self.assertEqual(ack["status"], want_status)
+                if want_count is not None:
+                    self.assertEqual(ack["count"], want_count)
+                if want_err:
+                    self.assertIn(want_err, str(ack["detail"]))
+
+    def test_prompt_type_accepts_bound_dialog_focus_and_bare_xvfb_owner_focus(self) -> None:
+        # 1. Focus directly on bound dialog 1002
+        ack, dispatched = self._run_prompt_scenario(focus_before="1002", focus_after_type="1002")
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(ack["prompt_wid"], "1002")
+        self.assertEqual(ack["focus_wid"], "1002")
+        self.assertEqual(dispatched, [("type", "--delay", "10", "--", "ok1832"), ("key", "Return")])
+
+        # 2. Bare Xvfb: unmanaged Wine keeps X11 focus on owning main window 1001 while 1002 is unique owned dialog
+        ack2, dispatched2 = self._run_prompt_scenario(focus_before="1001", focus_after_type="1001")
+        self.assertEqual(ack2["status"], "ok")
+        self.assertEqual(ack2["prompt_wid"], "1002")
+        self.assertEqual(ack2["focus_wid"], "1001")
+        self.assertEqual(dispatched2, [("type", "--delay", "10", "--", "ok1832"), ("key", "Return")])
+
+        # 3. Non-submit path (submit=0): types without Return
+        ack3, dispatched3 = self._run_prompt_scenario(submit="0", focus_before="1002")
+        self.assertEqual(ack3["status"], "ok")
+        self.assertEqual(ack3["prompt_wid"], "1002")
+        self.assertEqual(dispatched3, [("type", "--delay", "10", "--", "ok1832")])
+
+    def test_prompt_type_rejects_wrong_windows_and_focus_before_dispatch(self) -> None:
+        cases = [
+            ("empty_pattern", dict(pattern="   "), "missing_prompt_pattern"),
+            ("missing_prompt_wid", dict(prompt_wid=""), "invalid_prompt_wid"),
+            ("zero_matches", dict(match_windows=[]), "prompt_not_found"),
+            (
+                "foreign_title_match_with_main_focused",
+                dict(match_windows=[("2001", "W2Untyped", "9999")], focus_before="1001"),
+                "prompt_foreign_window",
+            ),
+            (
+                "duplicate_owned_matches",
+                dict(match_windows=[("1002", "W2Untyped", "4242"), ("1003", "W2Untyped", "4242")]),
+                "prompt_ambiguous",
+            ),
+            (
+                "matches_main_window",
+                dict(match_windows=[("1001", "Naptime Input", "4242")], prompt_wid="1001"),
+                "prompt_matches_main_window",
+            ),
+            (
+                "bound_wid_mismatch",
+                dict(match_windows=[("1004", "W2Untyped", "4242")], prompt_wid="1002", focus_before="1004"),
+                "prompt_wid_mismatch",
+            ),
+            (
+                "same_pid_sibling_focused",
+                dict(match_windows=[("1002", "W2Untyped", "4242")], focus_before="1003"),
+                "prompt_focus_mismatch",
+            ),
+            (
+                "initially_foreign_focused",
+                dict(match_windows=[("1002", "W2Untyped", "4242")], focus_before="9000"),
+                "prompt_focus_mismatch",
+            ),
+            (
+                "zero_owner_and_dialog_pid",
+                dict(owner_pid="0", match_windows=[("1002", "W2Untyped", "0")], focus_before="1002"),
+                "prompt_owner_pid_missing",
+            ),
+            (
+                "non_ascii_owner_and_dialog_pid",
+                dict(owner_pid="٢٠٠", match_windows=[("1002", "W2Untyped", "٢٠٠")], focus_before="1002"),
+                "prompt_owner_pid_missing",
+            ),
+            (
+                "dialog_zero_pid",
+                dict(owner_pid="4242", match_windows=[("1002", "W2Untyped", "0")], focus_before="1002"),
+                "prompt_foreign_window",
+            ),
+            (
+                "dialog_non_ascii_pid",
+                dict(owner_pid="4242", match_windows=[("1002", "W2Untyped", "٢٠٠")], focus_before="1002"),
+                "prompt_foreign_window",
+            ),
+            (
+                "non_ascii_prompt_wid",
+                dict(prompt_wid="١٠٠٢"),
+                "invalid_prompt_wid",
+            ),
+            (
+                "zero_prompt_wid",
+                dict(prompt_wid="0"),
+                "invalid_prompt_wid",
+            ),
+        ]
+        for name, kwargs, expected_err in cases:
+            with self.subTest(name=name):
+                ack, dispatched = self._run_prompt_scenario(**kwargs)
+                self.assertEqual(ack["status"], "error")
+                self.assertIn(expected_err, str(ack["detail"]))
+                self.assertEqual(dispatched, [])
+
+    def test_prompt_type_rejects_focus_move_or_dialog_change_before_return(self) -> None:
+        cases = [
+            (
+                "focus_moved_to_foreign_9000",
+                dict(focus_before="1002", focus_after_type="9000"),
+                "prompt_focus_changed",
+            ),
+            (
+                "focus_moved_to_same_pid_sibling_1003",
+                dict(focus_before="1002", focus_after_type="1003"),
+                "prompt_focus_changed",
+            ),
+            (
+                "focus_dropped_from_dialog_to_main_1001",
+                dict(focus_before="1002", focus_after_type="1001"),
+                "prompt_focus_changed",
+            ),
+            (
+                "dialog_disappeared_before_return",
+                dict(focus_before="1002", match_windows_after_type=[]),
+                "prompt_not_found",
+            ),
+            (
+                "dialog_replaced_before_return",
+                dict(focus_before="1002", match_windows_after_type=[("1004", "W2Untyped", "4242")]),
+                "prompt_wid_mismatch",
+            ),
+            (
+                "type_command_failed",
+                dict(focus_before="1002", type_rc=1),
+                "prompt_type_failed",
+            ),
+        ]
+        for name, kwargs, expected_err in cases:
+            with self.subTest(name=name):
+                ack, dispatched = self._run_prompt_scenario(**kwargs)
+                self.assertEqual(ack["status"], "error")
+                self.assertIn(expected_err, str(ack["detail"]))
+                # Crucial: Return must NEVER be dispatched after mismatch or type failure
+                self.assertNotIn(("key", "Return"), dispatched)
+
+        # Explicit Return failure also surfaces error
+        ack_ret, dispatched_ret = self._run_prompt_scenario(focus_before="1002", return_rc=1)
+        self.assertEqual(ack_ret["status"], "error")
+        self.assertIn("prompt_submit_failed", str(ack_ret["detail"]))
+        self.assertIn(("key", "Return"), dispatched_ret)
+
+    @unittest.skipUnless(_find_linux_byond_bin() is not None, "requires local Linux DreamMaker/DreamDaemon")
+    def test_nt_in_prompt_type_dm_paths(self) -> None:
+        helper_path = Path(ib.__file__).resolve().parent / "input_wave23_helpers.dm"
+        if not helper_path.is_file():
+            self.skipTest(f"missing {helper_path}")
+        byond_bin = _find_linux_byond_bin()
+        assert byond_bin is not None
+        parse_src = _extract_dm_proc(helper_path, "nt_in_prompt_parse_single_wid")
+        prompt_src = _extract_dm_proc(helper_path, "nt_in_prompt_type")
+        harness = f"""
+var/mock_active = 1
+var/mock_mode = ""
+var/mock_prompt_type_calls = 0
+var/mock_last_bound_wid = ""
+var/mock_last_bound_pat = ""
+
+/proc/nt_client_is_active(client/C)
+\treturn mock_active
+
+/proc/nt_in_rpc(list/fields, timeout_ticks = 80)
+\tif(fields["action"] == "list_windows")
+\t\tif(fields["owned"] != "1")
+\t\t\treturn list("status" = "error", "detail" = "missing_owned_flag")
+\t\tif(mock_mode == "lw_foreign_err")
+\t\t\treturn list("status" = "error", "detail" = "prompt_foreign_window:wids=2001(pid=9999)")
+\t\tif(mock_mode == "lw_zero")
+\t\t\treturn list("status" = "ok", "owner_wid" = "1001", "count" = "0", "windows" = "")
+\t\tif(mock_mode == "lw_dup")
+\t\t\treturn list("status" = "ok", "owner_wid" = "1001", "count" = "2", "windows" = "1002:W2Untyped;1003:W2Untyped")
+\t\tif(mock_mode == "lw_main")
+\t\t\treturn list("status" = "ok", "owner_wid" = "1001", "count" = "1", "windows" = "1001:Naptime%20Input")
+\t\treturn list("status" = "ok", "owner_wid" = "1001", "count" = "1", "windows" = "1002:W2Untyped")
+\treturn list("status" = "error", "detail" = "unexpected_action")
+
+/proc/nt_in_must_rpc(list/fields, timeout_ticks = 80)
+\tif(fields["action"] == "prompt_type")
+\t\tmock_prompt_type_calls++
+\t\tmock_last_bound_wid = fields["prompt_wid"]
+\t\tmock_last_bound_pat = fields["pattern"]
+\t\tif(mock_mode == "echo_wrong_wid")
+\t\t\treturn list("status" = "ok", "wid" = "1001", "prompt_wid" = "1009", "focus_wid" = "1002")
+\t\tif(mock_mode == "echo_sibling_focus")
+\t\t\treturn list("status" = "ok", "wid" = "1001", "prompt_wid" = "1002", "focus_wid" = "1003")
+\t\tif(mock_mode == "ok_owner_focus")
+\t\t\treturn list("status" = "ok", "wid" = "1001", "prompt_wid" = "1002", "focus_wid" = "1001")
+\t\treturn list("status" = "ok", "wid" = "1001", "prompt_wid" = "1002", "focus_wid" = "1002")
+\tCRASH("unexpected must_rpc action")
+
+{parse_src}
+{prompt_src}
+
+/proc/run_case(mode, pat, active = 1)
+\tmock_active = active
+\tmock_mode = mode
+\tmock_prompt_type_calls = 0
+\tmock_last_bound_wid = ""
+\tmock_last_bound_pat = ""
+\tvar/ok = 0
+\tvar/err = ""
+\ttry
+\t\tnt_in_prompt_type(null, "ok1832", 1, pat)
+\t\tok = 1
+\tcatch(var/exception/e)
+\t\terr = e.name
+\ttext2file("[mode]|ok=[ok]|pt=[mock_prompt_type_calls]|wid=[mock_last_bound_wid]|pat=[mock_last_bound_pat]|err=[err]\\n", "out.txt")
+
+/world/New()
+\t..()
+\trun_case("inactive", "W2Untyped", 0)
+\trun_case("empty_pat", "   ", 1)
+\trun_case("lw_foreign_err", "W2Untyped", 1)
+\trun_case("lw_zero", "W2Untyped", 1)
+\trun_case("lw_dup", "W2Untyped", 1)
+\trun_case("lw_main", "W2Untyped", 1)
+\trun_case("echo_wrong_wid", "W2Untyped", 1)
+\trun_case("echo_sibling_focus", "W2Untyped", 1)
+\trun_case("ok_dlg_focus", "W2Untyped", 1)
+\trun_case("ok_owner_focus", "W2Untyped", 1)
+\tdel(src)
+"""
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            dme = work / "prompt_harness.dme"
+            dme.write_text(harness, encoding="utf-8")
+            env = os.environ.copy()
+            env["LD_LIBRARY_PATH"] = f"{byond_bin}:{env.get('LD_LIBRARY_PATH', '')}"
+            dm_res = subprocess.run(
+                [str(byond_bin / "DreamMaker"), dme.name],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(dm_res.returncode, 0, dm_res.stdout + dm_res.stderr)
+            dd_res = subprocess.run(
+                [str(byond_bin / "DreamDaemon"), "prompt_harness.dmb", "-close", "-invisible", "-quiet", "-safe"],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=30,
+            )
+            out_file = work / "out.txt"
+            self.assertTrue(out_file.is_file(), f"DreamDaemon did not write out.txt (rc={dd_res.returncode})")
+            rows = {}
+            for line in out_file.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                parts = line.split("|")
+                rows[parts[0]] = dict(p.split("=", 1) for p in parts[1:])
+
+            for fail_mode, want_err in (
+                ("inactive", "client inactive"),
+                ("empty_pat", "missing dialog pattern"),
+                ("lw_foreign_err", "prompt_foreign_window"),
+                ("lw_zero", "expected 1 owned visible dialog"),
+                ("lw_dup", "expected 1 owned visible dialog"),
+                ("lw_main", "matched main client window"),
+            ):
+                self.assertEqual(rows[fail_mode]["ok"], "0", fail_mode)
+                self.assertEqual(rows[fail_mode]["pt"], "0", fail_mode)
+                self.assertIn(want_err, rows[fail_mode]["err"], fail_mode)
+
+            self.assertEqual(rows["echo_wrong_wid"]["ok"], "0")
+            self.assertIn("echoed prompt_wid mismatch", rows["echo_wrong_wid"]["err"])
+            self.assertEqual(rows["echo_sibling_focus"]["ok"], "0")
+            self.assertIn("neither dialog", rows["echo_sibling_focus"]["err"])
+
+            for ok_mode in ("ok_dlg_focus", "ok_owner_focus"):
+                self.assertEqual(rows[ok_mode]["ok"], "1", ok_mode)
+                self.assertEqual(rows[ok_mode]["pt"], "1", ok_mode)
+                self.assertEqual(rows[ok_mode]["wid"], "1002", ok_mode)
+                self.assertEqual(rows[ok_mode]["pat"], "W2Untyped", ok_mode)
 
 
 if __name__ == "__main__":
