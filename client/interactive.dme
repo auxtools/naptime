@@ -600,7 +600,9 @@ var/list/nt_manual_action_procs = list()
 	nt_manual_pending = 0
 	nt_manual_action_gen++
 	nt_manual_completed[claimed_id] = 1
-	nt_manual_write_outcome(claimed_id, "Skip", "jumped to [dest_id]")
+	var/jump_reason = "jumped to [dest_id]"
+	nt_manual_write_outcome(claimed_id, "Skip", jump_reason)
+	nt_log("MANUAL Skip [claimed_id]  token=[expected_token]  [jump_reason]")
 	nt_manual_skip++
 	nt_manual_reset_scene(C)
 	nt_manual_start_index(target_idx)
@@ -685,10 +687,19 @@ var/list/nt_manual_action_procs = list()
 	CHECK_EQ(nt_manual_index, 2)
 
 	// 5. Exact Jump to the immediate next ungraded trial succeeds, marks trial 2 completed,
-	//    rejects stale Skip from old token, and prevents revisiting skipped trial 2.
+	//    emits MANUAL Skip + JSONL Skip record with original token, rejects stale Skip from
+	//    old token, and prevents revisiting skipped trial 2.
 	var/next_id = nt_manual_order[3]
 	CHECK_EQ(nt_manual_do_jump(null, tok2_after, next_id), 1)
+	CHECK_EQ(nt_manual_skip, 1)
 	CHECK_EQ(nt_manual_active_id, next_id)
+	var/jump_raw = file2text(log_file)
+	var/list/jump_lines = splittext(trimtext(jump_raw), "\n")
+	var/list/jump_rec = json_decode(jump_lines[jump_lines.len])
+	CHECK_EQ(jump_rec["action"], "Skip")
+	CHECK_EQ(jump_rec["case_id"], nt_manual_order[2])
+	CHECK_EQ(jump_rec["trial_token"], tok2_after)
+	CHECK_EQ(jump_rec["reason"], "jumped to [next_id]")
 	CHECK_EQ(nt_manual_finalize_trial(null, tok2_after, "Skip", "stale skip"), 0)
 	CHECK_EQ(nt_manual_do_jump(null, nt_manual_token, nt_manual_order[2]), 0)
 	CHECK_EQ(nt_manual_active_id, next_id)

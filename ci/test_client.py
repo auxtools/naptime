@@ -2196,6 +2196,104 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             self.assertEqual(c_ms_rec, 2)
             self.assertIn("missing MANUAL_SUMMARY", e_ms_rec)
 
+    def test_interactive_jump_emits_manual_skip_and_reconciles_neutral(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_jump_manual_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        int_dme = report.ROOT / "client" / "interactive.dme"
+        if int_dme.is_file():
+            self.assertIn(
+                'nt_log("MANUAL Skip [claimed_id]  token=[expected_token]  [jump_reason]")',
+                int_dme.read_text(encoding="utf-8"),
+            )
+
+        session_cases = [
+            "client/interactive/session/file_prompts_and_ticks",
+            "client/interactive/session/server_profiler_panel",
+            "client/interactive/session/splash_reconnect_and_downloads",
+            "client/interactive/session/splash_feedback",
+            "client/interactive/session/local_launch_compare",
+        ]
+        skip_line = (
+            f"MANUAL Skip {session_cases[0]}  token=t1-a1-s1  "
+            f"jumped to {session_cases[1]}\n"
+        )
+        tx_with_skip = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            + skip_line
+            + f"MANUAL Pass {session_cases[1]}  token=t2-a1-s2\n"
+            + f"MANUAL Pass {session_cases[2]}  token=t3-a1-s3\n"
+            + f"MANUAL Pass {session_cases[3]}  token=t4-a1-s4\n"
+            + f"MANUAL Pass {session_cases[4]}  token=t5-a1-s5\n"
+            + "MANUAL_SUMMARY pass=4 fail=0 skip=1 interrupted=0 total=5\n"
+            + "4 passed  0 failed  0 errors  0 known  0 unexpected passes  1 skipped  0 unsupported  0 unavailable\n"
+            + "RESULT NEUTRAL\n"
+            + "DONE\n"
+        )
+        tx_missing_skip = tx_with_skip.replace(skip_line, "", 1)
+
+        with tempfile.TemporaryDirectory() as td:
+            outcomes = Path(td) / "outcomes.jsonl"
+            records = [
+                {
+                    "run": "r-jump",
+                    "build": "516.1693",
+                    "environment": "MS Windows",
+                    "case_id": session_cases[0],
+                    "trial_token": "t1-a1-s1",
+                    "attempt": 1,
+                    "action": "Skip",
+                    "reason": f"jumped to {session_cases[1]}",
+                    "fixture_rev": "abc1234",
+                },
+                *[
+                    {
+                        "run": "r-jump",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": f"t{i}-a1-s{i}",
+                        "attempt": 1,
+                        "action": "Pass",
+                        "reason": None,
+                        "fixture_rev": "abc1234",
+                    }
+                    for i, cid in enumerate(session_cases[1:], 2)
+                ],
+            ]
+            outcomes.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+            c_ev, _, e_ev = wc.evaluate_output(tx_with_skip, "516.1693", interactive=True)
+            self.assertEqual((c_ev, e_ev), (3, ""))
+            c_rec, e_rec = wc.reconcile_interactive_outcomes(
+                outcomes,
+                tx_with_skip,
+                expected_run="r-jump",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=session_cases,
+            )
+            self.assertEqual((c_rec, e_rec), (3, ""))
+
+            # Omitting the MANUAL Skip row from Jump MUST fail both evaluate_output and reconciliation with exit 2.
+            c_bad_ev, _, e_bad_ev = wc.evaluate_output(tx_missing_skip, "516.1693", interactive=True)
+            self.assertEqual(c_bad_ev, 2)
+            self.assertTrue(e_bad_ev)
+            c_bad_rec, e_bad_rec = wc.reconcile_interactive_outcomes(
+                outcomes,
+                tx_missing_skip,
+                expected_run="r-jump",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=session_cases,
+            )
+            self.assertEqual(c_bad_rec, 2)
+            self.assertTrue(e_bad_rec)
+
 
 if __name__ == "__main__":
     unittest.main()
