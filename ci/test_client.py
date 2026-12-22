@@ -885,7 +885,19 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn("contents: read", text)
         self.assertIn("persist-credentials: false", text)
         self.assertIn("runs-on: ubuntu-24.04", text)
-        for pkg in ("wine", "wine32:i386", "xvfb", "xauth", "xdotool", "imagemagick", "cabextract", "openssl"):
+        for pkg in (
+            "wine",
+            "wine32:i386",
+            "libgl1:i386",
+            "libglx-mesa0:i386",
+            "libgl1-mesa-dri:i386",
+            "xvfb",
+            "xauth",
+            "xdotool",
+            "imagemagick",
+            "cabextract",
+            "openssl",
+        ):
             self.assertIn(pkg, text)
 
         # Deterministic VC++ runtime + d3dx9_43 extraction + display & artifact wiring
