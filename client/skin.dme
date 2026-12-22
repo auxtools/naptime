@@ -1,9 +1,14 @@
 #include "skins/skin.dmf"
 #include "../framework/runner.dm"
 #include "../framework/client.dm"
+#include "proactive_skin.dm"
 
 /world
 	name = "naptime_skin"
+	maxx = 25
+	maxy = 25
+	maxz = 1
+	view = 5
 
 var/nt_skin_cap_accept = 0
 var/nt_skin_cap_tag = null
@@ -12,6 +17,26 @@ var/nt_skin_cap_count = 0
 var/nt_skin_cap_last = null
 var/nt_skin_ack_expected = null
 var/nt_skin_ack_seen = 0
+var/list/nt_skin_num_log = list()
+var/nt_skin_num_accept = 0
+var/list/nt_skin_chain_args = list()
+var/nt_skin_chain_accept = 0
+var/list/nt_skin_tab_events = list()
+var/nt_skin_tab_accept = 0
+var/nt_skin_stat_enable = 0
+var/nt_skin_stat_show_a = 1
+var/nt_skin_stat_show_b = 1
+var/nt_skin_stat_alpha_name = "Alpha Tab"
+var/nt_skin_stat_beta_name = "Beta"
+var/nt_skin_stat_tick = 0
+var/nt_skin_hidden_val = null
+var/nt_skin_hidden_hits = 0
+var/nt_skin_visible_val = null
+var/nt_skin_visible_hits = 0
+var/nt_skin_verb_accept = 0
+var/nt_skin_remove_done = 0
+var/nt_skin_pane_pings = 0
+var/nt_skin_pane_ping_accept = 0
 
 /proc/nt_skin_record_capture(mob/M, tag, raw)
 	if(!nt_skin_cap_accept || tag != nt_skin_cap_tag)
@@ -24,20 +49,92 @@ var/nt_skin_ack_seen = 0
 /mob/verb/nt_skin_capture_json(raw as command_text)
 	set name = "nt-skin-capture-json"
 	set hidden = 1
+	set instant = 1
 	nt_skin_record_capture(usr, "json", raw)
 
 /mob/verb/nt_skin_capture_jsondm(raw as command_text)
 	set name = "nt-skin-capture-jsondm"
 	set hidden = 1
+	set instant = 1
 	nt_skin_record_capture(usr, "json_dm", raw)
+
+/mob/verb/nt_skin_num_cap(val as num, tag as text)
+	set name = "nt-skin-num-cap"
+	set hidden = 1
+	set instant = 1
+	if(!nt_skin_num_accept || !usr || !usr.client || !nt_client_is_active(usr.client))
+		return
+	nt_skin_num_log += "[tag]:[val]"
+
+/mob/verb/nt_skin_chain_hit(arg as text)
+	set name = "nt-skin-chain-hit"
+	set hidden = 1
+	set instant = 1
+	if(!nt_skin_chain_accept || !usr || !usr.client || !nt_client_is_active(usr.client))
+		return
+	nt_skin_chain_args += arg
+
+/mob/verb/nt_skin_on_tab(raw as command_text)
+	set name = "nt-skin-on-tab"
+	set hidden = 1
+	set instant = 1
+	if(!nt_skin_tab_accept || !usr || !usr.client || !nt_client_is_active(usr.client))
+		return
+	nt_skin_tab_events += raw
+
+/mob/verb/nt_skin_batch_remove_verb()
+	set name = "nt-skin-batch-remove"
+	set hidden = 1
+	set instant = 1
+	if(!usr || !usr.client || !nt_client_is_active(usr.client))
+		return
+	var/batch = "default.dyn_child_1.parent=;default.dyn_sib_lbl1.parent=;default.dyn_sib_lbl2.parent=;"
+	winset(usr.client, null, batch)
+	nt_skin_remove_done = 1
+
+/mob/verb/nt_skin_pane_ping()
+	set name = "nt-skin-pane-ping"
+	set hidden = 1
+	set instant = 1
+	if(!nt_skin_pane_ping_accept || !usr || !usr.client || !nt_client_is_active(usr.client))
+		return
+	nt_skin_pane_pings++
+
+/client/verb/nt_skin_hidden_cmd(marker as text)
+	set name = "nt-skin-hidden-cmd"
+	set hidden = 1
+	set instant = 1
+	if(!nt_skin_verb_accept || !nt_client_is_active(src))
+		return
+	nt_skin_hidden_hits++
+	nt_skin_hidden_val = marker
+
+/client/verb/nt_skin_visible_cmd(marker as text)
+	set name = "nt-skin-visible-cmd"
+	set instant = 1
+	if(!nt_skin_verb_accept || !nt_client_is_active(src))
+		return
+	nt_skin_visible_hits++
+	nt_skin_visible_val = marker
 
 /mob/verb/nt_skin_ack(token as text)
 	set name = "nt-skin-ack"
 	set hidden = 1
+	set instant = 1
 	if(!usr || !usr.client || !nt_client_is_active(usr.client))
 		return
 	if(nt_skin_ack_expected && token == nt_skin_ack_expected)
 		nt_skin_ack_seen = 1
+
+/client/Stat()
+	if(!nt_skin_stat_enable)
+		..()
+		return
+	nt_skin_stat_tick++
+	if(nt_skin_stat_show_a && statpanel(nt_skin_stat_alpha_name))
+		stat("Count", nt_skin_stat_tick)
+	if(nt_skin_stat_show_b && statpanel(nt_skin_stat_beta_name))
+		stat("Flag", "beta-active")
 
 /proc/nt_skin_fence(client/C)
 	if(!nt_client_is_active(C))
@@ -55,11 +152,72 @@ var/nt_skin_ack_seen = 0
 	nt_skin_ack_seen = 0
 	return ok
 
+/proc/nt_skin_parse_pair(pair_str, sep)
+	if(!istext(pair_str) || !length(pair_str))
+		return null
+	var/pos = findtextEx(pair_str, sep)
+	if(!pos || pos <= 1 || pos >= length(pair_str))
+		return null
+	var/a_str = copytext(pair_str, 1, pos)
+	var/b_str = copytext(pair_str, pos + length(sep))
+	var/a = text2num(a_str)
+	var/b = text2num(b_str)
+	if(!isnum(a) || !isnum(b))
+		return null
+	if("[a]" != a_str || "[b]" != b_str)
+		return null
+	return list(a, b)
+
+/proc/nt_skin_split_semi(raw)
+	if(!istext(raw) || !length(raw))
+		return list()
+	var/list/parts = splittext(raw, ";")
+	var/list/out = list()
+	for(var/item in parts)
+		if(length(item))
+			out += item
+	return out
+
 /proc/nt_client_register()
+	// Milestone 1 cases
 	test("client/skin/round_trip", /proc/test_client_skin_round_trip)
 	test("client/skin/winget/json", /proc/test_client_skin_winget_json, 2924046)
 	test("client/skin/winget/json_dm", /proc/test_client_skin_winget_json_dm, 2924046)
 	test("client/skin/winset/minimized_maximized", /proc/test_client_skin_winset_minimized_maximized, 2949550)
+
+	// Wave 2: 515/516 build-boundary regressions & S1 canonical cases
+	test("client/skin/window/fullscreen", /proc/test_client_skin_window_fullscreen, list(2924219, 2992221))
+	test("client/skin/minimize/from_maximized", /proc/test_client_skin_minimize_from_maximized, list(2992147, 73359))
+	test("client/skin/layout/invalid_size", /proc/test_client_skin_layout_invalid_size, 2992867)
+	test("client/skin/commands/newline_chain", /proc/test_client_skin_commands_newline_chain)
+	test("client/skin/query/dpi_and_screen", /proc/test_client_skin_query_dpi_and_screen)
+
+	// Wave 2: S1 historical dm_query regressions
+	test("client/skin/winget/path", /proc/test_client_skin_winget_path, 100987)
+	test("client/skin/winget/local_ids", /proc/test_client_skin_winget_local_ids, list(109231, 110220))
+	test("client/skin/input/create_text", /proc/test_client_skin_input_create_text, list(2592073, 2654826))
+	test("client/skin/embed/numeric", /proc/test_client_skin_embed_numeric, 2689073)
+	test("client/skin/child/remove", /proc/test_client_skin_child_remove, 74234)
+	test("client/skin/tabs/remove_active", /proc/test_client_skin_tabs_remove_active, 89251)
+	test("client/skin/clone/remove_menu", /proc/test_client_skin_clone_remove_menu, 1303405)
+	test("client/skin/clone/remove_macro", /proc/test_client_skin_clone_remove_macro, 1310510)
+	test("client/skin/child/transfer", /proc/test_client_skin_child_transfer, 1818327)
+	test("client/skin/map/icon_size", /proc/test_client_skin_map_icon_size, list(1394485, 2608654))
+	test("client/skin/info/on_tab", /proc/test_client_skin_info_on_tab, list(2568297, 2923242))
+	test("client/skin/focus/descendants", /proc/test_client_skin_focus_descendants, 119121)
+	test("client/skin/winget/set_wildcard", /proc/test_client_skin_winget_set_wildcard, 79562)
+	test("client/skin/command/default_map", /proc/test_client_skin_command_default_map, 2253345)
+	test("client/skin/winset/conflicting_ids", /proc/test_client_skin_winset_conflicting_ids, 68164)
+	test("client/skin/command/hidden_verb", /proc/test_client_skin_command_hidden_verb, 2192937)
+	test("client/skin/macro/before_attach", /proc/test_client_skin_macro_before_attach, 1511825)
+	test("client/skin/output/turf", /proc/test_client_skin_output_turf, 755253)
+
+	// Wave 2: proactive coverage from 01-skin-controls.md (aligned with Assertion limits)
+	test("client/skin/proactive/wildcards_and_escaping", /proc/test_client_skin_proactive_wildcards_and_escaping)
+	test("client/skin/proactive/winshow_and_clone_isolation", /proc/test_client_skin_proactive_winshow_and_clone_isolation)
+	test("client/skin/proactive/dot_winset_conditional", /proc/test_client_skin_proactive_dot_winset_conditional)
+	test("client/skin/proactive/controls_state", /proc/test_client_skin_proactive_controls_state)
+	nt_proactive_skin_register()
 
 /proc/nt_client_reset_skin(client/C)
 	nt_skin_cap_accept = 0
@@ -69,9 +227,37 @@ var/nt_skin_ack_seen = 0
 	nt_skin_cap_last = null
 	nt_skin_ack_expected = null
 	nt_skin_ack_seen = 0
+	nt_skin_num_log.Cut()
+	nt_skin_num_accept = 0
+	nt_skin_chain_args.Cut()
+	nt_skin_chain_accept = 0
+	nt_skin_tab_events.Cut()
+	nt_skin_tab_accept = 0
+	nt_skin_stat_enable = 0
+	nt_skin_stat_show_a = 1
+	nt_skin_stat_show_b = 1
+	nt_skin_stat_alpha_name = "Alpha Tab"
+	nt_skin_stat_beta_name = "Beta"
+	nt_skin_stat_tick = 0
+	nt_skin_hidden_val = null
+	nt_skin_hidden_hits = 0
+	nt_skin_visible_val = null
+	nt_skin_visible_hits = 0
+	nt_skin_verb_accept = 0
+	nt_skin_remove_done = 0
+	nt_skin_pane_pings = 0
+	nt_skin_pane_ping_accept = 0
+	nt_pro_skin_cleanup_windows(C)
 	if(!nt_client_is_active(C))
 		return 0
-	for(var/win_id in list("clone_copy", "max_ctrl", "max_nowrite", "max_probe"))
+	C.statobj = C.mob
+	for(var/win_id in list(
+		"clone_copy", "max_ctrl", "max_nowrite", "max_probe",
+		"fs_norm", "fs_max", "min_norm", "min_max_ws", "min_max_cmd", "min_notitle",
+		"neg_w_win", "neg_h_win", "neg_min_ctrl", "neg_min_win", "id_clone_a", "id_clone_b",
+		"iso_clone", "pane_tab_tmp", "menu_clone", "focus_clone", "macro_attach_win",
+		"dyn_child_1", "dyn_sib_lbl1", "dyn_sib_lbl2", "dyn_in_short", "dyn_in_qual"
+	))
 		if(winexists(C, win_id))
 			winset(C, win_id, "flash=0;parent=none")
 	if(!nt_skin_fence(C))
@@ -102,6 +288,30 @@ var/nt_skin_ack_seen = 0
 			"st_min\[\"is-maximized\"] expected \"true\" got \"false\"",\
 			"st_after\[\"is-maximized\"] expected \"true\" got \"false\"",\
 			"st_restored\[\"is-maximized\"] expected \"true\" got \"false\"")
+	if(id == "client/skin/window/fullscreen")
+		if(world.byond_version == 515 && world.byond_build == 1637)
+			return list("max_fills_screen expected 1 got 0")
+		if(world.byond_version == 515 && world.byond_build == 1638)
+			return list(\
+				"norm_fills_screen expected 1 got 0",\
+				"norm_at_origin expected 1 got 0",\
+				"max_fills_screen expected 1 got 0")
+	if(id == "client/skin/commands/newline_chain" && world.byond_version == 515 && world.byond_build <= 1641)
+		return list("nt_skin_chain_args.Join(\",\") expected \"first,second\" got \"first\\nnt-skin-chain-hit second\"")
+	// Provisional open-bug rules through 516.1693 (demonstrated on 515.1637-515.1647, 516.1656-516.1657, and 516.1693; reconfirm across full supported matrix in PR 3)
+	if(id == "client/skin/layout/invalid_size" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+		return list(\
+			"neg_w\[1] < avail_w expected 1 got 0",\
+			"neg_h\[2] < avail_h expected 1 got 0",\
+			"map_after_raw expected \"320x240\" got \"0x0\"")
+	if(id == "client/skin/clone/remove_macro" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+		return list("\"macro_clone\" in macros_after expected 0 got 1")
+	if(id == "client/skin/command/default_map" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+		return list("winget(C, \"main_map\", \"icon-size\") expected \"48\" got \"36\"")
+	if(id == "client/skin/macro/before_attach" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+		return list(\
+			"winget(C, \"unused_macro_set.m_before\", \"name\") expected \"F11\" got \"\"",\
+			"winget(C, \"unused_macro_set.m_before\", \"command\") expected \"nt-skin-ack\" got \"\"")
 	return null
 
 /proc/nt_skin_trigger_button(client/C, button_id, tag)
@@ -123,6 +333,8 @@ var/nt_skin_ack_seen = 0
 	if(nt_skin_cap_count < 1)
 		CRASH("timed out waiting for button [button_id] verb callback")
 	return nt_skin_cap_count
+
+// --- Milestone 1 Cases ---
 
 /proc/test_client_skin_round_trip()
 	var/client/C = nt_client
@@ -176,9 +388,6 @@ var/nt_skin_ack_seen = 0
 
 /proc/test_client_skin_winset_minimized_maximized()
 	var/client/C = nt_client
-
-	// Use freshly cloned resizable MAIN windows so default stays unmaximized
-	// across resets under window-manager-free Wine Xvfb sessions.
 
 	// Control 1: non-minimized maximized window with unrelated title write.
 	winclone(C, "clone_src", "max_ctrl")
@@ -254,3 +463,841 @@ var/nt_skin_ack_seen = 0
 	CHECK_EQ(st_restored["is-maximized"], "true")
 
 	winset(C, "max_probe", "flash=0;parent=none")
+
+// --- Wave 2: 515/516 Build-Boundary Cases ---
+
+/proc/test_client_skin_window_fullscreen()
+	var/client/C = nt_client
+	var/screen_sz = winget(C, "default", "screen-size")
+	var/list/scr = nt_skin_parse_pair(screen_sz, "x")
+	CHECK_EQ(islist(scr) && scr[1] > 0 && scr[2] > 0, 1)
+
+	// Path 1: normal window -> fullscreen -> restore (2924219 on 515.1638; preventive guard for 2992221)
+	winclone(C, "clone_src", "fs_norm")
+	winset(C, "fs_norm", "is-visible=true")
+	var/list/norm_before = params2list(winget(C, "fs_norm", "is-fullscreen;outer-size;outer-pos"))
+	CHECK_EQ(norm_before["is-fullscreen"], "false")
+
+	winset(C, "fs_norm", "is-fullscreen=true")
+	var/list/norm_on = params2list(winget(C, "fs_norm", "is-fullscreen;outer-size;outer-pos"))
+	var/norm_fills_screen = (norm_on["outer-size"] == screen_sz)
+	var/norm_at_origin = (norm_on["outer-pos"] == "0,0")
+	CHECK_EQ(norm_on["is-fullscreen"], "true")
+	CHECK_EQ(norm_fills_screen, 1)
+	CHECK_EQ(norm_at_origin, 1)
+
+	winset(C, "fs_norm", "is-fullscreen=false")
+	var/list/norm_off = params2list(winget(C, "fs_norm", "is-fullscreen;outer-size;outer-pos"))
+	CHECK_EQ(norm_off["is-fullscreen"], "false")
+	CHECK_EQ(norm_off["outer-size"], norm_before["outer-size"])
+	CHECK_EQ(norm_off["outer-pos"], norm_before["outer-pos"])
+	winset(C, "fs_norm", "parent=none")
+
+	// Path 2: offset maximized window -> fullscreen -> restore (2924219 on 515.1637-515.1638)
+	winclone(C, "clone_src", "fs_max")
+	winset(C, "fs_max", "pos=200,150;is-visible=true;is-maximized=true")
+	var/list/max_before = params2list(winget(C, "fs_max", "is-maximized;is-fullscreen"))
+	CHECK_EQ(max_before["is-maximized"], "true")
+	CHECK_EQ(max_before["is-fullscreen"], "false")
+
+	winset(C, "fs_max", "is-fullscreen=true")
+	var/list/max_on = params2list(winget(C, "fs_max", "is-fullscreen;outer-size;outer-pos"))
+	var/max_fills_screen = (max_on["outer-size"] == screen_sz)
+	var/max_at_origin = (max_on["outer-pos"] == "0,0")
+	CHECK_EQ(max_on["is-fullscreen"], "true")
+	CHECK_EQ(max_fills_screen, 1)
+	CHECK_EQ(max_at_origin, 1)
+
+	winset(C, "fs_max", "is-fullscreen=false")
+	var/list/max_off = params2list(winget(C, "fs_max", "is-fullscreen;is-maximized"))
+	CHECK_EQ(max_off["is-fullscreen"], "false")
+	CHECK_EQ(max_off["is-maximized"], "true")
+	winset(C, "fs_max", "parent=none")
+
+/proc/test_client_skin_minimize_from_maximized()
+	var/client/C = nt_client
+	var/keeps_max_on_min = (world.byond_version > 515 || (world.byond_version == 515 && world.byond_build >= 1646))
+
+	// Control: normal window minimize/restore preserves both flags
+	winclone(C, "clone_src", "min_norm")
+	winset(C, "min_norm", "is-visible=true;is-maximized=false")
+	var/list/mn_init = params2list(winget(C, "min_norm", "is-minimized;is-maximized"))
+	CHECK_EQ(mn_init["is-minimized"], "false")
+	CHECK_EQ(mn_init["is-maximized"], "false")
+	winset(C, "min_norm", "is-minimized=true")
+	CHECK_EQ(nt_skin_fence(C), 1)
+	var/list/mn_down = params2list(winget(C, "min_norm", "is-minimized;is-maximized"))
+	CHECK_EQ(mn_down["is-minimized"], "true")
+	CHECK_EQ(mn_down["is-maximized"], "false")
+	winset(C, "min_norm", "is-minimized=false")
+	var/list/mn_up = params2list(winget(C, "min_norm", "is-minimized;is-maximized"))
+	CHECK_EQ(mn_up["is-minimized"], "false")
+	CHECK_EQ(mn_up["is-maximized"], "false")
+	winset(C, "min_norm", "parent=none")
+
+	// Path 1: fresh maximized window via winset (2992147)
+	winclone(C, "clone_src", "min_max_ws")
+	winset(C, "min_max_ws", "is-visible=true;is-maximized=true")
+	var/list/mw_init = params2list(winget(C, "min_max_ws", "is-minimized;is-maximized"))
+	CHECK_EQ(mw_init["is-minimized"], "false")
+	CHECK_EQ(mw_init["is-maximized"], "true")
+	winset(C, "min_max_ws", "is-minimized=true")
+	CHECK_EQ(nt_skin_fence(C), 1)
+	var/list/mw_down = params2list(winget(C, "min_max_ws", "is-minimized;is-maximized"))
+	CHECK_EQ(mw_down["is-minimized"], "true")
+	if(keeps_max_on_min)
+		CHECK_EQ(mw_down["is-maximized"], "true")
+	winset(C, "min_max_ws", "is-minimized=false")
+	var/list/mw_up = params2list(winget(C, "min_max_ws", "is-minimized;is-maximized"))
+	CHECK_EQ(mw_up["is-minimized"], "false")
+	if(keeps_max_on_min)
+		CHECK_EQ(mw_up["is-maximized"], "true")
+	winset(C, "min_max_ws", "parent=none")
+
+	// Path 2: separate fresh maximized window via .winset command (2992147)
+	winclone(C, "clone_src", "min_max_cmd")
+	winset(C, "min_max_cmd", "is-visible=true;is-maximized=true")
+	var/list/mc_init = params2list(winget(C, "min_max_cmd", "is-minimized;is-maximized"))
+	CHECK_EQ(mc_init["is-minimized"], "false")
+	CHECK_EQ(mc_init["is-maximized"], "true")
+	winset(C, null, list("command" = ".winset \"min_max_cmd.is-minimized=true\""))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	var/list/mc_down = params2list(winget(C, "min_max_cmd", "is-minimized;is-maximized"))
+	CHECK_EQ(mc_down["is-minimized"], "true")
+	if(keeps_max_on_min)
+		CHECK_EQ(mc_down["is-maximized"], "true")
+	winset(C, "min_max_cmd", "is-minimized=false")
+	var/list/mc_up = params2list(winget(C, "min_max_cmd", "is-minimized;is-maximized"))
+	CHECK_EQ(mc_up["is-minimized"], "false")
+	if(keeps_max_on_min)
+		CHECK_EQ(mc_up["is-maximized"], "true")
+	winset(C, "min_max_cmd", "parent=none")
+
+	// Path 3: titlebar-free maximized window (73359)
+	winclone(C, "clone_src", "min_notitle")
+	winset(C, "min_notitle", "is-visible=true;titlebar=false;is-maximized=true")
+	var/list/mt_init = params2list(winget(C, "min_notitle", "is-minimized;is-maximized"))
+	CHECK_EQ(mt_init["is-minimized"], "false")
+	CHECK_EQ(mt_init["is-maximized"], "true")
+	winset(C, "min_notitle", "is-minimized=true")
+	CHECK_EQ(nt_skin_fence(C), 1)
+	var/list/mt_down = params2list(winget(C, "min_notitle", "is-minimized;is-maximized"))
+	CHECK_EQ(mt_down["is-minimized"], "true")
+	if(keeps_max_on_min)
+		CHECK_EQ(mt_down["is-maximized"], "true")
+	winset(C, "min_notitle", "is-minimized=false")
+	var/list/mt_up = params2list(winget(C, "min_notitle", "is-minimized;is-maximized"))
+	CHECK_EQ(mt_up["is-minimized"], "false")
+	if(keeps_max_on_min)
+		CHECK_EQ(mt_up["is-maximized"], "true")
+	winset(C, "min_notitle", "parent=none")
+
+/proc/test_client_skin_layout_invalid_size()
+	var/client/C = nt_client
+
+	// Clean clone 1: legal zero-fill control + negative width with positive height (-1x20)
+	winclone(C, "clone_src", "neg_w_win")
+	winset(C, "neg_w_win", "is-visible=true")
+	var/list/win_in_w = nt_skin_parse_pair(winget(C, "neg_w_win", "inner-size"), "x")
+	var/list/win_out_w = nt_skin_parse_pair(winget(C, "neg_w_win", "outer-size"), "x")
+	var/list/lbl_pos_w = nt_skin_parse_pair(winget(C, "neg_w_win.clone_label", "pos"), ",")
+	CHECK_EQ(islist(win_in_w) && win_in_w[1] > 0 && win_in_w[2] > 0, 1)
+	CHECK_EQ(islist(win_out_w) && win_out_w[1] >= win_in_w[1] && win_out_w[2] >= win_in_w[2], 1)
+	CHECK_EQ(islist(lbl_pos_w) && lbl_pos_w[1] >= 0 && lbl_pos_w[2] >= 0, 1)
+	var/avail_w = win_in_w[1] - lbl_pos_w[1]
+	var/avail_h_w = win_in_w[2] - lbl_pos_w[2]
+	CHECK_EQ(winget(C, "neg_w_win.clone_map", "size"), "320x240")
+
+	// Legal zero-height fill keeps width=40 and expands height to measured available space
+	winset(C, "neg_w_win.clone_label", "size=40x0")
+	var/fill_raw = winget(C, "neg_w_win.clone_label", "size")
+	var/list/fill_sz = nt_skin_parse_pair(fill_raw, "x")
+	CHECK_EQ(islist(fill_sz), 1)
+	CHECK_EQ(fill_sz[1], 40)
+	CHECK_EQ(fill_sz[2] >= avail_h_w && fill_sz[2] <= win_out_w[2], 1)
+
+	// Restore valid positive size before negative-width probe
+	winset(C, "neg_w_win.clone_label", "size=40x15")
+	CHECK_EQ(winget(C, "neg_w_win.clone_label", "size"), "40x15")
+	winset(C, "neg_w_win.clone_label", "size=-1x20")
+	var/neg_w_raw = winget(C, "neg_w_win.clone_label", "size")
+	var/list/neg_w = nt_skin_parse_pair(neg_w_raw, "x")
+	CHECK_EQ(islist(neg_w), 1)
+	CHECK_EQ(neg_w[2], 20)
+	CHECK_EQ(neg_w[1] < avail_w, 1)
+	winset(C, "neg_w_win", "parent=none")
+
+	// Clean clone 2: negative height with positive width (40x-1)
+	winclone(C, "clone_src", "neg_h_win")
+	winset(C, "neg_h_win", "is-visible=true")
+	var/list/win_in_h = nt_skin_parse_pair(winget(C, "neg_h_win", "inner-size"), "x")
+	var/list/lbl_pos_h = nt_skin_parse_pair(winget(C, "neg_h_win.clone_label", "pos"), ",")
+	CHECK_EQ(islist(win_in_h) && win_in_h[1] > 0 && win_in_h[2] > 0, 1)
+	CHECK_EQ(islist(lbl_pos_h) && lbl_pos_h[1] >= 0 && lbl_pos_h[2] >= 0, 1)
+	var/avail_h = win_in_h[2] - lbl_pos_h[2]
+	winset(C, "neg_h_win.clone_label", "size=40x15")
+	CHECK_EQ(winget(C, "neg_h_win.clone_label", "size"), "40x15")
+	winset(C, "neg_h_win.clone_label", "size=40x-1")
+	var/neg_h_raw = winget(C, "neg_h_win.clone_label", "size")
+	var/list/neg_h = nt_skin_parse_pair(neg_h_raw, "x")
+	CHECK_EQ(islist(neg_h), 1)
+	CHECK_EQ(neg_h[1], 40)
+	CHECK_EQ(neg_h[2] < avail_h, 1)
+	winset(C, "neg_h_win", "parent=none")
+
+	// Clean clone 3 (control): minimize/restore without negative-size write preserves anchored map
+	winclone(C, "clone_src", "neg_min_ctrl")
+	winset(C, "neg_min_ctrl", "is-visible=true")
+	winset(C, "neg_min_ctrl.clone_label", "is-visible=false")
+	var/ctrl_map_before = winget(C, "neg_min_ctrl.clone_map", "size")
+	CHECK_EQ(ctrl_map_before, "320x240")
+	winset(C, "neg_min_ctrl", "is-minimized=true")
+	CHECK_EQ(winget(C, "neg_min_ctrl", "is-minimized"), "true")
+	winset(C, "neg_min_ctrl", "is-minimized=false")
+	CHECK_EQ(winget(C, "neg_min_ctrl", "is-minimized"), "false")
+	CHECK_EQ(winget(C, "neg_min_ctrl.clone_map", "size"), ctrl_map_before)
+	winset(C, "neg_min_ctrl", "parent=none")
+
+	// Clean clone 4: hidden label negative size while minimized breaks the same anchored map on restore (2992867)
+	winclone(C, "clone_src", "neg_min_win")
+	winset(C, "neg_min_win", "is-visible=true")
+	winset(C, "neg_min_win.clone_label", "is-visible=false")
+	var/map_before_raw = winget(C, "neg_min_win.clone_map", "size")
+	CHECK_EQ(map_before_raw, "320x240")
+	winset(C, "neg_min_win", "is-minimized=true")
+	CHECK_EQ(winget(C, "neg_min_win", "is-minimized"), "true")
+	winset(C, "neg_min_win.clone_label", "size=-1x20")
+	winset(C, "neg_min_win", "is-minimized=false")
+	CHECK_EQ(winget(C, "neg_min_win", "is-minimized"), "false")
+	var/map_after_raw = winget(C, "neg_min_win.clone_map", "size")
+	var/list/map_after = nt_skin_parse_pair(map_after_raw, "x")
+	CHECK_EQ(islist(map_after), 1)
+	CHECK_EQ(map_after_raw, map_before_raw)
+	winset(C, "neg_min_win", "parent=none")
+
+/proc/test_client_skin_commands_newline_chain()
+	var/client/C = nt_client
+	nt_skin_chain_args.Cut()
+	nt_skin_chain_accept = 1
+	winset(C, null, list("command" = "nt-skin-chain-hit single"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(nt_skin_chain_args.Join(","), "single")
+
+	// Newline-separated two-command chain with distinct ordered arguments (515.1642 fix)
+	nt_skin_chain_args.Cut()
+	winset(C, null, list("command" = "nt-skin-chain-hit first\nnt-skin-chain-hit second"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	nt_skin_chain_accept = 0
+	CHECK_EQ(nt_skin_chain_args.Join(","), "first,second")
+
+/proc/test_client_skin_query_dpi_and_screen()
+	var/client/C = nt_client
+	var/list/geom = params2list(winget(C, "default", "inner-size;outer-size;screen-size;screen-pos"))
+	var/list/in_sz = nt_skin_parse_pair(geom["inner-size"], "x")
+	var/list/out_sz = nt_skin_parse_pair(geom["outer-size"], "x")
+	var/list/scr_sz = nt_skin_parse_pair(geom["screen-size"], "x")
+	var/list/scr_pos = nt_skin_parse_pair(geom["screen-pos"], ",")
+	CHECK_EQ(islist(in_sz) && in_sz[1] > 0 && in_sz[2] > 0, 1)
+	CHECK_EQ(islist(out_sz) && in_sz[1] <= out_sz[1] && in_sz[2] <= out_sz[2], 1)
+	CHECK_EQ(islist(scr_sz) && scr_sz[1] >= 640 && scr_sz[2] >= 480, 1)
+	CHECK_EQ(islist(scr_pos), 1)
+
+	// Unlisted read-only dpi (added in 516.1657)
+	var/list/star_params = params2list(winget(C, "default", "*"))
+	CHECK_EQ("dpi" in star_params, 0)
+	if(world.byond_version > 516 || (world.byond_version == 516 && world.byond_build >= 1657))
+		var/g_dpi = text2num(winget(C, null, "dpi"))
+		var/w_dpi = text2num(winget(C, "default", "dpi"))
+		CHECK_EQ(isnum(g_dpi) && g_dpi > 0, 1)
+		CHECK_EQ(w_dpi, g_dpi)
+
+	// Global screen-size and screen-pos (added in 516.1674)
+	if(world.byond_version > 516 || (world.byond_version == 516 && world.byond_build >= 1674))
+		var/list/g_sz = nt_skin_parse_pair(winget(C, null, "screen-size"), "x")
+		var/list/g_pos = nt_skin_parse_pair(winget(C, null, "screen-pos"), ",")
+		CHECK_EQ(islist(g_sz) && g_sz[1] == scr_sz[1] && g_sz[2] == scr_sz[2], 1)
+		CHECK_EQ(islist(g_pos) && g_pos[1] == scr_pos[1] && g_pos[2] == scr_pos[2], 1)
+
+// --- Wave 2: S1 Historical dm_query Regressions ---
+
+/proc/test_client_skin_winget_path()
+	var/client/C = nt_client
+	// Plain control
+	var/plain_val = "plain-path-control"
+	winset(C, "skin_input", list("text" = plain_val))
+	CHECK_EQ(winget(C, "skin_input", "text"), plain_val)
+
+	// Literal \t, \n, and percent-encoded-looking %20/%2B to catch double-decode (100987)
+	var/path_val = "c:\\myproject\\tibby\\nfile%20%2B\\test.png"
+	winset(C, "skin_input", list("text" = path_val))
+	var/single_read = winget(C, "skin_input", "text")
+	var/list/multi_read = params2list(winget(C, "skin_input", "text;is-visible"))
+	CHECK_EQ(single_read, path_val)
+	CHECK_EQ(multi_read["text"], path_val)
+	CHECK_EQ(findtextEx(single_read, "\t"), 0)
+	CHECK_EQ(findtextEx(single_read, "\n"), 0)
+
+/proc/test_client_skin_winget_local_ids()
+	var/client/C = nt_client
+	CHECK_EQ(winget(C, "default", "id"), "default")
+	CHECK_EQ(winget(C, "default.skin_input", "id"), "skin_input")
+	CHECK_EQ(winget(C, "clone_src", "id"), "clone_src")
+	CHECK_EQ(winget(C, "clone_src.clone_label", "id"), "clone_label")
+
+	var/list/all_ids = params2list(winget(C, "default.*", "id"))
+	CHECK_EQ(all_ids["default.id"], "default")
+	CHECK_EQ(all_ids["default.skin_input.id"], "skin_input")
+	CHECK_EQ(all_ids["default.skin_label.id"], "skin_label")
+
+	winclone(C, "clone_src", "id_clone_a")
+	winclone(C, "clone_src", "id_clone_b")
+	CHECK_EQ(winget(C, "id_clone_a", "id"), "id_clone_a")
+	CHECK_EQ(winget(C, "id_clone_b", "id"), "id_clone_b")
+	CHECK_EQ(winget(C, "id_clone_a.clone_label", "id"), "clone_label")
+	CHECK_EQ(winget(C, "id_clone_b.clone_label", "id"), "clone_label")
+	var/list/clone_a_ids = params2list(winget(C, "id_clone_a.*", "id"))
+	var/list/clone_b_ids = params2list(winget(C, "id_clone_b.*", "id"))
+	CHECK_EQ(clone_a_ids["id_clone_a.id"], "id_clone_a")
+	CHECK_EQ(clone_a_ids["id_clone_a.clone_label.id"], "clone_label")
+	CHECK_EQ(clone_b_ids["id_clone_b.id"], "id_clone_b")
+	CHECK_EQ(clone_b_ids["id_clone_b.clone_label.id"], "clone_label")
+	winset(C, "id_clone_a", "parent=none")
+	winset(C, "id_clone_b", "parent=none")
+
+/proc/test_client_skin_input_create_text()
+	var/client/C = nt_client
+	winset(C, "skin_input", "focus=true")
+	CHECK_EQ(winget(C, "skin_input", "focus"), "true")
+
+	// Unqualified ID creation with initial text in one winset (2592073)
+	winset(C, "dyn_in_short", list("parent" = "default", "type" = "input", "text" = "short-init"))
+	CHECK_EQ(winexists(C, "default.dyn_in_short"), "INPUT")
+	CHECK_EQ(winget(C, "default.dyn_in_short", "text"), "short-init")
+
+	// Qualified ID creation with explicit parent in one winset while sibling has focus (2654826)
+	winset(C, "default.dyn_in_qual", list("parent" = "default", "type" = "input", "text" = "qual-init"))
+	CHECK_EQ(winexists(C, "default.dyn_in_qual"), "INPUT")
+	CHECK_EQ(winget(C, "skin_input", "focus"), "true")
+	CHECK_EQ(winget(C, "default.dyn_in_qual", "focus"), "false")
+	CHECK_EQ(winget(C, "default.dyn_in_qual", "text"), "qual-init")
+
+	// Move focus onto qualified input and back away; verify qualified reads survive both
+	winset(C, "default.dyn_in_qual", "focus=true")
+	CHECK_EQ(winget(C, "default.dyn_in_qual", "focus"), "true")
+	CHECK_EQ(winget(C, "default.dyn_in_qual", "text"), "qual-init")
+	winset(C, "skin_input", "focus=true")
+	CHECK_EQ(winget(C, "default.dyn_in_qual", "focus"), "false")
+	CHECK_EQ(winget(C, "default.dyn_in_qual", "text"), "qual-init")
+
+	// Mutating one leaves the other untouched
+	winset(C, "default.dyn_in_short", list("text" = "short-updated"))
+	CHECK_EQ(winget(C, "default.dyn_in_short", "text"), "short-updated")
+	CHECK_EQ(winget(C, "default.dyn_in_qual", "text"), "qual-init")
+
+	winset(C, "default.dyn_in_short", "parent=none")
+	winset(C, "default.dyn_in_qual", "parent=none")
+
+/proc/test_client_skin_embed_numeric()
+	var/client/C = nt_client
+	var/list/box_sz = nt_skin_parse_pair(winget(C, "skin_box", "size"), "x")
+	var/list/box_pos = nt_skin_parse_pair(winget(C, "skin_box", "pos"), ",")
+	CHECK_EQ(islist(box_sz) && box_sz[1] == 60 && box_sz[2] == 40, 1)
+	CHECK_EQ(islist(box_pos) && box_pos[1] == 15 && box_pos[2] == 25, 1)
+
+	nt_skin_num_log.Cut()
+	nt_skin_num_accept = 1
+	winset(C, null, list("command" = "nt-skin-num-cap 99 lit"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, null, list("command" = "nt-skin-num-cap \[\[skin_box.size.x as arg]] sx_arg"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, null, list("command" = "nt-skin-num-cap \[\[skin_box.size.x as escaped]] sx_esc"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, null, list("command" = "nt-skin-num-cap \[\[skin_box.size.y as arg]] sy_arg"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, null, list("command" = "nt-skin-num-cap \[\[skin_box.pos.x as arg]] px_arg"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, null, list("command" = "nt-skin-num-cap \[\[skin_box.pos.y as arg]] py_arg"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, null, list("command" = "nt-skin-num-cap \[\[skin_box.pos.y as escaped]] py_esc"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+
+	// Change width dynamically and re-verify so a fixed substitution cannot pass
+	winset(C, "skin_box", "size=72x40")
+	CHECK_EQ(winget(C, "skin_box", "size"), "72x40")
+	winset(C, null, list("command" = "nt-skin-num-cap \[\[skin_box.size.x as arg]] sx2_arg"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	nt_skin_num_accept = 0
+
+	CHECK_EQ(nt_skin_num_log.Join(","), "lit:99,sx_arg:60,sx_esc:60,sy_arg:40,px_arg:15,py_arg:25,py_esc:25,sx2_arg:72")
+
+/proc/test_client_skin_child_remove()
+	var/client/C = nt_client
+	// Detach pane_dock from child_a first and assert ownership by runtime dyn_child_1 (74234)
+	winset(C, "child_a", "left=")
+	CHECK_EQ(winget(C, "child_a", "left"), "")
+	winset(C, "dyn_child_1", "parent=default;type=child;pos=0,0;size=120x80;left=pane_dock")
+	winset(C, "dyn_sib_lbl1", "parent=default;type=label;pos=0,80;size=120x20;text='sib1'")
+	winset(C, "dyn_sib_lbl2", "parent=default;type=label;pos=0,100;size=120x20;text='sib2'")
+	CHECK_EQ(winexists(C, "default.dyn_child_1"), "CHILD")
+	CHECK_EQ(winget(C, "default.dyn_child_1", "left"), "pane_dock")
+	CHECK_EQ(winexists(C, "default.dyn_sib_lbl1"), "LABEL")
+	CHECK_EQ(winexists(C, "default.dyn_sib_lbl2"), "LABEL")
+
+	// Invoke verb that deletes child + siblings in one winset and sets completion marker
+	nt_skin_remove_done = 0
+	winset(C, null, list("command" = "nt-skin-batch-remove"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(nt_skin_remove_done, 1)
+	CHECK_EQ(winexists(C, "default.dyn_child_1"), "")
+	CHECK_EQ(winexists(C, "default.dyn_sib_lbl1"), "")
+	CHECK_EQ(winexists(C, "default.dyn_sib_lbl2"), "")
+	CHECK_EQ(winexists(C, "pane_dock"), "MAIN")
+
+/proc/test_client_skin_tabs_remove_active()
+	var/client/C = nt_client
+	winclone(C, "pane_tab_tpl", "pane_tab_tmp")
+	CHECK_EQ(winexists(C, "pane_tab_tmp"), "MAIN")
+	winset(C, "skin_tab", list("tabs" = "+pane_tab_tmp"))
+	winset(C, "skin_tab", "current-tab=pane_tab_tmp")
+	var/tabs_with = winget(C, "skin_tab", "tabs")
+	CHECK_EQ(tabs_with, "pane_a,pane_b,pane_tab_tmp")
+	CHECK_EQ(winget(C, "skin_tab", "current-tab"), "pane_tab_tmp")
+
+	// Delete active pane, inspect full surviving membership, and switch between survivors (89251)
+	winset(C, "pane_tab_tmp", "parent=none")
+	CHECK_EQ(winexists(C, "pane_tab_tmp"), "")
+	var/list/surv = splittext(winget(C, "skin_tab", "tabs"), ",")
+	CHECK_EQ("pane_tab_tmp" in surv, 0)
+	CHECK_EQ("pane_a" in surv, 1)
+	CHECK_EQ("pane_b" in surv, 1)
+	winset(C, "skin_tab", "current-tab=pane_b")
+	CHECK_EQ(winget(C, "skin_tab", "current-tab"), "pane_b")
+	winset(C, "skin_tab", "current-tab=pane_a")
+	CHECK_EQ(winget(C, "skin_tab", "current-tab"), "pane_a")
+
+/proc/test_client_skin_clone_remove_menu()
+	var/client/C = nt_client
+	CHECK_EQ(winexists(C, "menu"), "MENU")
+	CHECK_EQ(winexists(C, "menu_clone"), "")
+
+	winclone(C, "menu", "menu_clone")
+	CHECK_EQ(winexists(C, "menu_clone"), "MENU")
+
+	winset(C, "menu_clone", "parent=none")
+	CHECK_EQ(winexists(C, "menu_clone"), "")
+	CHECK_EQ(winexists(C, "menu"), "MENU")
+
+	// Repeated removal stays safe and original menu remains usable (1303405)
+	winset(C, "menu_clone", "parent=none")
+	winset(C, "menu_clone", "parent=none")
+	winset(C, "menu.menu_item", "is-checked=true")
+	CHECK_EQ(winget(C, "menu.menu_item", "is-checked"), "true")
+
+/proc/test_client_skin_clone_remove_macro()
+	var/client/C = nt_client
+	var/list/macros_before = nt_skin_split_semi(winget(C, null, "macros"))
+	CHECK_EQ("macro" in macros_before, 1)
+	CHECK_EQ("macro_clone" in macros_before, 0)
+
+	winclone(C, "macro", "macro_clone")
+	var/list/macros_with = nt_skin_split_semi(winget(C, null, "macros"))
+	CHECK_EQ("macro_clone" in macros_with, 1)
+
+	// Removing cloned macro set via parent=none (Open report 1310510)
+	winset(C, "macro_clone", "parent=none")
+	var/list/macros_after = nt_skin_split_semi(winget(C, null, "macros"))
+	CHECK_EQ("macro_clone" in macros_after, 0)
+	CHECK_EQ("macro" in macros_after, 1)
+	CHECK_EQ(winget(C, "macro.m_key1", "name"), "F12")
+
+/proc/test_client_skin_child_transfer()
+	var/client/C = nt_client
+	// Verify starting ownership before transfers (1818327)
+	var/empty_slot = winget(C, "child_b", "left")
+	CHECK_EQ(winget(C, "child_a", "left"), "pane_dock")
+	CHECK_EQ(empty_slot, "")
+
+	for(var/i = 1 to 6)
+		winset(C, "child_a", "left=")
+		winset(C, "child_b", "left=pane_dock")
+		CHECK_EQ(winget(C, "child_a", "left"), empty_slot)
+		CHECK_EQ(winget(C, "child_b", "left"), "pane_dock")
+		winset(C, "child_b", "left=")
+		winset(C, "child_a", "left=pane_dock")
+		CHECK_EQ(winget(C, "child_b", "left"), empty_slot)
+		CHECK_EQ(winget(C, "child_a", "left"), "pane_dock")
+	var/pane_cmd = winget(C, "pane_dock.pane_dock_btn", "command")
+	CHECK_EQ(pane_cmd, "nt-skin-pane-ping")
+	nt_skin_pane_pings = 0
+	nt_skin_pane_ping_accept = 1
+	winset(C, null, list("command" = pane_cmd))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	nt_skin_pane_ping_accept = 0
+	CHECK_EQ(nt_skin_pane_pings, 1)
+
+/proc/test_client_skin_map_icon_size()
+	var/client/C = nt_client
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "32")
+	winset(C, "main_map", "letterbox=true")
+	CHECK_EQ(winget(C, "main_map", "letterbox"), "true")
+	winset(C, "main_map", "icon-size=64")
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "64")
+	winset(C, "main_map", "letterbox=false")
+	CHECK_EQ(winget(C, "main_map", "letterbox"), "false")
+	winset(C, "main_map", "icon-size=48")
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "48")
+	winset(C, "main_map", "icon-size=32")
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "32")
+
+/proc/test_client_skin_info_on_tab()
+	var/client/C = nt_client
+	var/dmf_on_tab = winget(C, "skin_info", "on-tab")
+	CHECK_EQ(dmf_on_tab, "nt-skin-on-tab raw=\[\[*]] esc=\[\[* as escaped]] prm=\[\[* as params]]")
+	CHECK_EQ(nt_skin_fence(C), 1)
+
+	// Initial statpanel population using compiled DMF on-tab (requires one fresh matching event)
+	nt_skin_stat_alpha_name = "Alpha Tab"
+	nt_skin_stat_beta_name = "Beta"
+	nt_skin_stat_show_a = 1
+	nt_skin_stat_show_b = 1
+	nt_skin_stat_tick = 0
+	nt_skin_tab_events.Cut()
+	nt_skin_tab_accept = 1
+	nt_skin_stat_enable = 1
+	var/ticks = 0
+	while((nt_skin_stat_tick < 2 || nt_skin_tab_events.len < 1 || C.statpanel != "Alpha Tab") && ticks < 80 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	CHECK_EQ(nt_skin_fence(C), 1)
+	var/init_ev = nt_skin_tab_events.len >= 1 ? nt_skin_tab_events[1] : ""
+	CHECK_EQ(C.statpanel, "Alpha Tab")
+	CHECK_EQ(nt_skin_tab_events.len, 1)
+	CHECK_EQ(init_ev, "raw=\"\" esc= prm=")
+
+	// Programmatic switch via client.statpanel fires one fresh token-tagged on-tab event (2568297)
+	var/tok_beta = nt_client_next_token()
+	winset(C, "skin_info", list("on-tab" = "nt-skin-on-tab tok=[tok_beta] raw=\[\[*]] esc=\[\[* as escaped]] prm=\[\[* as params]]"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	nt_skin_tab_events.Cut()
+	var/t0 = nt_skin_stat_tick
+	C.statpanel = "Beta"
+	ticks = 0
+	while((nt_skin_tab_events.len < 1 || nt_skin_stat_tick < t0 + 2) && ticks < 80 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	CHECK_EQ(nt_skin_fence(C), 1)
+	var/beta_ev = nt_skin_tab_events.len >= 1 ? nt_skin_tab_events[1] : ""
+	CHECK_EQ(C.statpanel, "Beta")
+	CHECK_EQ(nt_skin_tab_events.len, 1)
+	CHECK_EQ(beta_ev, "tok=[tok_beta] raw=\"\" esc= prm=")
+
+	// Omitting Beta falls back to "Alpha Tab", firing one fresh token-tagged event with [[*]], [[* as escaped]], and [[* as params]] (2568297, 2923242)
+	var/tok_drop = nt_client_next_token()
+	winset(C, "skin_info", list("on-tab" = "nt-skin-on-tab tok=[tok_drop] raw=\[\[*]] esc=\[\[* as escaped]] prm=\[\[* as params]]"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	nt_skin_tab_events.Cut()
+	nt_skin_stat_show_b = 0
+	ticks = 0
+	while((nt_skin_tab_events.len < 1 || C.statpanel != "Alpha Tab") && ticks < 80 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	CHECK_EQ(nt_skin_fence(C), 1)
+	nt_skin_tab_accept = 0
+	nt_skin_stat_enable = 0
+	winset(C, "skin_info", list("on-tab" = dmf_on_tab))
+	var/drop_ev = nt_skin_tab_events.len >= 1 ? nt_skin_tab_events[1] : ""
+	CHECK_EQ(C.statpanel, "Alpha Tab")
+	CHECK_EQ(nt_skin_tab_events.len, 1)
+	CHECK_EQ(drop_ev, "tok=[tok_drop] raw=\"Alpha Tab\" esc=Alpha Tab prm=Alpha+Tab")
+
+/proc/test_client_skin_focus_descendants()
+	var/client/C = nt_client
+	winclone(C, "clone_src", "focus_clone")
+	winset(C, "focus_clone", "is-visible=true")
+	winset(C, "default.skin_input", "focus=true")
+	CHECK_EQ(winget(C, null, "focus"), "default.skin_input")
+	CHECK_EQ(winget(C, "default.skin_input", "focus"), "true")
+	CHECK_EQ(winget(C, "default", "focus"), "true")
+	CHECK_EQ(winget(C, "focus_clone.clone_input", "focus"), "false")
+	CHECK_EQ(winget(C, "focus_clone", "focus"), "false")
+
+	winset(C, "focus_clone.clone_input", "focus=true")
+	CHECK_EQ(winget(C, null, "focus"), "focus_clone.clone_input")
+	CHECK_EQ(winget(C, "focus_clone.clone_input", "focus"), "true")
+	CHECK_EQ(winget(C, "focus_clone", "focus"), "true")
+	CHECK_EQ(winget(C, "default.skin_input", "focus"), "false")
+	winset(C, "focus_clone", "parent=none")
+
+/proc/test_client_skin_winget_set_wildcard()
+	var/client/C = nt_client
+	var/list/wild_m = params2list(winget(C, "macro.*", "is-disabled"))
+	CHECK_EQ(winget(C, "macro.m_key1", "is-disabled"), "false")
+	CHECK_EQ(winget(C, "macro.m_key2", "is-disabled"), "true")
+	CHECK_EQ(wild_m["macro.m_key1.is-disabled"], "false")
+	CHECK_EQ(wild_m["macro.m_key2.is-disabled"], "true")
+
+	var/list/wild_menu = params2list(winget(C, "menu.*", "is-disabled"))
+	CHECK_EQ(winget(C, "menu.menu_item", "is-disabled"), "false")
+	CHECK_EQ(winget(C, "menu.menu_item_off", "is-disabled"), "true")
+	CHECK_EQ(wild_menu["menu.menu_item.is-disabled"], "false")
+	CHECK_EQ(wild_menu["menu.menu_item_off.is-disabled"], "true")
+	CHECK_EQ(nt_skin_fence(C), 1)
+
+/proc/test_client_skin_command_default_map()
+	var/client/C = nt_client
+	// Default map is named main_map (not literally map); aux_map is non-default (2253345)
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "32")
+	CHECK_EQ(winget(C, "aux_map", "icon-size"), "32")
+
+	// Control 1: DM winset() with :map alias resolves default main_map and leaves aux_map untouched
+	winset(C, ":map", "icon-size=40")
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "40")
+	CHECK_EQ(winget(C, "aux_map", "icon-size"), "32")
+
+	// Control 2: encoded .winset with fully qualified default map ID works
+	winset(C, null, list("command" = ".winset \"default.main_map.icon-size=36\""))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "36")
+	CHECK_EQ(winget(C, "aux_map", "icon-size"), "32")
+
+	// Reported 2253345 reply-2 defect: client .winset parser fails on leading ':' in :map
+	winset(C, null, list("command" = ".winset \":map.icon-size=48\""))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(winget(C, "main_map", "icon-size"), "48")
+	CHECK_EQ(winget(C, "aux_map", "icon-size"), "32")
+
+/proc/test_client_skin_winset_conflicting_ids()
+	var/client/C = nt_client
+	// Same-window case-conflicting IDs case_one and Case_One (68164)
+	// Wildcard returns duplicate case-folded keys after reset, so split on ';' directly.
+	CHECK_EQ(winget(C, "dup_win_case", "is-visible"), "false")
+	var/list/before_entries = nt_skin_split_semi(winget(C, "dup_win_case.*", "text"))
+	CHECK_EQ(before_entries.len, 2)
+	var/before_hits = 0
+	var/before_sentinels = 0
+	for(var/entry in before_entries)
+		var/eq_pos = findtextEx(entry, "=")
+		var/val = eq_pos ? copytext(entry, eq_pos + 1) : ""
+		if(val == "case-hit")
+			before_hits++
+		else if(val == "case-lower-init" || val == "case-upper-init")
+			before_sentinels++
+	CHECK_EQ(before_hits, 0)
+	CHECK_EQ(before_sentinels, 2)
+
+	winset(C, "case_one", list("text" = "case-hit"))
+	var/list/after_entries = nt_skin_split_semi(winget(C, "dup_win_case.*", "text"))
+	CHECK_EQ(after_entries.len, 2)
+	var/hit_count = 0
+	var/unchanged_count = 0
+	for(var/entry in after_entries)
+		var/eq_pos = findtextEx(entry, "=")
+		var/val = eq_pos ? copytext(entry, eq_pos + 1) : ""
+		if(val == "case-hit")
+			hit_count++
+		else if(val == "case-lower-init" || val == "case-upper-init")
+			unchanged_count++
+	CHECK_EQ(hit_count, 1)
+	CHECK_EQ(unchanged_count, 1)
+
+	// Cross-window duplicate IDs: verify both original sentinels, then bare write updates one and qualified writes isolate each
+	CHECK_EQ(winget(C, "dup_win_a", "is-visible"), "false")
+	CHECK_EQ(winget(C, "dup_win_b", "is-visible"), "false")
+	CHECK_EQ(winget(C, "dup_win_a.shared_lbl", "text"), "dup-a-init")
+	CHECK_EQ(winget(C, "dup_win_b.shared_lbl", "text"), "dup-b-init")
+	winset(C, "shared_lbl", list("text" = "bare-hit"))
+	var/a_after_bare = winget(C, "dup_win_a.shared_lbl", "text")
+	var/b_after_bare = winget(C, "dup_win_b.shared_lbl", "text")
+	CHECK_EQ((a_after_bare == "bare-hit") + (b_after_bare == "bare-hit"), 1)
+	CHECK_EQ((a_after_bare == "dup-a-init") + (b_after_bare == "dup-b-init"), 1)
+
+	winset(C, "dup_win_a.shared_lbl", list("text" = "only-a"))
+	CHECK_EQ(winget(C, "dup_win_a.shared_lbl", "text"), "only-a")
+	CHECK_EQ(winget(C, "dup_win_b.shared_lbl", "text"), b_after_bare)
+	winset(C, "dup_win_b.shared_lbl", list("text" = "only-b"))
+	CHECK_EQ(winget(C, "dup_win_a.shared_lbl", "text"), "only-a")
+	CHECK_EQ(winget(C, "dup_win_b.shared_lbl", "text"), "only-b")
+
+/proc/test_client_skin_command_hidden_verb()
+	var/client/C = nt_client
+	nt_skin_hidden_val = null
+	nt_skin_hidden_hits = 0
+	nt_skin_visible_val = null
+	nt_skin_visible_hits = 0
+	nt_skin_verb_accept = 1
+	winset(C, null, list("command" = "nt-skin-visible-cmd vis-ok"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, null, list("command" = "nt-skin-hidden-cmd hid-ok"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	nt_skin_verb_accept = 0
+	CHECK_EQ(nt_skin_visible_hits, 1)
+	CHECK_EQ(nt_skin_visible_val, "vis-ok")
+	CHECK_EQ(nt_skin_hidden_hits, 1)
+	CHECK_EQ(nt_skin_hidden_val, "hid-ok")
+
+/proc/test_client_skin_macro_before_attach()
+	var/client/C = nt_client
+	// Control: adding to already-attached macro set works
+	winset(C, "m_attached", "parent=macro;name=F9;command=nt-skin-ack")
+	CHECK_EQ(winget(C, "macro.m_attached", "name"), "F9")
+	winset(C, "macro.m_attached", "parent=none")
+
+	// Reported 1511825: adding binding to declared unused macro set before attaching
+	winset(C, "m_before", "parent=unused_macro_set;name=F11;command=nt-skin-ack")
+	winclone(C, "clone_src", "macro_attach_win")
+	winset(C, "macro_attach_win", "macro=unused_macro_set")
+	CHECK_EQ(winget(C, "unused_macro_set.m_before", "name"), "F11")
+	CHECK_EQ(winget(C, "unused_macro_set.m_before", "command"), "nt-skin-ack")
+	winset(C, "unused_macro_set.m_before", "parent=none")
+	winset(C, "macro_attach_win", "parent=none")
+
+/proc/test_client_skin_output_turf()
+	var/client/C = nt_client
+	// Verify out-of-bounds membership relative to current eye and view (755253)
+	var/turf/oob = locate(1, 1, 1)
+	var/turf/inb = locate(13, 13, 1)
+	var/list/vis = view(C.view, C.eye)
+	CHECK_EQ(inb in vis, 1)
+	CHECK_EQ(oob in vis, 0)
+	C << output(inb, "skin_out")
+	C << output(oob, "skin_out")
+	C << oob
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(winget(C, "skin_input", "text"), "skin-sentinel")
+
+// --- Wave 2: Proactive Skin Coverage (01-skin-controls.md) ---
+
+/proc/test_client_skin_proactive_wildcards_and_escaping()
+	var/client/C = nt_client
+	winset(C, "skin_input", list("text" = ""))
+	CHECK_EQ(winget(C, "skin_input", "text"), "")
+	var/tricky = "a=b;c&d \"q\" \\s %2B +plus"
+	winset(C, "skin_input", list("text" = tricky))
+
+	// Compare scalar, multi-param, and wildcard reads for the same string
+	var/scalar = winget(C, "skin_input", "text")
+	var/list/multi = params2list(winget(C, "skin_input", "text;type"))
+	var/list/all_props = params2list(winget(C, "skin_input", "*"))
+	var/wild_text = all_props["text"]
+	CHECK_EQ(scalar, tricky)
+	CHECK_EQ(multi["text"], tricky)
+	// Wildcard "*" returns text either verbatim or DM-quoted/escaped
+	CHECK_EQ(istext(wild_text) && (wild_text == tricky || wild_text == json_encode(tricky)), 1)
+	CHECK_EQ(all_props["type"], "INPUT")
+	CHECK_EQ("mouse-pos" in all_props, 0)
+
+	// Control wildcard checks both visible (true) and hidden (false) siblings
+	var/list/vis_map = params2list(winget(C, "default.*", "is-visible"))
+	CHECK_EQ(vis_map["default.skin_input.is-visible"], "true")
+	CHECK_EQ(vis_map["default.skin_label.is-visible"], "true")
+	CHECK_EQ(vis_map["default.skin_hidden_lbl.is-visible"], "false")
+
+	// Documented absent control check
+	CHECK_EQ(winexists(C, "no_such_ctrl_xyz"), "")
+
+/proc/test_client_skin_proactive_winshow_and_clone_isolation()
+	var/client/C = nt_client
+	// Mutate live template first, then clone and prove clone begins at compiled sentinel
+	winset(C, "clone_src.clone_label", list("text" = "orig-live"))
+	CHECK_EQ(winget(C, "clone_src.clone_label", "text"), "orig-live")
+	winclone(C, "clone_src", "iso_clone")
+	CHECK_EQ(winexists(C, "iso_clone"), "MAIN")
+	CHECK_EQ(winget(C, "iso_clone.clone_label", "text"), "clone-sentinel")
+
+	winset(C, "iso_clone.clone_label", list("text" = "clone-only"))
+	CHECK_EQ(winget(C, "iso_clone.clone_label", "text"), "clone-only")
+	CHECK_EQ(winget(C, "clone_src.clone_label", "text"), "orig-live")
+
+	winshow(C, "iso_clone", 1)
+	CHECK_EQ(winget(C, "iso_clone", "is-visible"), "true")
+	winshow(C, "iso_clone", 0)
+	CHECK_EQ(winget(C, "iso_clone", "is-visible"), "false")
+	winset(C, "iso_clone", "parent=none")
+	CHECK_EQ(winexists(C, "iso_clone"), "")
+	CHECK_EQ(winexists(C, "iso_clone.clone_label"), "")
+
+/proc/test_client_skin_proactive_dot_winset_conditional()
+	var/client/C = nt_client
+	// Documented grammar: condition ? choice1 : choice2
+	winset(C, "skin_label", list("text" = "branch-init"))
+	winset(C, null, list("command" = ".winset \"skin_chk.is-checked=false ? skin_label.text=taken-true : skin_label.text=taken-false\""))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(winget(C, "skin_label", "text"), "taken-true")
+	CHECK_EQ(winget(C, "skin_sibling_lbl", "text"), "sib-untouched")
+
+	winset(C, "skin_chk", "is-checked=true")
+	winset(C, null, list("command" = ".winset \"skin_chk.is-checked=false ? skin_label.text=taken-true : skin_label.text=taken-false\""))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(winget(C, "skin_label", "text"), "taken-false")
+	CHECK_EQ(winget(C, "skin_sibling_lbl", "text"), "sib-untouched")
+
+	// False condition with no alternative leaves target unchanged
+	winset(C, null, list("command" = ".winset \"skin_chk.is-checked=false ? skin_label.text=never-set\""))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	CHECK_EQ(winget(C, "skin_label", "text"), "taken-false")
+
+/proc/test_client_skin_proactive_controls_state()
+	var/client/C = nt_client
+	// Output max-lines + INFO allow-html
+	C << output("proactive-line", "skin_out")
+	winset(C, "skin_out", "max-lines=25")
+	CHECK_EQ(winget(C, "skin_out", "max-lines"), "25")
+	winset(C, null, list("command" = ".output skin_out"))
+	CHECK_EQ(nt_skin_fence(C), 1)
+	winset(C, "skin_info", "allow-html=false")
+	CHECK_EQ(winget(C, "skin_info", "allow-html"), "false")
+	winset(C, "skin_info", "allow-html=true")
+	CHECK_EQ(winget(C, "skin_info", "allow-html"), "true")
+
+	// Bar documented in-range values (0..100)
+	winset(C, "skin_bar", "value=0")
+	CHECK_EQ(winget(C, "skin_bar", "value"), "0")
+	winset(C, "skin_bar", "value=75")
+	CHECK_EQ(winget(C, "skin_bar", "value"), "75")
+	winset(C, "skin_bar", "value=100")
+	CHECK_EQ(winget(C, "skin_bar", "value"), "100")
+
+	// Checkbox + radio group mutual exclusion
+	winset(C, "skin_chk", "is-checked=true")
+	CHECK_EQ(winget(C, "skin_chk", "is-checked"), "true")
+	winset(C, "skin_rad2", "is-checked=true")
+	CHECK_EQ(winget(C, "skin_rad2", "is-checked"), "true")
+	CHECK_EQ(winget(C, "skin_rad1", "is-checked"), "false")
+
+	// Tab +pane/-pane via list form and current-tab
+	winset(C, "skin_tab", "current-tab=pane_b")
+	CHECK_EQ(winget(C, "skin_tab", "current-tab"), "pane_b")
+	winset(C, "skin_tab", list("tabs" = "-pane_b"))
+	CHECK_EQ(winget(C, "skin_tab", "tabs"), "pane_a")
+	winset(C, "skin_tab", list("tabs" = "+pane_b"))
+	CHECK_EQ(winget(C, "skin_tab", "tabs"), "pane_a,pane_b")
+
+	// Grid cells
+	winset(C, "skin_grid", "cells=3x2")
+	CHECK_EQ(winget(C, "skin_grid", "cells"), "3x2")
+	C << output("cell-text", "skin_grid:1,1")
+	C << output(null, "skin_grid")
+	CHECK_EQ(winget(C, "skin_grid", "cells"), "3x2")
+
+	// Child splitter and lock with two live panes
+	winset(C, "child_a", "left=pane_a;right=pane_b;splitter=35;lock=left")
+	CHECK_EQ(winget(C, "child_a", "left"), "pane_a")
+	CHECK_EQ(winget(C, "child_a", "right"), "pane_b")
+	CHECK_EQ(winget(C, "child_a", "splitter"), "35")
+	CHECK_EQ(winget(C, "child_a", "lock"), "left")
+	winset(C, "child_a", "lock=right")
+	CHECK_EQ(winget(C, "child_a", "lock"), "right")
+
+	// Menu item check/disable
+	winset(C, "menu.menu_item", "is-checked=true;is-disabled=true")
+	CHECK_EQ(winget(C, "menu.menu_item", "is-checked"), "true")
+	CHECK_EQ(winget(C, "menu.menu_item", "is-disabled"), "true")
+
+	// reset=true restores all mutated defaults
+	winset(C, null, "reset=true")
+	CHECK_EQ(winget(C, "skin_bar", "value"), "25")
+	CHECK_EQ(winget(C, "skin_chk", "is-checked"), "false")
+	CHECK_EQ(winget(C, "skin_rad1", "is-checked"), "true")
+	CHECK_EQ(winget(C, "skin_out", "max-lines"), "100")
+	CHECK_EQ(winget(C, "child_a", "splitter"), "50")
+	CHECK_EQ(winget(C, "menu.menu_item", "is-checked"), "false")

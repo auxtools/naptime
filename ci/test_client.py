@@ -327,6 +327,8 @@ class ClientMatrixTests(unittest.TestCase):
             "516.1667",
             "516.1677",
             "516.1678",
+            "516.1681",
+            "516.1682",
         ]
         self.assertEqual(default_builds[: len(expected_prefix)], expected_prefix)
         self.assertEqual(default_builds[-1], matrix.VERSIONS[-1])
@@ -393,7 +395,7 @@ class ClientMatrixTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("wholly unavailable", out.getvalue())
 
-                # Unexpected pass returns neutral (3) so gate flags it
+                # Unexpected pass returns hard failure (1) so client.yml neutral handling never swallows it
                 xpass_1637 = [
                     ("client/skin/round_trip", "PASS", "", ()),
                     ("client/skin/winget", "PASS", "", ()),
@@ -405,8 +407,9 @@ class ClientMatrixTests(unittest.TestCase):
                     patch("ci.report.client_catalog", return_value=cases),
                     patch("ci.report.lookup", return_value={"2924046": "winget as json function has an odd return for strings"}),
                     patch("ci.matrix.builds", return_value=iter(builds_list)),
+                    redirect_stdout(io.StringIO()),
                 ):
-                    self.assertEqual(matrix.combine(full=False, client=True), 3)
+                    self.assertEqual(matrix.combine(full=False, client=True), 1)
 
                 # Missing log returns incomplete (2)
                 (root / "results" / "client" / "wine" / "515.1638-skin.log").unlink()
@@ -472,7 +475,6 @@ class ClientMatrixTests(unittest.TestCase):
                     self.assertFalse(matrix.run_client("515.1637", "skin", root, expected_cases))
                 self.assertIn("wholly unavailable", out.getvalue())
 
-                # Required suite with UNSUPPORTED + remaining eligible rows UNAVAILABLE must also fail
                 mixed_unavail = make_client_log(
                     "515.1637",
                     [
@@ -891,6 +893,8 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             "libgl1:i386",
             "libglx-mesa0:i386",
             "libgl1-mesa-dri:i386",
+            "libasound2t64:i386",
+            "libasound2-plugins:i386",
             "xvfb",
             "xauth",
             "xdotool",
@@ -938,6 +942,13 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn("python3 -m ci.matrix", text)
         self.assertIn("python3 -m ci.audit", text)
         self.assertIn("if: always()", text)
+        self.assertIn("part: ${{ fromJSON(inputs.full && '[0,1,2,3,4,5]' || '[0,1,2,3]') }}", text)
+        self.assertIn("PARTS: ${{ inputs.full && 6 || 4 }}", text)
+        self.assertIn("CACHE_RANGE: ${{ inputs.full && format('full-{0}', matrix.part) || format('key-{0}', matrix.part) }}", text)
+        self.assertIn("name: client-logs-${{ matrix.part }}", text)
+        self.assertIn("pattern: client-logs-*", text)
+        self.assertIn("merge-multiple: true", text)
+        self.assertGreaterEqual(matrix.CLIENT_RUN_TIMEOUT, 600)
 
         lines = text.splitlines()
         in_top_env = False
@@ -979,7 +990,8 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             (["--client", "--client-suite", "does_not_exist"], "Unknown client suite"),
             (["--client", "--suite", "strings"], "Cannot combine --suite with --client"),
             (["--client", "--seed", "1"], "Only the main suite supports --seed"),
-            (["--interactive"], "Interactive client mode is not yet implemented"),
+            (["--interactive"], "--interactive requires --client"),
+            (["--client", "--interactive", "--client-suite", "skin"], "Cannot combine --interactive with --client-suite"),
             (["--client", "--exact"], "--exact requires --filter"),
         ]
         for argv, expected_err in cases:
@@ -1088,6 +1100,386 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             self.assertEqual(res_err.returncode, 2, res_err.stdout + res_err.stderr)
             self.assertIn("Missing report titles", res_err.stderr)
             self.assertNotIn("ERROR selection  no cases", res_err.stderr)
+
+    def test_milestones3_to_6_required_vs_optional_suites_and_interactive(self):
+        self.assertEqual(
+            matrix.REQUIRED_CLIENT_SUITES,
+            frozenset({"skin", "rendering", "input", "sound", "session"}),
+        )
+        self.assertNotIn("browser", matrix.REQUIRED_CLIENT_SUITES)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            (root / "client" / "browser.dme").write_text(
+                '/proc/nt_client_register()\n'
+                '    test("client/browser/transport/echo", /proc/check_browser_echo)\n'
+                '    test("client/browser/lifecycle/remove_focused", /proc/check_browser_remove)\n'
+                "/proc/check_browser_echo()\n    CHECK_EQ(1, 1)\n"
+                "/proc/check_browser_remove()\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "sound.dme").write_text(
+                '/proc/nt_client_register()\n'
+                '    test("client/sound/channel/lifecycle", /proc/check_sound_life)\n'
+                "/proc/check_sound_life()\n    CHECK_EQ(1, 1)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "interactive.dme").write_text(
+                '/proc/nt_interactive_register()\n'
+                '    test("client/interactive/audio/pan", /proc/manual_audio_pan)\n'
+                "/proc/manual_audio_pan()\n    return 1\n",
+                encoding="utf-8",
+            )
+
+            # interactive.dme stays strictly excluded from client_catalog() and isolated in interactive_catalog()
+            auto_cases = report.client_catalog(root)
+            manual_cases = report.interactive_catalog(root)
+            self.assertNotIn("client/interactive/audio/pan", auto_cases)
+            self.assertIn("client/interactive/audio/pan", manual_cases)
+            self.assertEqual(manual_cases["client/interactive/audio/pan"]["suite"], "interactive")
+
+            # Manual outcomes summary: strict schema (including fixture_rev), selected/registered cases,
+            # expected build/environment, strictly increasing attempts, and one terminal per selected trial.
+            def mrec(
+                cid,
+                tok,
+                attempt,
+                action,
+                run_id="r1",
+                build="516.1693",
+                environment="MS Windows",
+                fixture_rev="66a59b5",
+            ):
+                rec = {
+                    "run": run_id,
+                    "build": build,
+                    "environment": environment,
+                    "case_id": cid,
+                    "trial_token": tok,
+                    "attempt": attempt,
+                    "action": action,
+                }
+                if fixture_rev is not None:
+                    rec["fixture_rev"] = fixture_rev
+                return rec
+
+            outcomes = root / "outcomes.jsonl"
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Replay")) + "\n"
+                + json.dumps(mrec("client/interactive/audio/pan", "t1-a2-s2", 2, "Pass")) + "\n",
+                encoding="utf-8",
+            )
+            summary_ok = report.summarize_manual_outcomes(
+                outcomes,
+                expected_cases=["client/interactive/audio/pan"],
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                registered_cases=manual_cases,
+            )
+            self.assertEqual(summary_ok["exit_code"], 0)
+            self.assertEqual(summary_ok["fixture_rev"], "66a59b5")
+
+            # Missing fixture_rev rejected
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Pass", fixture_rev=None)) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "fixture_rev"):
+                report.summarize_manual_outcomes(outcomes, expected_cases=["client/interactive/audio/pan"])
+
+            # Unregistered / unselected case rejected
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/unregistered", "t1-a1-s1", 1, "Pass")) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Unregistered manual case"):
+                report.summarize_manual_outcomes(outcomes, registered_cases=manual_cases)
+            with self.assertRaisesRegex(ValueError, "Unselected manual case"):
+                report.summarize_manual_outcomes(outcomes, expected_cases=["client/interactive/audio/pan"])
+
+            # Wrong build / wrong environment rejected
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Pass", build="515.1637")) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Unexpected manual build"):
+                report.summarize_manual_outcomes(outcomes, expected_build="516.1693")
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Pass", environment="UNIX")) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Unexpected manual environment"):
+                report.summarize_manual_outcomes(outcomes, expected_environment="MS Windows")
+
+            # Non-increasing attempt rejected (attempt=1 then attempt=1, or skipped attempt=3)
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Replay")) + "\n"
+                + json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s2", 1, "Pass")) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Non-increasing attempt"):
+                report.summarize_manual_outcomes(outcomes)
+
+            # Pass on case 1 + Replay only on case 2 must NOT return PASS -> ERROR (2)
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Pass")) + "\n"
+                + json.dumps(mrec("client/interactive/audio/echo", "t2-a1-s2", 1, "Replay")) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(report.summarize_manual_outcomes(outcomes)["exit_code"], 2)
+
+            # Fail then Pass on same case must be rejected (duplicate terminal action)
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Fail")) + "\n"
+                + json.dumps(mrec("client/interactive/audio/pan", "t1-a2-s2", 2, "Pass")) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Duplicate terminal action"):
+                report.summarize_manual_outcomes(outcomes)
+
+            # Pass on case 1 + Interrupted on case 2 -> NEUTRAL (3)
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Pass")) + "\n"
+                + json.dumps(mrec("client/interactive/audio/echo", "t2-a1-s2", 1, "Interrupted")) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(report.summarize_manual_outcomes(outcomes)["exit_code"], 3)
+
+            outcomes.write_text(
+                json.dumps(mrec("client/interactive/audio/pan", "t1-a1-s1", 1, "Fail")) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(report.summarize_manual_outcomes(outcomes)["exit_code"], 1)
+
+            # Browser mixed UNSUPPORTED (515) + reviewed safety SKIP (remove_focused on 516.1654) + UNAVAILABLE (516.1693)
+            # stays neutral (3), while arbitrary reasoned SKIP on transport/echo on 516.1693 fails BOTH audit & matrix!
+            unavail_browser_515 = make_client_log(
+                "515.1637",
+                [
+                    ("client/browser/transport/echo", "UNSUPPORTED", "requires 516", ()),
+                    ("client/browser/lifecycle/remove_focused", "UNSUPPORTED", "requires 516", ()),
+                ],
+                checks={},
+            )
+            unavail_browser_1654 = make_client_log(
+                "516.1654",
+                [
+                    ("client/browser/transport/echo", "UNAVAILABLE", "WebView2 absent in Wine prefix", ()),
+                    ("client/browser/lifecycle/remove_focused", "SKIP", "crashes Dream Seeker before 516.1683", ()),
+                ],
+                checks={},
+            )
+            unavail_browser = make_client_log(
+                "516.1693",
+                [
+                    ("client/browser/transport/echo", "UNAVAILABLE", "WebView2 absent in Wine prefix", ()),
+                    ("client/browser/lifecycle/remove_focused", "UNAVAILABLE", "WebView2 absent in Wine prefix", ()),
+                ],
+                checks={},
+            )
+            bad_skip_browser = make_client_log(
+                "516.1693",
+                [
+                    ("client/browser/transport/echo", "SKIP", "arbitrary reasoned skip on 1693", ()),
+                    ("client/browser/lifecycle/remove_focused", "UNAVAILABLE", "WebView2 absent in Wine prefix", ()),
+                ],
+                checks={},
+            )
+            unavail_sound = make_client_log(
+                "516.1693",
+                [("client/sound/channel/lifecycle", "UNAVAILABLE", "missing ALSA null PCM", ())],
+                checks={},
+            )
+
+            class FakePopenM36:
+                def __init__(self, cmd, stdout, stderr, cwd, **kwargs):
+                    self.returncode = FakePopenM36.reply.returncode
+                    stdout.write(FakePopenM36.reply.stdout)
+                    stdout.flush()
+                    self._stderr = FakePopenM36.reply.stderr
+
+                def communicate(self, timeout=None):
+                    return (None, self._stderr)
+
+            browser_ids = {"client/browser/transport/echo", "client/browser/lifecycle/remove_focused"}
+            with patch("ci.matrix.subprocess.Popen", FakePopenM36):
+                FakePopenM36.reply = subprocess.CompletedProcess([], 3, unavail_browser.encode(), b"")
+                self.assertTrue(matrix.run_client("516.1693", "browser", root, browser_ids))
+                FakePopenM36.reply = subprocess.CompletedProcess([], 3, unavail_browser_1654.encode(), b"")
+                self.assertTrue(matrix.run_client("516.1654", "browser", root, browser_ids))
+                FakePopenM36.reply = subprocess.CompletedProcess([], 3, bad_skip_browser.encode(), b"")
+                with redirect_stdout(io.StringIO()):
+                    self.assertFalse(matrix.run_client("516.1693", "browser", root, browser_ids))
+                FakePopenM36.reply = subprocess.CompletedProcess([], 3, unavail_sound.encode(), b"")
+                with redirect_stdout(io.StringIO()):
+                    self.assertFalse(matrix.run_client("516.1693", "sound", root, {"client/sound/channel/lifecycle"}))
+
+            b_log_515 = root / "browser-515.log"
+            b_log_515.write_text(unavail_browser_515, encoding="utf-8")
+            b_log_1654 = root / "browser-1654.log"
+            b_log_1654.write_text(unavail_browser_1654, encoding="utf-8")
+            b_log = root / "browser.log"
+            b_log.write_text(unavail_browser, encoding="utf-8")
+            b_bad_skip = root / "browser-bad-skip.log"
+            b_bad_skip.write_text(bad_skip_browser, encoding="utf-8")
+            s_log = root / "sound.log"
+            s_log.write_text(unavail_sound, encoding="utf-8")
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=auto_cases),
+            ):
+                out_b = io.StringIO()
+                with redirect_stdout(out_b):
+                    code_b = audit.audit([b_log_515, b_log_1654, b_log], [], False, client=True, client_suite="browser")
+                self.assertEqual(code_b, 3, out_b.getvalue())
+                self.assertIn("Runtime unavailable  client/browser/transport/echo", out_b.getvalue())
+                self.assertIn("Runtime unavailable  client/browser/lifecycle/remove_focused", out_b.getvalue())
+
+                # Arbitrary reasoned SKIP on transport/echo on 516.1693 MUST fail audit (1)
+                out_bad = io.StringIO()
+                with redirect_stdout(out_bad):
+                    code_bad = audit.audit([b_log_515, b_log_1654, b_bad_skip], [], False, client=True, client_suite="browser")
+                self.assertEqual(code_bad, 1, out_bad.getvalue())
+                self.assertIn("Disallowed skip  client/browser/transport/echo", out_bad.getvalue())
+
+                # Arbitrary reasoned SKIP on transport/echo on 516.1693 MUST also fail matrix.combine (1)
+                log_dir = root / "results" / "client" / "wine"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                (log_dir / "515.1637-browser.log").write_text(unavail_browser_515, encoding="utf-8")
+                (log_dir / "516.1654-browser.log").write_text(unavail_browser_1654, encoding="utf-8")
+                (log_dir / "516.1693-browser.log").write_text(bad_skip_browser, encoding="utf-8")
+                prev_cwd = Path.cwd()
+                try:
+                    os.chdir(root)
+                    with (
+                        patch("ci.report.lookup", return_value={}),
+                        patch("ci.matrix.builds", return_value=iter(["515.1637", "516.1654", "516.1693"])),
+                        redirect_stdout(io.StringIO()) as comb_out,
+                    ):
+                        comb_bad = matrix.combine(full=False, client=True, client_suite="browser")
+                    self.assertEqual(comb_bad, 1, comb_out.getvalue())
+                    self.assertIn("disallowed skip client/browser/transport/echo", comb_out.getvalue())
+
+                    # Valid reviewed safety skip + unavailable stays neutral (3) in matrix.combine
+                    (log_dir / "516.1693-browser.log").write_text(unavail_browser, encoding="utf-8")
+                    with (
+                        patch("ci.report.lookup", return_value={}),
+                        patch("ci.matrix.builds", return_value=iter(["515.1637", "516.1654", "516.1693"])),
+                        redirect_stdout(io.StringIO()) as comb_ok_out,
+                    ):
+                        comb_ok = matrix.combine(full=False, client=True, client_suite="browser")
+                    self.assertEqual(comb_ok, 3, comb_ok_out.getvalue())
+                finally:
+                    os.chdir(prev_cwd)
+
+                out_s = io.StringIO()
+                with redirect_stdout(out_s):
+                    code_s = audit.audit([s_log], [], False, client=True, client_suite="sound")
+                self.assertEqual(code_s, 1, out_s.getvalue())
+                self.assertIn("Always skipped  client/sound/channel/lifecycle", out_s.getvalue())
+
+            # Workflow combines client results accepting neutral (3) only because combine() returns 1 on XPASS/unexplained skip
+            wf_text = (report.ROOT / ".github" / "workflows" / "client.yml").read_text(encoding="utf-8")
+            self.assertIn("combine_status=0", wf_text)
+            self.assertIn('"$combine_status" != 3', wf_text)
+
+            # run.sh --interactive requires operator-visible DISPLAY unconditionally (no Xvfb override)
+            run_sh = report.ROOT / "run.sh"
+            run_text = run_sh.read_text(encoding="utf-8")
+            self.assertNotIn("NAPTIME_INTERACTIVE_XVFB", run_text)
+            self.assertIn('manual_dir="$artifacts_root/manual/$run_id"', run_text)
+            env_no_display = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "CI", "GITHUB_ACTIONS")}
+            env_no_display["NAPTIME_INTERACTIVE_XVFB"] = "1"
+            (root / "client" / "wine_client.py").write_text("# stub\n", encoding="utf-8")
+            run_copy = root / "run.sh"
+            run_copy.write_text(run_text, encoding="utf-8")
+            run_copy.chmod(0o755)
+            res_nodisp = subprocess.run(
+                ["bash", str(run_copy), "--client", "--interactive"],
+                cwd=root,
+                env=env_no_display,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_nodisp.returncode, 2)
+            self.assertIn("operator-visible DISPLAY", res_nodisp.stderr)
+
+    def test_m36_helper_ownership_include_discovery_and_xpass_hard_fail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "client").mkdir(parents=True)
+            (root / "report").mkdir(parents=True)
+            (root / "report" / "reports.tsv").write_text(
+                "2924046\twinget as json function has an odd return for strings\n",
+                encoding="utf-8",
+            )
+            (root / "report" / "topics.tsv").write_text("headless/only\t#topic\n", encoding="utf-8")
+            (root / "client" / "render_helper.dm").write_text(
+                "/proc/helper_a()\n    CHECK_EQ(1, 1)\n"
+                "/proc/helper_b()\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "unused_helper.dm").write_text(
+                "/proc/unused_fn()\n    CHECK_EQ(9, 9)\n",
+                encoding="utf-8",
+            )
+            (root / "client" / "rendering.dme").write_text(
+                '#include "render_helper.dm"\n'
+                '/proc/nt_client_register()\n'
+                '    test("client/rendering/a", /proc/test_a)\n'
+                '    test("client/rendering/b", /proc/test_b)\n'
+                "/proc/test_a()\n    helper_a()\n    CHECK_EQ(3, 3)\n"
+                "/proc/test_b()\n    helper_b()\n    CHECK_EQ(4, 4)\n",
+                encoding="utf-8",
+            )
+            cases = report.client_catalog(root)
+            sites, _, _ = audit.read_sources(root, client=True)
+            self.assertFalse(any("unused_helper.dm" in s for s in sites))
+            self.assertEqual(sites["client/render_helper.dm:2"], frozenset({"client/rendering/a"}))
+            self.assertEqual(sites["client/render_helper.dm:4"], frozenset({"client/rendering/b"}))
+
+            # XPASS in client audit must return hard failure (1), never neutral (3)
+            xpass_log = root / "xpass.log"
+            xpass_log.write_text(
+                make_client_log(
+                    "516.1693",
+                    [
+                        ("client/rendering/a", "XPASS", "", ()),
+                        ("client/rendering/b", "PASS", "", ()),
+                    ],
+                    checks={
+                        "client/rendering/a": [("render_helper.dm:2", "PASS"), ("rendering.dme:7", "PASS")],
+                        "client/rendering/b": [("render_helper.dm:4", "PASS"), ("rendering.dme:10", "PASS")],
+                    },
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = audit.audit([xpass_log], [], False, client=True)
+                self.assertEqual(code, 1)
+                self.assertIn("Unexpected pass  client/rendering/a", out.getvalue())
+
+            # matrix.execute preserves partial log on timeout
+            partial_log = root / "timeout.log"
+            with self.assertRaises(subprocess.TimeoutExpired), redirect_stdout(io.StringIO()):
+                matrix.execute(
+                    [sys.executable, "-c", "import sys, time; print('M36_PARTIAL', flush=True); time.sleep(30)"],
+                    "wine",
+                    "516.1693",
+                    "rendering",
+                    partial_log,
+                    expected_cases={"client/rendering/a"},
+                    timeout=0.3,
+                    require_daemon=True,
+                )
+            self.assertIn("M36_PARTIAL", partial_log.read_text(encoding="utf-8"))
 
     def test_m2_helper_ownership_include_discovery_and_timeout_cleanup(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1212,7 +1604,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
 
     def test_wine_client_evaluate_output_verbose_and_trace_reconciliation(self):
         wc_path = report.ROOT / "client" / "wine_client.py"
-        spec = importlib.util.spec_from_file_location("_naptime_test_wine_client_m2", wc_path)
+        spec = importlib.util.spec_from_file_location("_naptime_test_wine_client_m36", wc_path)
         self.assertIsNotNone(spec)
         wc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(wc)
@@ -1514,6 +1906,452 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(verify_vcredist.VerificationError, "openssl cms failed"):
                     verify_vcredist.verify_executable(valid_exe, t / "wrong_ca.pem", openssl=openssl)
+
+    def test_input_click_missing_args_safety_skip_policy(self):
+        cid = "client/input/macro/click_missing_args"
+        reason = "missing-arg Click macro crashes client on 515.<=1645 (2950615)"
+        self.assertTrue(report.is_reviewed_client_skip(cid, "515.1637", reason))
+        self.assertTrue(report.is_reviewed_client_skip(cid, "515.1645", reason))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "515.1637", ""))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "515.1637", "   "))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "515.1646", reason))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "516.1693", reason))
+
+        def make_skip_log(ver_str):
+            return (
+                f"naptime  DM {ver_str}  DD {ver_str}  MS Windows\n"
+                f"SKIP {cid}  {reason}\n"
+                "0 passed  0 failed  0 errors  0 known  0 unexpected passes  1 skipped  0 unsupported  0 unavailable\n"
+                "0 checks  0 mismatches  0 exceptions\n"
+                "RESULT NEUTRAL\n"
+                "DONE\n"
+            )
+
+        def make_pass_log(ver_str):
+            return (
+                f"naptime  DM {ver_str}  DD {ver_str}  MS Windows\n"
+                f"CHECK {cid} input.dme:4 PASS\n"
+                f"PASS {cid}\n"
+                "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                "1 checks  0 mismatches  0 exceptions\n"
+                "RESULT PASS\n"
+                "DONE\n"
+            )
+
+        class FakeInputPopen:
+            reply = None
+
+            def __init__(self, cmd, stdout=None, stderr=None, **kwargs):
+                self.returncode = FakeInputPopen.reply.returncode
+                stdout.write(FakeInputPopen.reply.stdout)
+                stdout.flush()
+                self._stderr = FakeInputPopen.reply.stderr
+
+            def communicate(self, timeout=None):
+                return (None, self._stderr)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            (root / "client" / "input.dme").write_text(
+                '/proc/nt_client_register()\n'
+                f'    test("{cid}", /proc/check_click_missing)\n'
+                "/proc/check_click_missing()\n"
+                "    CHECK_EQ(1, 1)\n",
+                encoding="utf-8",
+            )
+            cases = report.client_catalog(root)
+            input_ids = {cid}
+
+            with patch("ci.matrix.subprocess.Popen", FakeInputPopen):
+                FakeInputPopen.reply = subprocess.CompletedProcess([], 3, make_skip_log("515.1637").encode(), b"")
+                self.assertTrue(matrix.run_client("515.1637", "input", root, input_ids))
+
+                for bad_ver in ("515.1646", "516.1693"):
+                    FakeInputPopen.reply = subprocess.CompletedProcess([], 3, make_skip_log(bad_ver).encode(), b"")
+                    with redirect_stdout(io.StringIO()):
+                        self.assertFalse(matrix.run_client(bad_ver, "input", root, input_ids))
+
+            log_dir = root / "results" / "client" / "wine"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_1637 = log_dir / "515.1637-input.log"
+            log_1646 = log_dir / "515.1646-input.log"
+            log_1693 = log_dir / "516.1693-input.log"
+            log_1637.write_text(make_skip_log("515.1637"), encoding="utf-8")
+            log_1693.write_text(make_pass_log("516.1693"), encoding="utf-8")
+
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                out_ok = io.StringIO()
+                with redirect_stdout(out_ok):
+                    self.assertEqual(audit.audit([log_1637, log_1693], [], False, client=True, client_suite="input"), 0)
+
+                for bad_ver, bad_path in (("515.1646", log_1646), ("516.1693", log_1693)):
+                    bad_path.write_text(make_skip_log(bad_ver), encoding="utf-8")
+                    out_bad = io.StringIO()
+                    with redirect_stdout(out_bad):
+                        code = audit.audit([log_1637, bad_path], [], False, client=True, client_suite="input")
+                    self.assertEqual(code, 1, out_bad.getvalue())
+                    self.assertIn(f"Disallowed skip  {cid}", out_bad.getvalue())
+
+                prev_cwd = Path.cwd()
+                try:
+                    os.chdir(root)
+                    # 515.1637 safety skip alone stays neutral (3)
+                    with (
+                        patch("ci.report.lookup", return_value={}),
+                        patch("ci.matrix.builds", return_value=iter(["515.1637"])),
+                        redirect_stdout(io.StringIO()) as comb_neutral_out,
+                    ):
+                        self.assertEqual(matrix.combine(full=False, client=True, client_suite="input"), 3, comb_neutral_out.getvalue())
+
+                    # 515.1646 and 516.1693 skips both fail (1)
+                    for bad_ver in ("515.1646", "516.1693"):
+                        (log_dir / f"{bad_ver}-input.log").write_text(make_skip_log(bad_ver), encoding="utf-8")
+                        with (
+                            patch("ci.report.lookup", return_value={}),
+                            patch("ci.matrix.builds", return_value=iter(["515.1637", bad_ver])),
+                            redirect_stdout(io.StringIO()) as comb_bad_out,
+                        ):
+                            self.assertEqual(matrix.combine(full=False, client=True, client_suite="input"), 1, comb_bad_out.getvalue())
+                            self.assertIn(f"disallowed skip {cid}", comb_bad_out.getvalue())
+                finally:
+                    os.chdir(prev_cwd)
+
+    def test_launcher_rejects_nonconsecutive_and_contradictory_manual_grades(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr3_manual_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        cid = "client/interactive/skin/window_chrome"
+        pass_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            f"MANUAL Pass {cid}  token=t2\n"
+            "MANUAL_SUMMARY pass=1 fail=0 skip=0 interrupted=0 total=1\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        contradictory_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            f"MANUAL Fail {cid}  token=t1\n"
+            "MANUAL_SUMMARY pass=1 fail=0 skip=0 interrupted=0 total=1\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        wrong_token_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            f"MANUAL Pass {cid}  token=wrong_tok\n"
+            "MANUAL_SUMMARY pass=1 fail=0 skip=0 interrupted=0 total=1\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            # Control 1: lone Pass at attempt 2 with no Replay at attempt 1 must fail (exit 2).
+            lone_a2 = root / "lone_attempt2.jsonl"
+            lone_a2.write_text(
+                json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t2",
+                        "attempt": 2,
+                        "action": "Pass",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            c_gap, e_gap = wc.reconcile_interactive_outcomes(
+                lone_a2,
+                pass_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_gap, 2)
+            self.assertIn("non-consecutive attempt", e_gap)
+
+            # Valid Replay at attempt 1 followed by Pass at attempt 2 succeeds (exit 0).
+            valid_replay = root / "valid_replay.jsonl"
+            valid_replay.write_text(
+                json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t1",
+                        "attempt": 1,
+                        "action": "Replay",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t2",
+                        "attempt": 2,
+                        "action": "Pass",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            c_ok, e_ok = wc.reconcile_interactive_outcomes(
+                valid_replay,
+                pass_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual((c_ok, e_ok), (0, ""))
+
+            # Control 2: transcript MANUAL Fail contradicting Pass in summary and outcomes.jsonl.
+            pass_a1 = root / "pass_attempt1.jsonl"
+            pass_a1.write_text(
+                json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t1",
+                        "attempt": 1,
+                        "action": "Pass",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            c_eval, _, e_eval = wc.evaluate_output(contradictory_tx, "516.1693", interactive=True)
+            self.assertEqual(c_eval, 2)
+            self.assertIn("MANUAL rows", e_eval)
+            c_rec, e_rec = wc.reconcile_interactive_outcomes(
+                pass_a1,
+                contradictory_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_rec, 2)
+            self.assertIn("does not match outcomes log", e_rec)
+
+            # Wrong token in emitted MANUAL row is also rejected.
+            c_tok, e_tok = wc.reconcile_interactive_outcomes(
+                pass_a1,
+                wrong_token_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_tok, 2)
+            self.assertIn("does not match outcomes log", e_tok)
+
+            # Omitted MANUAL_SUMMARY line MUST be rejected by both evaluate_output and reconcile_interactive_outcomes.
+            missing_summary_tx = (
+                "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                f"MANUAL Pass {cid}  token=t1\n"
+                "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                "RESULT PASS\n"
+                "DONE\n"
+            )
+            c_ms_ev, _, e_ms_ev = wc.evaluate_output(missing_summary_tx, "516.1693", interactive=True)
+            self.assertEqual(c_ms_ev, 2)
+            self.assertIn("missing MANUAL_SUMMARY", e_ms_ev)
+            c_ms_rec, e_ms_rec = wc.reconcile_interactive_outcomes(
+                pass_a1,
+                missing_summary_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_ms_rec, 2)
+            self.assertIn("missing MANUAL_SUMMARY", e_ms_rec)
+
+    def test_launcher_post_done_teardown_allowlist(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr3_teardown_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        base_tx = (
+            "naptime  DM 516.1682  DD 516.1682  MS Windows\n"
+            "CHECK client/session/basic session.dme:10 PASS\n"
+            "PASS client/session/basic\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "1 checks  0 mismatches  0 exceptions\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        allowed_lines = (
+            "BUG: Sequence number 63D3 expected but   16 received",
+            "BUG: Sequence number  B1E expected but   16 received",
+            "BUG: Finished erasure with refcount=23 (ref=5:0) DM (:0)",
+            "BUG: Finished erasure with refcount=24 (ref=5:0) DM (:0)",
+        )
+        for teardown_line in allowed_lines:
+            code, trimmed, err = wc.evaluate_output(
+                base_tx + teardown_line + "\n",
+                "516.1682",
+                verbose=True,
+                trace=True,
+            )
+            self.assertEqual((code, err), (0, ""), teardown_line)
+            self.assertEqual(trimmed, base_tx)
+            self.assertNotIn("BUG:", trimmed)
+
+            pre_done = base_tx.replace("RESULT PASS\n", teardown_line + "\nRESULT PASS\n")
+            c_pre, _, e_pre = wc.evaluate_output(pre_done, "516.1682", verbose=True, trace=True)
+            self.assertEqual(c_pre, 2)
+            self.assertIn("unexpected engine diagnostic", e_pre)
+
+        for bad_diag in (
+            "BUG: Unexpected crash during shutdown",
+            "BUG: Finished erasure with refcount=24 (ref=5:0) DM (:0) unexpected",
+        ):
+            c_unk, _, e_unk = wc.evaluate_output(
+                base_tx + bad_diag + "\n",
+                "516.1682",
+                verbose=True,
+                trace=True,
+            )
+            self.assertEqual(c_unk, 2, bad_diag)
+            self.assertIn("unexpected engine diagnostic", e_unk)
+
+        c_trail, _, e_trail = wc.evaluate_output(
+            base_tx + "stray trailing line\n",
+            "516.1682",
+            verbose=True,
+            trace=True,
+        )
+        self.assertEqual(c_trail, 2)
+        self.assertIn("final two lines", e_trail)
+
+    def test_interactive_jump_emits_manual_skip_and_reconciles_neutral(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_jump_manual_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        int_dme = report.ROOT / "client" / "interactive.dme"
+        if int_dme.is_file():
+            self.assertIn(
+                'nt_log("MANUAL Skip [claimed_id]  token=[expected_token]  [jump_reason]")',
+                int_dme.read_text(encoding="utf-8"),
+            )
+
+        session_cases = [
+            "client/interactive/session/file_prompts_and_ticks",
+            "client/interactive/session/server_profiler_panel",
+            "client/interactive/session/splash_reconnect_and_downloads",
+            "client/interactive/session/splash_feedback",
+            "client/interactive/session/local_launch_compare",
+        ]
+        skip_line = (
+            f"MANUAL Skip {session_cases[0]}  token=t1-a1-s1  "
+            f"jumped to {session_cases[1]}\n"
+        )
+        tx_with_skip = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            + skip_line
+            + f"MANUAL Pass {session_cases[1]}  token=t2-a1-s2\n"
+            + f"MANUAL Pass {session_cases[2]}  token=t3-a1-s3\n"
+            + f"MANUAL Pass {session_cases[3]}  token=t4-a1-s4\n"
+            + f"MANUAL Pass {session_cases[4]}  token=t5-a1-s5\n"
+            + "MANUAL_SUMMARY pass=4 fail=0 skip=1 interrupted=0 total=5\n"
+            + "4 passed  0 failed  0 errors  0 known  0 unexpected passes  1 skipped  0 unsupported  0 unavailable\n"
+            + "RESULT NEUTRAL\n"
+            + "DONE\n"
+        )
+        tx_missing_skip = tx_with_skip.replace(skip_line, "", 1)
+
+        with tempfile.TemporaryDirectory() as td:
+            outcomes = Path(td) / "outcomes.jsonl"
+            records = [
+                {
+                    "run": "r-jump",
+                    "build": "516.1693",
+                    "environment": "MS Windows",
+                    "case_id": session_cases[0],
+                    "trial_token": "t1-a1-s1",
+                    "attempt": 1,
+                    "action": "Skip",
+                    "reason": f"jumped to {session_cases[1]}",
+                    "fixture_rev": "abc1234",
+                },
+                *[
+                    {
+                        "run": "r-jump",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": f"t{i}-a1-s{i}",
+                        "attempt": 1,
+                        "action": "Pass",
+                        "reason": None,
+                        "fixture_rev": "abc1234",
+                    }
+                    for i, cid in enumerate(session_cases[1:], 2)
+                ],
+            ]
+            outcomes.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+            c_ev, _, e_ev = wc.evaluate_output(tx_with_skip, "516.1693", interactive=True)
+            self.assertEqual((c_ev, e_ev), (3, ""))
+            c_rec, e_rec = wc.reconcile_interactive_outcomes(
+                outcomes,
+                tx_with_skip,
+                expected_run="r-jump",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=session_cases,
+            )
+            self.assertEqual((c_rec, e_rec), (3, ""))
+
+            # Omitting the MANUAL Skip row from Jump MUST fail both evaluate_output and reconciliation with exit 2.
+            c_bad_ev, _, e_bad_ev = wc.evaluate_output(tx_missing_skip, "516.1693", interactive=True)
+            self.assertEqual(c_bad_ev, 2)
+            self.assertTrue(e_bad_ev)
+            c_bad_rec, e_bad_rec = wc.reconcile_interactive_outcomes(
+                outcomes,
+                tx_missing_skip,
+                expected_run="r-jump",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=session_cases,
+            )
+            self.assertEqual(c_bad_rec, 2)
+            self.assertTrue(e_bad_rec)
 
 
 if __name__ == "__main__":

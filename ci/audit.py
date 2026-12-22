@@ -16,6 +16,7 @@ GENERATED = {
     "compiler/macro/stringify": ("large.dm", 1),
 }
 
+REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering", "input", "sound", "session"})
 _PROC_CALL_RE = re.compile(r'(?:/proc/|\b)([A-Za-z_]\w*)\s*\(')
 
 
@@ -84,7 +85,6 @@ def _read_client_sources(root, client_suite=None):
             for s in proc_sites.get(target, ()):
                 direct_sites[case].add(s)
 
-        # Build proc -> called procs map within this suite
         defined_names = {p.removeprefix("/proc/"): p for p in proc_bodies}
         callees = defaultdict(set)
         for proc, body in proc_bodies.items():
@@ -93,7 +93,6 @@ def _read_client_sources(root, client_suite=None):
                 if callee and callee != proc:
                     callees[proc].add(callee)
 
-        # Compute exact legal caller set per assertion site
         proc_owners = defaultdict(set)
         for case, target in case_target.items():
             stack = [target]
@@ -190,6 +189,8 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
         sites, registered, duplicates = read_sources(root)
         rules = all_failure_rules(root)
     hits, executed, listed, blocked = set(), set(), set(), set()
+    states_by_case = defaultdict(set)
+    unexplained_skips = set()
     issues = []
     for case, n in rules.items():
         if n > 1:
@@ -206,9 +207,14 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
             continue
         try:
             platform = "wine" if client else ("windows" if lines[0].endswith("MS Windows") else "linux")
-            _, rows = report.parse(text, platform, require_daemon=client)
+            log_ver, rows = report.parse(text, platform, require_daemon=client)
             for case in rows.keys() - catalog.keys():
                 issues.append(f"Unknown result  {case}  {path}")
+            if client:
+                for case, (st, msg) in rows.items():
+                    if st == "s" and not report.is_reviewed_client_skip(case, log_ver, msg):
+                        unexplained_skips.add(case)
+                        issues.append(f"Disallowed skip  {case}  {path}")
         except ValueError as exc:
             issues.append(f"Bad run  {path}  {exc}")
         ids = {}
@@ -256,6 +262,7 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
                 if case in ids:
                     issues.append(f"Duplicate ID  {case}  {path}")
                 ids[case] = state
+                states_by_case[case].add(state)
                 if state not in report.NOT_RUN:
                     executed.add(case)
                 if state == "XPASS":
@@ -312,12 +319,39 @@ def audit(logs, sources, require_mapped, client=False, client_suite=None):
         issues.append("Same test  " + "  ".join(group))
     for case in sorted(expected - listed):
         issues.append(f"Missing result  {case}")
+    optional_unavailable = set()
+    if client:
+        for case in listed - executed:
+            suite_name = catalog.get(case, {}).get("suite")
+            obs = states_by_case[case]
+            # Optional suites (e.g. browser without WebView2 on Ubuntu CI) may report
+            # UNAVAILABLE on eligible builds alongside UNSUPPORTED or explicitly
+            # reviewed case+build safety SKIP entries.
+            if (
+                suite_name
+                and suite_name not in REQUIRED_CLIENT_SUITES
+                and "UNAVAILABLE" in obs
+                and obs <= {"UNAVAILABLE", "UNSUPPORTED", "SKIP"}
+                and case not in unexplained_skips
+            ):
+                optional_unavailable.add(case)
+    # Never swallow unexpected passes into neutral exit 3 in client mode.
+    if client:
+        for case in sorted(unexpected):
+            issues.append(f"Unexpected pass  {case}")
+        pending = []
+    else:
+        pending = [f"Unexpected pass  {case}" for case in sorted(unexpected)]
     for case in sorted(listed - executed):
-        issues.append(f"Always skipped  {case}")
-    pending = [f"Unexpected pass  {case}" for case in sorted(unexpected)]
+        if case in optional_unavailable:
+            pending.append(f"Runtime unavailable  {case}")
+        else:
+            issues.append(f"Always skipped  {case}")
     for site in sorted(sites.keys() - hits):
         if not client and sites[site] in blocked:
             pending.append(f"Compiler blocked  {site}")
+        elif client and sites[site] and sites[site] <= optional_unavailable:
+            pending.append(f"Runtime unavailable  {site}")
         else:
             issues.append(f"Unreached  {site}")
     for issue in issues + pending:

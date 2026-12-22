@@ -2,6 +2,7 @@
 #include "skins/rendering.dmf"
 #include "../framework/runner.dm"
 #include "../framework/client.dm"
+#include "proactive_rendering.dm"
 #include "render_helper.dm"
 
 /world
@@ -48,6 +49,7 @@ var/icon/nt_black_turf_icon
     test("client/rendering/client_color/animate_preserves_pixel_y", /proc/check_render_client_color_pixel_y, 2985014)
     test("client/rendering/client_color/animate_preserves_offset", /proc/check_render_client_color_offset, 2985014)
     test("client/rendering/client_color/animate_explicit_offset_control", /proc/check_render_client_color_workaround, 2985014)
+    nt_proactive_rendering_register()
 
 /proc/nt_client_reset_skin(client/C)
     nt_render_reset_frame_state()

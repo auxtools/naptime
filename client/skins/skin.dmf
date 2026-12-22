@@ -1,59 +1,281 @@
 macro "macro"
+	elem "m_key1"
+		name = "F12"
+		command = ""
+		is-disabled = false
+	elem "m_key2"
+		name = "F10"
+		command = ""
+		is-disabled = true
+
+macro "unused_macro_set"
+
+menu "menu"
+	elem "menu_item"
+		name = "&Toggle"
+		command = ""
+		category = "&File"
+		can-check = true
+		is-checked = false
+		is-disabled = false
+		saved-params = "is-checked"
+	elem "menu_item_off"
+		name = "&Disabled"
+		command = ""
+		category = "&File"
+		can-check = false
+		is-checked = false
+		is-disabled = true
+		saved-params = "is-checked"
 
 window "default"
 	elem "default"
 		type = MAIN
 		pos = 40,40
-		size = 480x360
+		size = 640x480
 		title = "Naptime Skin"
+		macro = "macro"
+		menu = "menu"
 		is-default = true
 		is-visible = true
 		can-resize = true
 		can-minimize = true
 		is-maximized = false
 		is-minimized = false
-	elem "map"
+	elem "main_map"
 		type = MAP
 		pos = 0,0
-		size = 480x240
+		size = 240x200
 		is-default = true
+		icon-size = 32
+	elem "aux_map"
+		type = MAP
+		pos = 240,0
+		size = 80x80
+		is-default = false
+		icon-size = 32
 	elem "skin_input"
 		type = INPUT
-		pos = 0,240
-		size = 480x30
+		pos = 0,200
+		size = 320x28
 		text = "skin-sentinel"
 	elem "btn_json"
 		type = BUTTON
-		pos = 0,270
-		size = 120x30
+		pos = 0,230
+		size = 100x28
 		text = "JSON"
 		command = "nt-skin-capture-json \"[[skin_input.text as json]]\""
 	elem "btn_jsondm"
 		type = BUTTON
-		pos = 120,270
-		size = 120x30
+		pos = 100,230
+		size = 100x28
 		text = "JSONDM"
 		command = "nt-skin-capture-jsondm \"[[skin_input.text as json-dm]]\""
 	elem "skin_label"
 		type = LABEL
-		pos = 240,270
-		size = 240x30
+		pos = 200,230
+		size = 120x28
 		text = "label-sentinel"
 		is-visible = true
+	elem "skin_sibling_lbl"
+		type = LABEL
+		pos = 240,80
+		size = 80x24
+		text = "sib-untouched"
+		is-visible = true
+	elem "skin_hidden_lbl"
+		type = LABEL
+		pos = 240,104
+		size = 80x24
+		text = "hidden-sentinel"
+		is-visible = false
+	elem "skin_box"
+		type = LABEL
+		pos = 15,25
+		size = 60x40
+		text = "box"
+		is-visible = true
+	elem "skin_out"
+		type = OUTPUT
+		pos = 320,0
+		size = 320x120
+		max-lines = 100
+	elem "skin_info"
+		type = INFO
+		pos = 320,120
+		size = 320x120
+		is-default = true
+		allow-html = true
+		on-tab = "nt-skin-on-tab raw=[[*]] esc=[[* as escaped]] prm=[[* as params]]"
+	elem "skin_bar"
+		type = BAR
+		pos = 0,260
+		size = 160x20
+		value = 25
+	elem "skin_chk"
+		type = BUTTON
+		pos = 160,260
+		size = 80x20
+		button-type = checkbox
+		is-checked = false
+		text = "Chk"
+	elem "skin_rad1"
+		type = BUTTON
+		pos = 240,260
+		size = 80x20
+		button-type = radio
+		group = "rgrp"
+		is-checked = true
+		text = "R1"
+	elem "skin_rad2"
+		type = BUTTON
+		pos = 320,260
+		size = 80x20
+		button-type = radio
+		group = "rgrp"
+		is-checked = false
+		text = "R2"
+	elem "skin_grid"
+		type = GRID
+		pos = 0,285
+		size = 160x90
+		cells = 2x2
+		show-lines = both
+	elem "skin_tab"
+		type = TAB
+		pos = 165,285
+		size = 200x90
+		tabs = "pane_a,pane_b"
+		current-tab = "pane_a"
+	elem "child_a"
+		type = CHILD
+		pos = 370,285
+		size = 130x90
+		left = "pane_dock"
+		right = ""
+		splitter = 50
+	elem "child_b"
+		type = CHILD
+		pos = 505,285
+		size = 130x90
+		left = ""
+		right = ""
+		splitter = 50
+
+window "pane_a"
+	elem "pane_a"
+		type = MAIN
+		is-pane = true
+		size = 180x70
+	elem "pane_a_lbl"
+		type = LABEL
+		pos = 0,0
+		size = 120x20
+		text = "pane-a"
+
+window "pane_b"
+	elem "pane_b"
+		type = MAIN
+		is-pane = true
+		size = 180x70
+	elem "pane_b_lbl"
+		type = LABEL
+		pos = 0,0
+		size = 120x20
+		text = "pane-b"
+
+window "pane_dock"
+	elem "pane_dock"
+		type = MAIN
+		is-pane = true
+		size = 120x70
+	elem "pane_dock_btn"
+		type = BUTTON
+		pos = 0,0
+		size = 100x24
+		text = "Ping"
+		command = "nt-skin-pane-ping"
+
+window "pane_tab_tpl"
+	elem "pane_tab_tpl"
+		type = MAIN
+		is-pane = true
+		size = 120x70
+	elem "pane_tab_lbl"
+		type = LABEL
+		pos = 0,0
+		size = 100x20
+		text = "tab-tpl"
+
+window "dup_win_case"
+	elem "dup_win_case"
+		type = MAIN
+		pos = 90,90
+		size = 200x120
+		title = "Dup Case"
+		is-visible = false
+	elem "case_one"
+		type = LABEL
+		pos = 0,0
+		size = 100x20
+		text = "case-lower-init"
+	elem "Case_One"
+		type = LABEL
+		pos = 0,30
+		size = 100x20
+		text = "case-upper-init"
+
+window "dup_win_a"
+	elem "dup_win_a"
+		type = MAIN
+		pos = 90,90
+		size = 200x120
+		title = "Dup A"
+		is-visible = false
+	elem "shared_lbl"
+		type = LABEL
+		pos = 0,0
+		size = 100x20
+		text = "dup-a-init"
+
+window "dup_win_b"
+	elem "dup_win_b"
+		type = MAIN
+		pos = 110,110
+		size = 200x120
+		title = "Dup B"
+		is-visible = false
+	elem "shared_lbl"
+		type = LABEL
+		pos = 0,0
+		size = 100x20
+		text = "dup-b-init"
 
 window "clone_src"
 	elem "clone_src"
 		type = MAIN
-		pos = 80,80
-		size = 240x160
+		pos = 60,60
+		size = 320x240
 		title = "Clone Source"
 		is-visible = false
 		can-resize = true
 		can-minimize = true
 		is-maximized = false
 		is-minimized = false
+	elem "clone_map"
+		type = MAP
+		pos = 0,0
+		size = 320x240
+		anchor1 = 0,0
+		anchor2 = 100,100
 	elem "clone_label"
 		type = LABEL
-		pos = 0,0
-		size = 240x30
+		pos = 10,10
+		size = 100x20
 		text = "clone-sentinel"
+		is-visible = true
+	elem "clone_input"
+		type = INPUT
+		pos = 10,40
+		size = 200x24
+		text = "clone-input-init"

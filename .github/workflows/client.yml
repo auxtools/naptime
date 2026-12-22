@@ -31,13 +31,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.full && '[0,1,2,3,4,5]' || '[0]') }}
+        part: ${{ fromJSON(inputs.full && '[0,1,2,3,4,5]' || '[0,1,2,3]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       PART: ${{ matrix.part }}
-      PARTS: ${{ inputs.full && 6 || 1 }}
-      CACHE_RANGE: ${{ inputs.full && format('full-{0}', matrix.part) || 'key' }}
+      PARTS: ${{ inputs.full && 6 || 4 }}
+      CACHE_RANGE: ${{ inputs.full && format('full-{0}', matrix.part) || format('key-{0}', matrix.part) }}
       NAPTIME_CLIENT_ARTIFACTS: ${{ github.workspace }}/results/client/artifacts
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -69,6 +69,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             wine wine32:i386 libgl1:i386 libglx-mesa0:i386 libgl1-mesa-dri:i386 \
+            libasound2t64:i386 libasound2-plugins:i386 \
             xvfb xauth xdotool imagemagick cabextract openssl ca-certificates
       - name: Prepare Wine DLL runtime
         shell: bash
@@ -166,7 +167,11 @@ jobs:
           if [[ -n "$CLIENT_SUITE" ]]; then
             args+=(--client-suite "$CLIENT_SUITE")
           fi
-          python3 -m ci.matrix "${args[@]}"
+          combine_status=0
+          python3 -m ci.matrix "${args[@]}" || combine_status=$?
+          if [[ "$combine_status" != 0 && "$combine_status" != 3 ]]; then
+            exit "$combine_status"
+          fi
       - name: Audit client traces
         shell: bash
         run: |
@@ -181,7 +186,11 @@ jobs:
           if [[ -n "$CLIENT_SUITE" ]]; then
             args+=(--client-suite "$CLIENT_SUITE")
           fi
-          python3 -m ci.audit "${args[@]}" "${logs[@]}"
+          audit_status=0
+          python3 -m ci.audit "${args[@]}" "${logs[@]}" || audit_status=$?
+          if [[ "$audit_status" != 0 && "$audit_status" != 3 ]]; then
+            exit "$audit_status"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

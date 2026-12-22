@@ -41,6 +41,32 @@ DIRECTX_CAB_MAP = {
 }
 
 CAPTURE_BRIDGE_SUITES = frozenset({"rendering"})
+INPUT_BRIDGE_SUITES = frozenset({"input"})
+D3DCOMPILER_SUITES = frozenset({"rendering", "input", "interactive"})
+ALSA_NULL_SUITES = frozenset({"sound"})
+BROWSER_SUITES = frozenset({"browser"})
+
+DEFAULT_SUITE_RUN_TIMEOUTS = {
+    "skin": 420,
+    "rendering": 300,
+    "browser": 300,
+    "input": 300,
+    "session": 240,
+    "sound": 180,
+    "session_wave2": 240,
+    "sound_wave2": 180,
+}
+DEFAULT_RUN_TIMEOUT = 180
+
+ALSA_NULL_ASOUNDRC = (
+    "pcm.!default {\n"
+    "    type plug\n"
+    '    slave.pcm "null"\n'
+    "}\n"
+    "ctl.!default {\n"
+    "    type null\n"
+    "}\n"
+)
 
 CACHEDIR_TAG_CONTENT = (
     "Signature: 8a477f597d28d172789f06886806bc55\n"
@@ -51,6 +77,10 @@ HUB_NOISE_RE = re.compile(
     r"^The BYOND hub reports that port [0-9]+ is not reachable\.$"
 )
 DIAGNOSTIC_RE = re.compile(r"^(?:BUG:|runtime error:)", re.M)
+POST_DONE_TEARDOWN_ALLOWLIST = (
+    re.compile(r"^BUG: Sequence number\s+[0-9A-Fa-f]+ expected but\s+[0-9A-Fa-f]+ received$"),
+    re.compile(r"^BUG: Finished erasure with refcount=\d+ \(ref=\d+:\d+\) DM \(:\d+\)$"),
+)
 HEADER_RE = re.compile(
     r"^naptime  DM (\d+\.\d+)  DD (\d+\.\d+)  (MS Windows|UNIX)$"
 )
@@ -67,6 +97,14 @@ STATUS_ROW_RE = re.compile(
     r"^(PASS|FAIL|ERROR|XFAIL|XPASS|SKIP|UNSUPPORTED|UNAVAILABLE) (\S+)(?:  (.*))?$"
 )
 CHECK_ROW_RE = re.compile(r"^CHECK (\S+) (.+:\d+) (PASS|FAIL|ERROR)$")
+MANUAL_ROW_RE = re.compile(
+    r"^MANUAL (Pass|Fail|Skip|Interrupted) (\S+)(?:  (.*))?$"
+)
+MANUAL_SUMMARY_RE = re.compile(
+    r"^MANUAL_SUMMARY pass=(\d+) fail=(\d+) skip=(\d+) interrupted=(\d+) total=(\d+)$"
+)
+MANUAL_RESTORE_FAIL_RE = re.compile(r"^MANUAL_RESTORE_FAILED\b|^ERROR operator_restore\b")
+INTERACTIVE_REG_RE = re.compile(r'^\s*test\(\s*"([^"]+)"\s*,')
 RESULT_RE = re.compile(r"^RESULT (PASS|FAIL|ERROR|NEUTRAL)$")
 PORT_COLLISION_RE = re.compile(
     r"Unable to open port|Address already in use|Could not bind|port .* in use",
@@ -106,15 +144,33 @@ def parse_args(argv=None):
         help="List cases without starting Dream Seeker",
     )
     parser.add_argument(
+        "--interactive",
+        action="store_true",
+        default=False,
+        help="Run in operator-visible interactive trial mode (also implied by --suite interactive)",
+    )
+    parser.add_argument(
         "--capture-bridge",
         action="store_true",
         default=False,
         help="Launch client/capture_bridge.py alongside the suite (auto-enabled for rendering)",
     )
+    parser.add_argument(
+        "--input-bridge",
+        action="store_true",
+        default=False,
+        help="Launch client/input_bridge.py alongside the suite (auto-enabled for input)",
+    )
+    parser.add_argument(
+        "--alsa-null",
+        action="store_true",
+        default=False,
+        help="Configure per-run ALSA null PCM via XDG_CONFIG_HOME (auto-enabled for sound)",
+    )
     parser.add_argument("--compile-timeout", type=int, default=60)
     parser.add_argument("--startup-timeout", type=int, default=30)
-    parser.add_argument("--run-timeout", type=int, default=None)
-    parser.add_argument("--client-timeout", type=int, default=45)
+    parser.add_argument("--run-timeout", "--timeout", dest="run_timeout", type=int, default=None)
+    parser.add_argument("--client-timeout", type=int, default=None)
     parser.add_argument("--artifacts-dir", type=Path, default=None)
     parser.add_argument(
         "--save-artifacts",
@@ -124,12 +180,33 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def is_interactive_mode(args):
+    return bool(args.interactive or args.suite == "interactive")
+
+
 def effective_run_timeout(args):
     if args.run_timeout is not None:
         return args.run_timeout
-    if args.suite in CAPTURE_BRIDGE_SUITES or args.capture_bridge:
-        return 180
-    return 90
+    if is_interactive_mode(args):
+        return 3600
+    if args.suite in DEFAULT_SUITE_RUN_TIMEOUTS:
+        return DEFAULT_SUITE_RUN_TIMEOUTS[args.suite]
+    if (
+        args.suite in CAPTURE_BRIDGE_SUITES
+        or args.capture_bridge
+        or args.suite in INPUT_BRIDGE_SUITES
+        or args.input_bridge
+    ):
+        return 300
+    return DEFAULT_RUN_TIMEOUT
+
+
+def effective_client_timeout(args):
+    if args.client_timeout is not None:
+        return args.client_timeout
+    if is_interactive_mode(args):
+        return 120
+    return 45
 
 
 def ensure_cachedir_tag(directory):
@@ -181,6 +258,22 @@ def resolve_scratch_base(repo_root):
     return None
 
 
+def resolve_fixture_rev(repo_root):
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_root,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        if out:
+            return out
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "working-tree"
+
+
 def find_wine():
     wine = shutil.which("wine")
     if not wine:
@@ -214,7 +307,9 @@ def allocate_ephemeral_port():
         return sock.getsockname()[1]
 
 
-def should_use_existing_display():
+def should_use_existing_display(interactive=False):
+    if interactive:
+        return bool(os.environ.get("DISPLAY"))
     flag = os.environ.get("NAPTIME_CLIENT_USE_EXISTING_DISPLAY")
     if flag == "0":
         return False
@@ -229,7 +324,272 @@ def should_use_existing_display():
     return False
 
 
-def base_wine_env(prefix, display=None, dll_overrides=None, clear_xauthority=False):
+def validate_interactive_environment():
+    """Enforce Milestone 6 safety guards: never run manual trials in unattended CI."""
+    if os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("CI") == "true":
+        raise RuntimeError("Interactive manual trials cannot run in unattended CI.")
+    if not os.environ.get("DISPLAY"):
+        raise RuntimeError("Interactive mode requires an operator-visible DISPLAY.")
+
+
+def prepare_alsa_null_xdg(tmp_path):
+    """Create a per-run XDG_CONFIG_HOME/alsa/asoundrc routing default PCM to ALSA null."""
+    xdg_dir = tmp_path / "xdg"
+    alsa_dir = xdg_dir / "alsa"
+    alsa_dir.mkdir(parents=True, exist_ok=True)
+    (alsa_dir / "asoundrc").write_text(ALSA_NULL_ASOUNDRC, encoding="utf-8")
+    return xdg_dir
+
+
+def _to_wine_z_path(posix_path):
+    resolved = str(Path(posix_path).resolve())
+    return "Z:" + resolved.replace("/", "\\")
+
+
+def _has_valid_webview2_exe(directory):
+    exe = Path(directory) / "msedgewebview2.exe"
+    try:
+        return exe.is_file() and exe.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _find_edge_webview_app_dir(base_app_dir):
+    """Return the highest version directory containing a valid msedgewebview2.exe."""
+    base = Path(base_app_dir)
+    if not base.is_dir():
+        return None
+    if _has_valid_webview2_exe(base):
+        return base
+    version_dirs = []
+    try:
+        for entry in base.iterdir():
+            if not entry.is_dir():
+                continue
+            if _has_valid_webview2_exe(entry):
+                parts = tuple(int(p) for p in entry.name.split(".") if p.isdigit())
+                version_dirs.append((parts, entry))
+    except OSError:
+        return None
+    if not version_dirs:
+        return None
+    version_dirs.sort(key=lambda item: item[0])
+    return version_dirs[-1][1]
+
+
+def discover_webview2_state(prefix):
+    """Locate a verified WebView2 runtime directory; reject invalid explicit configuration.
+
+    Returns (Path_or_None, state) where state is 'present', 'absent', or 'disabled'.
+    """
+    if os.environ.get("NAPTIME_BROWSER_DISABLE_WEBVIEW2") == "1":
+        return None, "disabled"
+    env_dir = os.environ.get("NAPTIME_WEBVIEW2_DIR")
+    if env_dir is None:
+        env_dir = os.environ.get("NAPTIME_WINE_WEBVIEW2_DIR")
+    if env_dir is not None:
+        cleaned = env_dir.strip()
+        if not cleaned or cleaned.lower() in ("0", "none", "false"):
+            return None, "disabled"
+        candidate = Path(cleaned)
+        if not candidate.is_dir():
+            raise RuntimeError(f"Configured WebView2 directory does not exist: {candidate}")
+        nested = _find_edge_webview_app_dir(candidate)
+        if nested is None:
+            raise RuntimeError(
+                f"Configured WebView2 directory contains no valid msedgewebview2.exe: {candidate}"
+            )
+        return nested, "present"
+
+    candidates = [
+        prefix / "drive_c/Program Files/Microsoft/EdgeWebView/Application",
+        prefix / "drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application",
+    ]
+    home = os.environ.get("HOME")
+    if home:
+        home_p = Path(home)
+        candidates.extend(
+            [
+                home_p
+                / ".local/share/wineprefixes/auxtools-dev-client/drive_c/Program Files/Microsoft/EdgeWebView/Application",
+                home_p
+                / ".local/share/wineprefixes/auxtools-dev-client/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application",
+            ]
+        )
+    for app_dir in candidates:
+        found = _find_edge_webview_app_dir(app_dir)
+        if found is not None:
+            return found, "present"
+    return None, "absent"
+
+
+def discover_webview2_dir(prefix):
+    """Return verified WebView2 directory Path, or None when absent/disabled."""
+    found, _state = discover_webview2_state(prefix)
+    return found
+
+
+def _dir_has_wine_gecko(path):
+    """Return True only when path contains a non-empty PE xul.dll binary."""
+    p = Path(path)
+    if not p.is_dir():
+        return False
+    try:
+        for entry in p.rglob("*"):
+            if entry.name.lower() == "xul.dll" and entry.is_file():
+                try:
+                    if entry.stat().st_size > 0:
+                        with open(entry, "rb") as fh:
+                            if fh.read(2) == b"MZ":
+                                return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
+GECKO_SECTION_RE = re.compile(
+    r"^\[Software\\\\Wine\\\\MSHTML(?:\\\\[^\]]*)?\](?:\s+\d+)?\s*$",
+    re.I,
+)
+GECKO_VER_RE = re.compile(r'^"GeckoVer"\s*=\s*"([^"]+)"\s*$')
+
+
+def _prefix_gecko_registration_state(prefix):
+    """Inspect system.reg for structured Wine MSHTML GeckoVer registration.
+
+    Returns 'registered', 'unregistered', or 'unknown' (when system.reg is missing/unreadable).
+    Never infers registration from stray substrings outside [Software\\\\Wine\\\\MSHTML].
+    """
+    reg_path = Path(prefix) / "system.reg"
+    if not reg_path.is_file():
+        return "unknown"
+    try:
+        lines = reg_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "unknown"
+    in_mshtml_section = False
+    for raw_line in lines:
+        line = raw_line.strip()
+        if line.startswith("[") and "]" in line:
+            in_mshtml_section = bool(GECKO_SECTION_RE.match(line))
+            continue
+        if in_mshtml_section:
+            m = GECKO_VER_RE.match(line)
+            if m and m.group(1).strip():
+                return "registered"
+    return "unregistered"
+
+
+def detect_browser_runtime(prefix, wine_path=None):
+    """Inspect disposable Wine prefix and host Wine share dirs for Gecko/WebView2 runtimes."""
+    mshtml_disabled = os.environ.get("NAPTIME_BROWSER_DISABLE_MSHTML") == "1"
+    gecko_candidates = []
+    env_gecko = os.environ.get("NAPTIME_WINE_GECKO_DIR")
+    if env_gecko is not None:
+        cleaned_gecko = env_gecko.strip()
+        if cleaned_gecko and cleaned_gecko.lower() not in ("0", "none", "false"):
+            gecko_path = Path(cleaned_gecko)
+            if not _dir_has_wine_gecko(gecko_path):
+                raise RuntimeError(
+                    f"Configured Wine Gecko directory has no valid Gecko runtime: {gecko_path}"
+                )
+            gecko_candidates.append(gecko_path)
+    gecko_candidates.append(prefix / "drive_c/windows/system32/gecko")
+    if wine_path:
+        wine_bin = Path(wine_path).resolve().parent
+        gecko_candidates.append(wine_bin.parent / "share/wine/gecko")
+    gecko_candidates.append(Path("/usr/share/wine/gecko"))
+
+    gecko_files_present = any(_dir_has_wine_gecko(p) for p in gecko_candidates)
+    reg_state = _prefix_gecko_registration_state(prefix)
+    gecko_registered = reg_state == "registered"
+
+    if mshtml_disabled:
+        gecko_state = "disabled"
+        gecko_present = False
+    elif reg_state == "unknown":
+        gecko_state = "unknown"
+        gecko_present = False
+    elif reg_state == "registered":
+        if gecko_files_present:
+            gecko_state = "present"
+            gecko_present = True
+        else:
+            gecko_state = "unknown"
+            gecko_present = False
+    else:
+        # reg_state == "unregistered" (system.reg read and contains no MSHTML GeckoVer)
+        gecko_state = "unknown" if gecko_files_present else "absent"
+        gecko_present = False
+
+    webview2_dir, webview2_state = discover_webview2_state(prefix)
+
+    return {
+        "gecko_files_present": gecko_files_present,
+        "gecko_registered": gecko_registered,
+        "gecko_registration_state": reg_state,
+        "gecko_state": gecko_state,
+        "gecko_present": gecko_present,
+        "webview2_state": webview2_state,
+        "webview2_present": webview2_state == "present",
+        "webview2_dir": webview2_dir,
+    }
+
+
+def needs_d3dcompiler(suite, use_capture_bridge=False, use_input_bridge=False, interactive=False):
+    """Return True when the suite exercises BYOND HLSL filters requiring native d3dcompiler_43."""
+    return bool(
+        use_capture_bridge
+        or use_input_bridge
+        or interactive
+        or suite in D3DCOMPILER_SUITES
+    )
+
+
+def resolve_wine_dll_overrides(
+    suite,
+    browser_runtime=None,
+    use_capture_bridge=False,
+    use_input_bridge=False,
+    interactive=False,
+    list_only=False,
+):
+    """Resolve runtime WINEDLLOVERRIDES while keeping prefix init overrides non-interactive."""
+    explicit = os.environ.get("NAPTIME_WINE_DLL_OVERRIDES")
+    if explicit is not None:
+        mshtml_disabled = bool(re.search(r"(?:^|;)mshtml=d(?:$|;)", explicit))
+        return explicit, not mshtml_disabled
+
+    if (not list_only) and needs_d3dcompiler(
+        suite,
+        use_capture_bridge=use_capture_bridge,
+        use_input_bridge=use_input_bridge,
+        interactive=interactive,
+    ):
+        base = "mscoree=d;d3dx9_43=n,b;d3dcompiler_43=n,b;mfc140u=n,b;msvcp140=n,b;vcruntime140=n,b"
+    else:
+        base = "mscoree=d;d3dx9_43=n,b;mfc140u=n,b;msvcp140=n,b;vcruntime140=n,b"
+
+    if suite in BROWSER_SUITES:
+        disable_requested = os.environ.get("NAPTIME_BROWSER_DISABLE_MSHTML") == "1"
+        gecko_present = bool((browser_runtime or {}).get("gecko_present"))
+        if gecko_present and not disable_requested:
+            return base, True
+        return f"mshtml=d;{base}", False
+
+    return f"mshtml=d;{base}", False
+
+
+def base_wine_env(
+    prefix,
+    display=None,
+    dll_overrides=None,
+    clear_xauthority=False,
+    xdg_config_home=None,
+    webview2_dir=None,
+):
     env = dict(os.environ)
     env["WINEPREFIX"] = str(prefix)
     env["WINEARCH"] = "win32"
@@ -242,19 +602,24 @@ def base_wine_env(prefix, display=None, dll_overrides=None, clear_xauthority=Fal
         env["DISPLAY"] = display
     if clear_xauthority:
         env.pop("XAUTHORITY", None)
+    if xdg_config_home is not None:
+        env["XDG_CONFIG_HOME"] = str(xdg_config_home)
+    if webview2_dir is not None:
+        env["WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"] = _to_wine_z_path(webview2_dir)
+        explicit_wv2_args = os.environ.get("NAPTIME_WEBVIEW2_ARGS")
+        if explicit_wv2_args is not None:
+            if explicit_wv2_args.strip():
+                env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = explicit_wv2_args
+            else:
+                env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
+        elif os.environ.get("NAPTIME_WEBVIEW2_TRUSTED_LOCAL") == "1":
+            env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--no-sandbox --disable-gpu"
+        else:
+            env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
+    else:
+        env.pop("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", None)
+        env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
     return env
-
-
-def resolve_wine_dll_overrides(use_capture_bridge=False):
-    explicit = os.environ.get("NAPTIME_WINE_DLL_OVERRIDES")
-    if explicit is not None:
-        return explicit
-    if use_capture_bridge:
-        return (
-            "mscoree=d;mshtml=d;d3dx9_43=n,b;d3dcompiler_43=n,b;"
-            "mfc140u=n,b;msvcp140=n,b;vcruntime140=n,b"
-        )
-    return "mscoree=d;mshtml=d;d3dx9_43=n,b;mfc140u=n,b;msvcp140=n,b;vcruntime140=n,b"
 
 
 def dll_search_dirs(original_wineprefix):
@@ -451,7 +816,6 @@ def stage_runtime_dlls(
                 found = _extract_directx_cab_dll(bin_dir, dll, dx_tmp_path)
 
             if found is not None:
-                # Always prefer supplied x86 runtime over any pre-existing Wine stub in system32.
                 existing = find_case_insensitive(system32, dll)
                 target = system32 / dll
                 if existing is not None and existing != target:
@@ -464,8 +828,6 @@ def stage_runtime_dlls(
                 staged[dll] = str(found)
                 continue
 
-            # Only accept an existing file in system32 when reusing a verified template prefix
-            # (and not when an explicit NAPTIME_WINE_DLL_DIR failed to supply the file).
             existing = find_case_insensitive(system32, dll)
             if (
                 using_template
@@ -496,6 +858,7 @@ def prepare_wine_prefix(
     need_client_dlls,
     display=None,
     clear_xauthority=False,
+    xdg_config_home=None,
     wineboot_log_path=None,
     extra_dlls=(),
     bin_dir=None,
@@ -514,6 +877,7 @@ def prepare_wine_prefix(
             display=display,
             dll_overrides="mscoree=d;mshtml=d",
             clear_xauthority=clear_xauthority,
+            xdg_config_home=xdg_config_home,
         )
         wineboot = shutil.which("wineboot")
         cmd = [wineboot, "--init"] if wineboot else [wine_path, "wineboot", "--init"]
@@ -618,6 +982,36 @@ def terminate_process(proc, grace=5):
             pass
 
 
+def _launch_bridge_process(label, cmd, cwd, display, clear_xauthority, log_path):
+    env = dict(os.environ)
+    if display:
+        env["DISPLAY"] = display
+    if clear_xauthority:
+        env.pop("XAUTHORITY", None)
+    log_file = open(log_path, "wb")
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+        time.sleep(0.1)
+        if proc.poll() is not None:
+            log_file.flush()
+            detail = Path(log_path).read_text(encoding="utf-8", errors="replace")
+            raise RuntimeError(
+                f"{label} exited during startup (code {proc.returncode}):\n{detail}"
+            )
+        return proc, log_file
+    except BaseException:
+        terminate_process(proc)
+        log_file.close()
+        raise
+
+
 def start_capture_bridge(
     suite_dir,
     screenshots_dir,
@@ -635,11 +1029,6 @@ def start_capture_bridge(
     if stop_file.exists():
         stop_file.unlink()
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ)
-    if display:
-        env["DISPLAY"] = display
-    if clear_xauthority:
-        env.pop("XAUTHORITY", None)
     cmd = [
         sys.executable,
         str(bridge_script),
@@ -654,28 +1043,165 @@ def start_capture_bridge(
         "--prefix-dir",
         str(prefix),
     ]
-    log_file = open(log_path, "wb")
-    proc = None
+    return _launch_bridge_process(
+        "capture_bridge.py", cmd, suite_dir, display, clear_xauthority, log_path
+    )
+
+
+def start_input_bridge(
+    suite_dir,
+    artifact_dir,
+    stop_file,
+    display,
+    clear_xauthority,
+    log_path,
+):
+    """Launch client/input_bridge.py (or input_driver.py fallback) on the private display."""
+    bridge_script = suite_dir / "input_bridge.py"
+    if not bridge_script.is_file():
+        fallback = suite_dir / "input_driver.py"
+        if fallback.is_file():
+            bridge_script = fallback
+        else:
+            raise RuntimeError(f"Missing input bridge helper: {bridge_script}")
+    if stop_file.exists():
+        stop_file.unlink()
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        str(bridge_script),
+        "--world-dir",
+        str(suite_dir),
+        "--artifact-dir",
+        str(artifact_dir),
+        "--stop-file",
+        str(stop_file),
+        "--display",
+        str(display or ""),
+    ]
+    return _launch_bridge_process(
+        bridge_script.name, cmd, suite_dir, display, clear_xauthority, log_path
+    )
+
+
+def _parse_bridge_kv_with_exact_end(raw_text):
+    """Parse key=value bridge record requiring exact final END=1 line."""
+    lines = [line.strip() for line in raw_text.replace("\r\n", "\n").splitlines() if line.strip()]
+    if not lines or lines[-1] != "END=1":
+        return None
+    kv = {}
+    for line in lines[:-1]:
+        if "=" not in line:
+            return None
+        key, val = line.split("=", 1)
+        if key == "END":
+            return None
+        kv[key.strip()] = val.strip()
+    return kv
+
+
+def _next_input_bridge_seq(suite_dir):
+    max_seq = 900000
+    if suite_dir is not None and Path(suite_dir).is_dir():
+        for pat in ("input-req-*.txt", "input-ack-*.txt"):
+            for p in Path(suite_dir).glob(pat):
+                stem = p.stem
+                suffix = stem.rsplit("-", 1)[-1]
+                if suffix.isdigit():
+                    max_seq = max(max_seq, int(suffix))
+    return max_seq + 1
+
+
+def stop_input_bridge_process(proc, suite_dir, stop_file, log_file, grace=3):
+    """Request an explicit acknowledged release_all() stop from input_bridge.py."""
+    err = ""
     try:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=suite_dir,
-            env=env,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-        )
-        time.sleep(0.1)
+        if proc is None:
+            return ""
         if proc.poll() is not None:
-            log_file.flush()
-            detail = Path(log_path).read_text(encoding="utf-8", errors="replace")
-            raise RuntimeError(
-                f"capture_bridge.py exited during startup (code {proc.returncode}):\n{detail}"
+            return (
+                f"input_bridge.py exited early (code {proc.returncode}) "
+                "before shutdown release acknowledgement"
             )
-        return proc, log_file
-    except BaseException:
-        terminate_process(proc)
-        log_file.close()
-        raise
+        if suite_dir is None or not Path(suite_dir).is_dir():
+            if stop_file is not None:
+                try:
+                    stop_file.write_text("stop\n", encoding="ascii")
+                except OSError:
+                    pass
+            terminate_process(proc, grace=grace)
+            return "input_bridge.py shutdown missing world directory for release acknowledgement"
+
+        world_dir = Path(suite_dir)
+        seq = str(_next_input_bridge_seq(world_dir))
+        req_path = world_dir / f"input-req-{seq}.txt"
+        ack_path = world_dir / f"input-ack-{seq}.txt"
+        if ack_path.exists():
+            try:
+                ack_path.unlink()
+            except OSError:
+                pass
+        req_body = f"seq={seq}\ngen=shutdown\naction=stop\nEND=1\n"
+        tmp_req = req_path.with_suffix(".tmp")
+        tmp_req.write_text(req_body, encoding="utf-8")
+        os.replace(tmp_req, req_path)
+
+        deadline = time.monotonic() + grace
+        ack = None
+        while time.monotonic() < deadline:
+            if ack_path.is_file():
+                try:
+                    raw = ack_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    raw = ""
+                parsed = _parse_bridge_kv_with_exact_end(raw)
+                if parsed is not None:
+                    ack = parsed
+                    break
+            if proc.poll() is not None:
+                if ack_path.is_file():
+                    try:
+                        ack = _parse_bridge_kv_with_exact_end(
+                            ack_path.read_text(encoding="utf-8", errors="replace")
+                        )
+                    except OSError:
+                        ack = None
+                break
+            time.sleep(0.02)
+
+        if ack is None:
+            err = "input_bridge.py did not acknowledge shutdown release"
+        elif (
+            ack.get("seq") != seq
+            or ack.get("gen") != "shutdown"
+            or ack.get("action") != "stop"
+        ):
+            err = f"input_bridge.py returned mismatched shutdown acknowledgement: {ack}"
+        elif ack.get("status") != "ok":
+            detail = ack.get("detail") or "release_failed"
+            err = f"input_bridge.py failed to release inputs during shutdown: {detail}"
+
+        if proc.poll() is None:
+            if stop_file is not None and err:
+                try:
+                    stop_file.write_text("stop\n", encoding="ascii")
+                except OSError:
+                    pass
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                terminate_process(proc, grace=grace)
+                if not err:
+                    err = "input_bridge.py required forced teardown during shutdown"
+        if not err and proc.returncode not in (0, None):
+            err = f"input_bridge.py exited with code {proc.returncode} during shutdown"
+        return err
+    finally:
+        if log_file is not None:
+            try:
+                log_file.close()
+            except OSError:
+                pass
 
 
 def stop_bridge_process(proc, stop_file, log_file, grace=3, label="bridge"):
@@ -735,11 +1261,15 @@ def wait_wineserver(wineserver_path, env, timeout=15):
         pass
 
 
-def _select_x11_target_window(env, title_hint=None):
-    """Select the visible Dream Seeker X11 window (preferring title_hint or largest visible)."""
+def _select_x11_target_window(env, title_hint=None, allow_generic_fallback=True):
+    """Select a visible Dream Seeker X11 window.
+
+    When allow_generic_fallback is False (operator desktop), requires an exact unique
+    window title match on title_hint and never falls back to broad titles or root.
+    """
     xdotool = shutil.which("xdotool")
     if not xdotool:
-        return "root"
+        return "root" if allow_generic_fallback else None
 
     def _search(pattern):
         try:
@@ -778,7 +1308,21 @@ def _select_x11_target_window(env, title_hint=None):
         except (OSError, ValueError, subprocess.SubprocessError):
             return 0
 
-    for pattern in ([title_hint] if title_hint else []) + ["Naptime", "BYOND", "."]:
+    if not allow_generic_fallback:
+        if not title_hint:
+            return None
+        exact_pattern = f"^{re.escape(title_hint)}$"
+        wins = _search(exact_pattern)
+        if len(wins) != 1:
+            return None
+        return wins[0] if _area(wins[0]) >= 64 * 64 else None
+
+    patterns = ([f"^{re.escape(title_hint)}$", title_hint] if title_hint else []) + [
+        "Naptime",
+        "BYOND",
+        ".",
+    ]
+    for pattern in patterns:
         wins = _search(pattern)
         if not wins:
             continue
@@ -788,15 +1332,27 @@ def _select_x11_target_window(env, title_hint=None):
     return "root"
 
 
-def capture_x11_window(display, output_png, clear_xauthority=False, title_hint=None):
-    """Attempt a bounded X11 window (or root fallback) capture before teardown."""
+def capture_x11_window(
+    display,
+    output_png,
+    clear_xauthority=False,
+    title_hint=None,
+    allow_generic_fallback=True,
+):
+    """Attempt a bounded X11 window capture before teardown."""
     import_bin = shutil.which("import")
     if not import_bin or not display:
         return False
     env = dict(os.environ, DISPLAY=display)
     if clear_xauthority:
         env.pop("XAUTHORITY", None)
-    target = _select_x11_target_window(env, title_hint=title_hint)
+    target = _select_x11_target_window(
+        env,
+        title_hint=title_hint,
+        allow_generic_fallback=allow_generic_fallback,
+    )
+    if target is None:
+        return False
     try:
         res = subprocess.run(
             [import_bin, "-window", target, str(output_png)],
@@ -808,7 +1364,7 @@ def capture_x11_window(display, output_png, clear_xauthority=False, title_hint=N
         )
         if res.returncode == 0 and output_png.is_file() and output_png.stat().st_size > 0:
             return True
-        if target != "root":
+        if allow_generic_fallback and target != "root":
             res = subprocess.run(
                 [import_bin, "-window", "root", str(output_png)],
                 env=env,
@@ -902,14 +1458,31 @@ def parse_param_flag(params, name):
     return False
 
 
-def evaluate_output(output_text, expected_build, list_only=False, verbose=False, trace=False):
-    """Validate transcript structure, mode, identity, diagnostics, rows, summary, and verdict.
+def _is_allowed_post_done_teardown(line):
+    return any(pat.fullmatch(line) for pat in POST_DONE_TEARDOWN_ALLOWLIST)
 
-    Returns (exit_code, trimmed_transcript_or_None, error_message_if_malformed).
-    Valid RESULT ERROR transcripts return (2, trimmed, "") so callers emit them on stdout.
-    """
+
+def evaluate_output(
+    output_text,
+    expected_build,
+    list_only=False,
+    interactive=False,
+    verbose=False,
+    trace=False,
+):
+    """Validate transcript structure, mode, identity, diagnostics, rows, summary, and verdict."""
     normalized = normalize_output(output_text)
     lines = normalized.splitlines()
+
+    done_indices = [i for i, line in enumerate(lines) if line == "DONE"]
+    if len(done_indices) == 1:
+        done_idx = done_indices[0]
+        trailing_after_done = lines[done_idx + 1 :]
+        if trailing_after_done and all(
+            (not t.strip()) or _is_allowed_post_done_teardown(t)
+            for t in trailing_after_done
+        ):
+            lines = lines[: done_idx + 1]
 
     for line in lines:
         if DIAGNOSTIC_RE.match(line):
@@ -1010,9 +1583,9 @@ def evaluate_output(output_text, expected_build, list_only=False, verbose=False,
         elif trailing:
             return 2, trimmed, f"unexpected lines after summary: {trailing[0]}"
 
-        if verbose and checks_match is None:
+        if verbose and not interactive and checks_match is None:
             return 2, trimmed, "verbose run missing check totals line"
-        require_all_rows = bool(verbose or checks_match is not None)
+        require_all_rows = (not interactive) and bool(verbose or checks_match is not None)
 
         counts = dict(
             zip(
@@ -1022,6 +1595,19 @@ def evaluate_output(output_text, expected_build, list_only=False, verbose=False,
         )
         total = sum(counts.values())
         if total == 0:
+            if interactive and verdict == "NEUTRAL":
+                manual_grades, _manual_sum, manual_err = _parse_manual_transcript_rows(
+                    body_lines[:sum_idx]
+                )
+                if manual_err:
+                    return 2, trimmed, manual_err
+                if manual_grades:
+                    return (
+                        2,
+                        trimmed,
+                        f"zero-case summary contradicts {len(manual_grades)} MANUAL rows",
+                    )
+                return 3, trimmed, ""
             return 2, trimmed, "summary reports zero cases"
         if counts["ERROR"] > 0:
             expected_verdict = "ERROR"
@@ -1038,112 +1624,492 @@ def evaluate_output(output_text, expected_build, list_only=False, verbose=False,
                 f"verdict {verdict} does not match summary counts (expected {expected_verdict})",
             )
 
-        observed = {k: 0 for k in counts}
-        grouped_skips = {"UNSUPPORTED": 0, "UNAVAILABLE": 0}
-        case_status = {}
-        check_rows = []
-        check_counts = {"PASS": 0, "FAIL": 0, "ERROR": 0}
-        case_check_states = {}
-        for row in body_lines[:sum_idx]:
-            if row.startswith("CHECK "):
-                cm = CHECK_ROW_RE.fullmatch(row)
-                if not cm:
-                    return 2, trimmed, f"malformed CHECK row: {row}"
-                cid, _site, cstate = cm.groups()
-                if cid in case_status:
-                    return 2, trimmed, f"CHECK row appeared after result for {cid}"
-                check_rows.append((cid, cstate))
-                check_counts[cstate] += 1
-                case_check_states.setdefault(cid, set()).add(cstate)
-                continue
-            sm = STATUS_ROW_RE.fullmatch(row)
-            if not sm:
-                continue
-            status, token, _rest = sm.groups()
-            if status in grouped_skips and token.isdigit():
-                grouped_skips[status] += int(token)
-                continue
-            if token in case_status:
-                return 2, trimmed, f"duplicate result ID: {token}"
-            case_status[token] = status
-            observed[status] += 1
+        if interactive:
+            manual_grades, manual_summary, manual_err = _parse_manual_transcript_rows(
+                body_lines[:sum_idx]
+            )
+            if manual_err:
+                return 2, trimmed, manual_err
+            tx_pass = sum(1 for a, _, _ in manual_grades if a == "pass")
+            tx_fail = sum(1 for a, _, _ in manual_grades if a == "fail")
+            tx_skip = sum(1 for a, _, _ in manual_grades if a == "skip")
+            tx_int = sum(1 for a, _, _ in manual_grades if a == "interrupted")
+            if manual_summary is None:
+                return 2, trimmed, "interactive transcript missing MANUAL_SUMMARY line"
+            s_pass, s_fail, s_skip, s_int, _s_total = map(int, manual_summary.groups())
+            if (tx_pass, tx_fail, tx_skip, tx_int) != (s_pass, s_fail, s_skip, s_int):
+                return (
+                    2,
+                    trimmed,
+                    f"MANUAL rows ({tx_pass}P/{tx_fail}F/{tx_skip}S/{tx_int}I) do not match "
+                    f"MANUAL_SUMMARY ({s_pass}P/{s_fail}F/{s_skip}S/{s_int}I)",
+                )
+            if (
+                counts["PASS"] != tx_pass
+                or counts["FAIL"] != tx_fail
+                or counts["SKIP"] != tx_skip + tx_int
+                or counts["ERROR"] != 0
+                or counts["XFAIL"] != 0
+                or counts["XPASS"] != 0
+                or counts["UNSUPPORTED"] != 0
+                or counts["UNAVAILABLE"] != 0
+            ):
+                return (
+                    2,
+                    trimmed,
+                    f"MANUAL rows ({tx_pass}P/{tx_fail}F/{tx_skip + tx_int}S) do not match "
+                    f"summary counts ({counts['PASS']}P/{counts['FAIL']}F/{counts['SKIP']}S)",
+                )
+        else:
+            observed = {k: 0 for k in counts}
+            grouped_skips = {"UNSUPPORTED": 0, "UNAVAILABLE": 0}
+            case_status = {}
+            check_rows = []
+            check_counts = {"PASS": 0, "FAIL": 0, "ERROR": 0}
+            case_check_states = {}
+            for row in body_lines[:sum_idx]:
+                if row.startswith("CHECK "):
+                    cm = CHECK_ROW_RE.fullmatch(row)
+                    if not cm:
+                        return 2, trimmed, f"malformed CHECK row: {row}"
+                    cid, _site, cstate = cm.groups()
+                    if cid in case_status:
+                        return 2, trimmed, f"CHECK row appeared after result for {cid}"
+                    check_rows.append((cid, cstate))
+                    check_counts[cstate] += 1
+                    case_check_states.setdefault(cid, set()).add(cstate)
+                    continue
+                sm = STATUS_ROW_RE.fullmatch(row)
+                if not sm:
+                    continue
+                status, token, _rest = sm.groups()
+                if status in grouped_skips and token.isdigit():
+                    grouped_skips[status] += int(token)
+                    continue
+                if token in case_status:
+                    return 2, trimmed, f"duplicate result ID: {token}"
+                case_status[token] = status
+                observed[status] += 1
 
-        for status in ("FAIL", "ERROR", "XPASS", "SKIP"):
-            if observed[status] != counts[status]:
-                return (
-                    2,
-                    trimmed,
-                    f"observed {observed[status]} {status} rows but summary reports {counts[status]}",
-                )
-        for status, obs_n in observed.items():
-            if obs_n > counts[status]:
-                return (
-                    2,
-                    trimmed,
-                    f"observed {obs_n} {status} rows exceeding summary count {counts[status]}",
-                )
-        for status, grp_n in grouped_skips.items():
-            if grp_n > counts[status]:
-                return (
-                    2,
-                    trimmed,
-                    f"grouped {status} count {grp_n} exceeds summary count {counts[status]}",
-                )
-        if require_all_rows:
-            for status, expected_n in counts.items():
-                if observed[status] != expected_n:
+            for status in ("FAIL", "ERROR", "XPASS", "SKIP"):
+                if observed[status] != counts[status]:
                     return (
                         2,
                         trimmed,
-                        f"verbose transcript has {observed[status]} {status} rows but summary reports {expected_n}",
+                        f"observed {observed[status]} {status} rows but summary reports {counts[status]}",
                     )
-
-        executed_cases = counts["PASS"] + counts["FAIL"] + counts["XFAIL"] + counts["XPASS"]
-        if trace and executed_cases > 0 and not check_rows:
-            return 2, trimmed, "trace run missing CHECK rows"
-        if trace or check_rows:
-            if checks_match is not None:
-                total_checks, total_mismatches, total_exceptions = map(int, checks_match.groups())
-                if len(check_rows) != total_checks:
+            for status, obs_n in observed.items():
+                if obs_n > counts[status]:
                     return (
                         2,
                         trimmed,
-                        f"observed {len(check_rows)} CHECK rows but check totals report {total_checks}",
+                        f"observed {obs_n} {status} rows exceeding summary count {counts[status]}",
                     )
-                if check_counts["FAIL"] != total_mismatches:
+            for status, grp_n in grouped_skips.items():
+                if grp_n > counts[status]:
                     return (
                         2,
                         trimmed,
-                        f"observed {check_counts['FAIL']} failing CHECK rows but check totals report {total_mismatches} mismatches",
+                        f"grouped {status} count {grp_n} exceeds summary count {counts[status]}",
                     )
-                if check_counts["ERROR"] > total_exceptions:
-                    return (
-                        2,
-                        trimmed,
-                        f"observed {check_counts['ERROR']} error CHECK rows exceeding {total_exceptions} exceptions",
-                    )
-            for cid, states in case_check_states.items():
-                if "FAIL" in states or "ERROR" in states:
-                    st = case_status.get(cid)
-                    if st in ("PASS", "XPASS"):
+            if require_all_rows:
+                for status, expected_n in counts.items():
+                    if observed[status] != expected_n:
                         return (
                             2,
                             trimmed,
-                            f"case {cid} reported {st} despite failing CHECK",
+                            f"verbose transcript has {observed[status]} {status} rows but summary reports {expected_n}",
                         )
-                    if counts["FAIL"] == 0 and counts["ERROR"] == 0 and counts["XFAIL"] == 0:
+
+            executed_cases = counts["PASS"] + counts["FAIL"] + counts["XFAIL"] + counts["XPASS"]
+            if trace and executed_cases > 0 and not check_rows:
+                return 2, trimmed, "trace run missing CHECK rows"
+            if trace or check_rows:
+                if checks_match is not None:
+                    total_checks, total_mismatches, total_exceptions = map(int, checks_match.groups())
+                    if len(check_rows) != total_checks:
                         return (
                             2,
                             trimmed,
-                            f"failing CHECK for {cid} contradicts summary counts",
+                            f"observed {len(check_rows)} CHECK rows but check totals report {total_checks}",
                         )
-            if trace and require_all_rows:
-                for cid, st in case_status.items():
-                    if st in ("PASS", "FAIL", "XFAIL", "XPASS") and cid not in case_check_states:
-                        return 2, trimmed, f"trace run missing CHECK rows for {cid}"
+                    if check_counts["FAIL"] != total_mismatches:
+                        return (
+                            2,
+                            trimmed,
+                            f"observed {check_counts['FAIL']} failing CHECK rows but check totals report {total_mismatches} mismatches",
+                        )
+                    if check_counts["ERROR"] > total_exceptions:
+                        return (
+                            2,
+                            trimmed,
+                            f"observed {check_counts['ERROR']} error CHECK rows exceeding {total_exceptions} exceptions",
+                        )
+                for cid, states in case_check_states.items():
+                    if "FAIL" in states or "ERROR" in states:
+                        st = case_status.get(cid)
+                        if st in ("PASS", "XPASS"):
+                            return (
+                                2,
+                                trimmed,
+                                f"case {cid} reported {st} despite failing CHECK",
+                            )
+                        if counts["FAIL"] == 0 and counts["ERROR"] == 0 and counts["XFAIL"] == 0:
+                            return (
+                                2,
+                                trimmed,
+                                f"failing CHECK for {cid} contradicts summary counts",
+                            )
+                if trace and require_all_rows:
+                    for cid, st in case_status.items():
+                        if st in ("PASS", "FAIL", "XFAIL", "XPASS") and cid not in case_check_states:
+                            return 2, trimmed, f"trace run missing CHECK rows for {cid}"
 
     exit_map = {"PASS": 0, "FAIL": 1, "ERROR": 2, "NEUTRAL": 3}
     return exit_map[verdict], trimmed, ""
+
+
+class ManualOutcomesSyncer:
+    """Incrementally append completed JSONL records from DM scratch to NAPTIME_INTERACTIVE_LOG."""
+
+    def __init__(self, src_path, dest_path=None):
+        self.src_path = Path(src_path)
+        self.dest_path = Path(dest_path) if dest_path is not None else None
+        self._offset = 0
+
+    def flush(self, final=False):
+        if self.dest_path is None or not self.src_path.is_file():
+            return 0
+        try:
+            raw = self.src_path.read_bytes()
+        except OSError:
+            return 0
+        if len(raw) <= self._offset:
+            return 0
+        pending = raw[self._offset :]
+        if not final:
+            last_nl = pending.rfind(b"\n")
+            if last_nl < 0:
+                return 0
+            chunk = pending[: last_nl + 1]
+        else:
+            chunk = pending
+        if not chunk:
+            return 0
+        self.dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.dest_path, "ab") as fh:
+            fh.write(chunk)
+            if final and not chunk.endswith(b"\n"):
+                fh.write(b"\n")
+        self._offset += len(chunk)
+        return len(chunk)
+
+
+def sync_interactive_outcomes(suite_dir, dest_log_path):
+    """Copy append-only manual_outcomes.jsonl from DM scratch to NAPTIME_INTERACTIVE_LOG."""
+    src = suite_dir / "manual_outcomes.jsonl"
+    if not src.is_file() or src.stat().st_size == 0:
+        return None
+    if dest_log_path is None:
+        return src
+    syncer = ManualOutcomesSyncer(src, dest_log_path)
+    syncer.flush(final=True)
+    return Path(dest_log_path)
+
+
+def select_interactive_cases(repo_root, filter_prefix="", exact=False):
+    """Return ordered case IDs selected from client/interactive.dme for filter/exact."""
+    dme = Path(repo_root) / "client" / "interactive.dme"
+    if not dme.is_file():
+        return None
+    selected = []
+    seen = set()
+    prefix = f"{filter_prefix}/" if filter_prefix else ""
+    for line in dme.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = INTERACTIVE_REG_RE.match(line)
+        if not m:
+            continue
+        cid = m.group(1)
+        if cid in seen:
+            continue
+        seen.add(cid)
+        if not filter_prefix or cid == filter_prefix or (not exact and cid.startswith(prefix)):
+            selected.append(cid)
+    return selected
+
+
+def _parse_manual_transcript_rows(lines):
+    """Parse emitted MANUAL <Action> <case_id>  token=<tok> rows and MANUAL_SUMMARY."""
+    grades = []
+    seen_cases = set()
+    seen_tokens = set()
+    summary_match = None
+    for line in lines:
+        if line.startswith("MANUAL_SUMMARY"):
+            sm = MANUAL_SUMMARY_RE.fullmatch(line)
+            if not sm:
+                return [], None, f"malformed MANUAL_SUMMARY line: {line}"
+            if summary_match is not None:
+                return [], None, "multiple MANUAL_SUMMARY lines in interactive transcript"
+            summary_match = sm
+            continue
+        if line.startswith("MANUAL "):
+            mm = MANUAL_ROW_RE.fullmatch(line)
+            if not mm:
+                return [], summary_match, f"malformed MANUAL transcript row: {line}"
+            action = mm.group(1).lower()
+            case_id = mm.group(2)
+            rest = (mm.group(3) or "").strip()
+            first_seg = rest.split("  ", 1)[0].strip() if rest else ""
+            if not first_seg.startswith("token=") or not first_seg[6:].strip():
+                return [], summary_match, f"MANUAL transcript row missing token for {case_id}: {line}"
+            tok = first_seg[6:].strip()
+            if case_id in seen_cases:
+                return [], summary_match, f"duplicate MANUAL transcript row for {case_id}"
+            if tok in seen_tokens:
+                return [], summary_match, f"duplicate MANUAL transcript token {tok!r}"
+            seen_cases.add(case_id)
+            seen_tokens.add(tok)
+            grades.append((action, case_id, tok))
+    return grades, summary_match, ""
+
+
+def reconcile_interactive_outcomes(
+    outcomes_path,
+    output_text,
+    expected_run=None,
+    expected_build=None,
+    expected_environment="MS Windows",
+    expected_fixture_rev=None,
+    expected_cases=None,
+):
+    """Validate persisted outcomes.jsonl against selection, metadata, attempts, and verdict.
+
+    Returns (exit_code, error_message). Empty error_message means valid reconciliation.
+    """
+    normalized = normalize_output(output_text or "")
+    lines = normalized.splitlines()
+
+    header_build = None
+    header_env = None
+    for line in lines:
+        if MANUAL_RESTORE_FAIL_RE.match(line):
+            return 2, f"operator restoration failed after retry: {line}"
+        hm = HEADER_RE.fullmatch(line)
+        if hm:
+            header_build = hm.group(1)
+            header_env = hm.group(3)
+    transcript_grades, summary_match, tx_err = _parse_manual_transcript_rows(lines)
+    if tx_err:
+        return 2, tx_err
+    verdict_match = None
+    for line in reversed(lines):
+        vm = RESULT_RE.fullmatch(line)
+        if vm:
+            verdict_match = vm
+            break
+    transcript_verdict = verdict_match.group(1) if verdict_match else None
+
+    want_build = expected_build or header_build
+    want_env = expected_environment or header_env
+    expected_set = set(expected_cases) if expected_cases is not None else None
+
+    file_path = Path(outcomes_path) if outcomes_path is not None else None
+    if file_path is None or not file_path.is_file():
+        return 2, "missing manual_outcomes.jsonl for interactive run"
+
+    raw_lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    required_keys = (
+        "run",
+        "build",
+        "environment",
+        "case_id",
+        "trial_token",
+        "attempt",
+        "action",
+        "fixture_rev",
+    )
+    records = []
+    for lineno, line in enumerate(raw_lines, 1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            rec = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            return 2, f"malformed JSON in manual outcomes at line {lineno}: {exc}"
+        if not isinstance(rec, dict):
+            return 2, f"malformed manual outcome record at line {lineno}"
+        missing_keys = [
+            k
+            for k in required_keys
+            if k not in rec
+            or rec[k] is None
+            or (isinstance(rec[k], str) and not rec[k].strip())
+        ]
+        if missing_keys:
+            return 2, f"missing manual outcome fields {missing_keys} at line {lineno}"
+        if not isinstance(rec["fixture_rev"], str) or not rec["fixture_rev"].strip():
+            return 2, f"invalid fixture_rev {rec['fixture_rev']!r} at line {lineno}"
+        attempt = rec["attempt"]
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+            return 2, f"invalid manual attempt {attempt!r} at line {lineno}"
+        records.append(rec)
+
+    if not records:
+        return 2, "manual_outcomes.jsonl contains no records"
+
+    seen_tokens = set()
+    case_state = {}
+    terminal_records = []
+    ever_failed = set()
+    interruptions = 0
+    run_id = None
+    seen_build = None
+    seen_env = None
+    seen_rev = None
+    for rec in records:
+        cur_run = str(rec["run"])
+        if expected_run and cur_run != expected_run:
+            return 2, f"manual run ID {cur_run!r} does not match expected {expected_run!r}"
+        if run_id is None:
+            run_id = cur_run
+        elif cur_run != run_id:
+            return 2, f"mismatched manual run ID {cur_run!r} (expected {run_id!r})"
+
+        cur_build = str(rec["build"]).strip()
+        if want_build and cur_build != want_build:
+            return 2, f"manual outcome build {cur_build!r} does not match expected {want_build!r}"
+        if seen_build is None:
+            seen_build = cur_build
+        elif cur_build != seen_build:
+            return 2, f"mismatched manual build {cur_build!r} (expected {seen_build!r})"
+
+        cur_env = str(rec["environment"]).strip()
+        if want_env and cur_env != want_env:
+            return 2, f"manual outcome environment {cur_env!r} does not match expected {want_env!r}"
+        if seen_env is None:
+            seen_env = cur_env
+        elif cur_env != seen_env:
+            return 2, f"mismatched manual environment {cur_env!r} (expected {seen_env!r})"
+
+        cur_rev = str(rec["fixture_rev"]).strip()
+        if expected_fixture_rev and cur_rev != expected_fixture_rev:
+            return (
+                2,
+                f"manual outcome fixture_rev {cur_rev!r} does not match expected {expected_fixture_rev!r}",
+            )
+        if seen_rev is None:
+            seen_rev = cur_rev
+        elif cur_rev != seen_rev:
+            return 2, f"mismatched manual fixture_rev {cur_rev!r} (expected {seen_rev!r})"
+
+        cid = str(rec["case_id"])
+        if expected_set is not None and cid not in expected_set:
+            return 2, f"unregistered or unselected manual case {cid!r}"
+
+        tok = str(rec["trial_token"])
+        attempt = rec["attempt"]
+        action = str(rec["action"]).lower()
+        if action not in ("pass", "fail", "skip", "replay", "interrupted", "interrupt"):
+            return 2, f"unknown manual action {rec['action']!r} for {cid}"
+        if tok in seen_tokens:
+            return 2, f"duplicate manual token {tok!r} for {cid}"
+        seen_tokens.add(tok)
+
+        info = case_state.setdefault(cid, {"last_attempt": 0, "final": None})
+        if attempt != info["last_attempt"] + 1:
+            return (
+                2,
+                f"non-consecutive attempt {attempt} after {info['last_attempt']} for {cid}",
+            )
+        if action == "replay":
+            if info["final"] is not None:
+                return 2, f"illegal Replay after terminal {info['final']!r} for {cid}"
+            info["last_attempt"] = attempt
+        elif action in ("interrupted", "interrupt"):
+            if info["final"] is not None:
+                return 2, f"illegal Interrupted after terminal {info['final']!r} for {cid}"
+            interruptions += 1
+            info["last_attempt"] = attempt
+            info["final"] = "interrupted"
+            terminal_records.append(("interrupted", cid, tok))
+        else:
+            if info["final"] is not None:
+                return 2, f"duplicate terminal action {action!r} after {info['final']!r} for {cid}"
+            info["last_attempt"] = attempt
+            info["final"] = action
+            terminal_records.append((action, cid, tok))
+            if action == "fail":
+                ever_failed.add(cid)
+
+    incomplete_replays = [cid for cid, st in case_state.items() if st["final"] is None]
+    if incomplete_replays:
+        return 2, f"manual trial ended on Replay without terminal action: {incomplete_replays[0]}"
+
+    if len(transcript_grades) != len(terminal_records):
+        return (
+            2,
+            f"manual transcript emitted {len(transcript_grades)} MANUAL rows "
+            f"but outcomes log has {len(terminal_records)} terminal grades",
+        )
+    for idx, (tx_row, jsonl_row) in enumerate(zip(transcript_grades, terminal_records), 1):
+        if tx_row != jsonl_row:
+            tx_act, tx_cid, tx_tok = tx_row
+            j_act, j_cid, j_tok = jsonl_row
+            return (
+                2,
+                f"manual transcript row #{idx} ({tx_act} {tx_cid} token={tx_tok}) "
+                f"does not match outcomes log ({j_act} {j_cid} token={j_tok})",
+            )
+
+    finals = {cid: st["final"] for cid, st in case_state.items()}
+    pass_n = sum(1 for v in finals.values() if v == "pass")
+    fail_n = sum(1 for v in finals.values() if v == "fail")
+    skip_n = sum(1 for v in finals.values() if v == "skip")
+    int_n = sum(1 for v in finals.values() if v == "interrupted")
+
+    selected_total = len(expected_set) if expected_set is not None else None
+    if summary_match is None:
+        return 2, "interactive transcript missing MANUAL_SUMMARY line"
+    s_pass, s_fail, s_skip, s_int, s_total = map(int, summary_match.groups())
+    if selected_total is not None and s_total != selected_total:
+        return (
+            2,
+            f"manual summary total {s_total} does not match selected trial count {selected_total}",
+        )
+    selected_total = s_total
+    if (s_pass, s_fail, s_skip, s_int) != (pass_n, fail_n, skip_n, int_n):
+        return (
+            2,
+            f"manual summary ({s_pass}P/{s_fail}F/{s_skip}S/{s_int}I) does not match "
+            f"outcomes log ({pass_n}P/{fail_n}F/{skip_n}S/{int_n}I)",
+        )
+
+    missing_selected = (
+        sorted(expected_set - set(finals))
+        if expected_set is not None
+        else ([] if selected_total is None or len(finals) >= selected_total else ["<missing>"])
+    )
+    if missing_selected and interruptions == 0:
+        return (
+            2,
+            f"missing terminal outcomes for selected manual trials without interruption: {missing_selected[0]}",
+        )
+    if ever_failed or fail_n > 0:
+        expected_verdict, code = "FAIL", 1
+    elif skip_n > 0 or interruptions > 0 or missing_selected or pass_n == 0:
+        expected_verdict, code = "NEUTRAL", 3
+    else:
+        expected_verdict, code = "PASS", 0
+
+    if transcript_verdict and transcript_verdict != expected_verdict:
+        return (
+            2,
+            f"manual transcript verdict {transcript_verdict} does not match reconciled "
+            f"outcomes verdict {expected_verdict}",
+        )
+    return code, ""
 
 
 def extract_filter_param(params):
@@ -1196,6 +2162,18 @@ def analyze_failure_context(params, output_text, exit_code, runner_reason):
                         f"SKIP {case_id}: {extra}" if extra else f"SKIP {case_id}"
                     )
             continue
+        mm = MANUAL_ROW_RE.fullmatch(line)
+        if mm:
+            action, case_id, extra = mm.groups()
+            last_case = case_id
+            if action == "Fail":
+                if case_id not in failing_cases:
+                    failing_cases.append(case_id)
+                if first_problem_summary is None:
+                    first_problem_summary = f"MANUAL Fail {case_id}" + (
+                        f": {extra.strip()}" if extra and extra.strip() else ""
+                    )
+            continue
         cm = re.match(r"^CHECK (\S+) ", line)
         if cm:
             last_case = cm.group(1)
@@ -1242,7 +2220,7 @@ def save_failure_artifacts(
     workdir,
     prefix,
     extra_files,
-    bridge_artifact_dir=None,
+    bridge_artifact_dirs=None,
 ):
     ensure_cachedir_tag(artifacts_root)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -1258,6 +2236,7 @@ def save_failure_artifacts(
         "dreamseeker.log",
         "xvfb.log",
         "capture_bridge.log",
+        "input_bridge.log",
     }
     copied_shots = []
     skin_snapshot = None
@@ -1273,15 +2252,20 @@ def save_failure_artifacts(
         if size > 0 and name == "skin-state.txt":
             skin_snapshot = name
 
-    bridge_files = []
-    if bridge_artifact_dir is not None and Path(bridge_artifact_dir).is_dir():
-        bridge_dest = dest / "capture"
-        for item in sorted(Path(bridge_artifact_dir).iterdir()):
+    bridge_files = {}
+    for subdir_name, src_dir in (bridge_artifact_dirs or {}).items():
+        if src_dir is None or not Path(src_dir).is_dir():
+            continue
+        copied = []
+        sub_dest = dest / subdir_name
+        for item in sorted(Path(src_dir).iterdir()):
             if not item.is_file():
                 continue
-            bridge_dest.mkdir(exist_ok=True)
-            shutil.copy2(item, bridge_dest / item.name)
-            bridge_files.append(item.name)
+            sub_dest.mkdir(exist_ok=True)
+            shutil.copy2(item, sub_dest / item.name)
+            copied.append(item.name)
+        if copied:
+            bridge_files[subdir_name] = copied
 
     shots_dest = dest / "screenshots"
     shot_sources = []
@@ -1314,7 +2298,8 @@ def save_failure_artifacts(
         "unexpected_passes": ctx["unexpected_passes"],
         "skin_snapshot": skin_snapshot,
         "screenshots": copied_shots,
-        "capture_artifacts": bridge_files,
+        "capture_artifacts": bridge_files.get("capture", []),
+        "bridge_artifacts": bridge_files,
     }
     (dest / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return dest
@@ -1370,7 +2355,9 @@ def run_dd_and_client(
     requested_port,
     clear_xauthority=False,
     watched_bridges=(),
+    interactive=False,
     title_hint=None,
+    outcomes_syncer=None,
 ):
     """Run one DD + Dream Seeker attempt. Returns (failure_reason, port_collision)."""
     dd_proc = None
@@ -1469,7 +2456,10 @@ def run_dd_and_client(
             run_deadline = time.monotonic() + run_timeout
             ds_exited_at = None
             ds_exited_before_quit = None
+            ds_grace = 10.0 if interactive else 5.0
             while time.monotonic() < run_deadline:
+                if outcomes_syncer is not None:
+                    outcomes_syncer.flush(final=False)
                 if (
                     x11_failure_png is not None
                     and failure_skin_path.is_file()
@@ -1486,6 +2476,7 @@ def run_dd_and_client(
                             x11_failure_png,
                             clear_xauthority=clear_xauthority,
                             title_hint=title_hint,
+                            allow_generic_fallback=not interactive,
                         )
                         failure_ack_path.write_text("1\n", encoding="ascii")
                 for label, bproc in watched_bridges:
@@ -1501,9 +2492,9 @@ def run_dd_and_client(
                 if ds_proc.poll() is not None:
                     if ds_exited_at is None:
                         ds_exited_at = time.monotonic()
-                        if not quit_requested_path.is_file():
+                        if (not interactive) and (not quit_requested_path.is_file()):
                             ds_exited_before_quit = ds_proc.returncode
-                    elif time.monotonic() - ds_exited_at >= 5.0:
+                    elif time.monotonic() - ds_exited_at >= ds_grace:
                         failure_reason = (
                             f"dreamseeker.exe exited early (code {ds_proc.returncode}) "
                             "before dd.exe completed"
@@ -1519,6 +2510,7 @@ def run_dd_and_client(
                     x11_capture_png,
                     clear_xauthority=clear_xauthority,
                     title_hint=title_hint,
+                    allow_generic_fallback=not interactive,
                 )
                 terminate_process(ds_proc)
                 terminate_process(dd_proc)
@@ -1532,6 +2524,7 @@ def run_dd_and_client(
                             x11_capture_png,
                             clear_xauthority=clear_xauthority,
                             title_hint=title_hint,
+                            allow_generic_fallback=not interactive,
                         )
                         terminate_process(ds_proc)
                         failure_reason = (
@@ -1547,20 +2540,21 @@ def run_dd_and_client(
                 if not failure_reason:
                     if dd_proc.returncode != 0:
                         failure_reason = f"dd.exe exited with code {dd_proc.returncode}"
-                    elif quit_failed_path.is_file():
-                        failure_reason = "failed to send .quit command to dreamseeker.exe"
-                    elif quit_timeout_path.is_file():
-                        failure_reason = "dreamseeker.exe did not disconnect after .quit"
-                    elif ds_exited_before_quit is not None:
-                        failure_reason = (
-                            f"dreamseeker.exe exited before requested shutdown "
-                            f"(code {ds_exited_before_quit})"
-                        )
-                    elif ds_proc is not None and not quit_requested_path.is_file():
-                        diag_out = collect_daemon_output(suite_dir, suite, dd_stdout_path)
-                        if "RESULT ERROR\nDONE\n" not in diag_out:
-                            failure_reason = "dreamseeker.exe exited without requested shutdown"
-                    elif ds_proc is not None and ds_proc.returncode is not None and ds_proc.returncode < 0:
+                    elif not interactive:
+                        if quit_failed_path.is_file():
+                            failure_reason = "failed to send .quit command to dreamseeker.exe"
+                        elif quit_timeout_path.is_file():
+                            failure_reason = "dreamseeker.exe did not disconnect after .quit"
+                        elif ds_exited_before_quit is not None:
+                            failure_reason = (
+                                f"dreamseeker.exe exited before requested shutdown "
+                                f"(code {ds_exited_before_quit})"
+                            )
+                        elif ds_proc is not None and not quit_requested_path.is_file():
+                            diag_out = collect_daemon_output(suite_dir, suite, dd_stdout_path)
+                            if "RESULT ERROR\nDONE\n" not in diag_out:
+                                failure_reason = "dreamseeker.exe exited without requested shutdown"
+                    if not failure_reason and ds_proc is not None and ds_proc.returncode is not None and ds_proc.returncode < 0:
                         failure_reason = (
                             f"dreamseeker.exe terminated by signal {-ds_proc.returncode}"
                         )
@@ -1583,14 +2577,41 @@ def main(argv=None):
         print(f"Unknown client suite: {args.suite} (missing {dme_rel})", file=sys.stderr)
         return 2
 
+    interactive = is_interactive_mode(args)
+    if args.alsa_null and args.suite not in ALSA_NULL_SUITES:
+        print(
+            f"--alsa-null is only supported for sound suites (got --suite {args.suite})",
+            file=sys.stderr,
+        )
+        return 2
+    if interactive and not args.list_only:
+        try:
+            validate_interactive_environment()
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
     run_timeout = effective_run_timeout(args)
+    client_timeout = effective_client_timeout(args)
     use_capture_bridge = (not args.list_only) and (
         args.capture_bridge or args.suite in CAPTURE_BRIDGE_SUITES
+    )
+    use_input_bridge = (not args.list_only) and (
+        args.input_bridge or args.suite in INPUT_BRIDGE_SUITES
+    )
+    use_alsa_null = (
+        (not args.list_only)
+        and (not interactive)
+        and os.environ.get("NAPTIME_WINE_ALSA_NULL") != "0"
+        and (args.suite in ALSA_NULL_SUITES)
     )
 
     artifacts_root = resolve_artifacts_dir(args.artifacts_dir, repo_root)
     scratch_base = resolve_scratch_base(repo_root)
     original_wineprefix = os.environ.get("WINEPREFIX")
+    interactive_log_env = os.environ.get("NAPTIME_INTERACTIVE_LOG")
+    interactive_run_env = os.environ.get("NAPTIME_INTERACTIVE_RUN")
+    fixture_rev = resolve_fixture_rev(repo_root) if interactive else None
 
     def _on_signal(signum, _frame):
         raise _SignalAbort(signum)
@@ -1616,14 +2637,20 @@ def main(argv=None):
             output_path = tmp_path / "output.log"
             x11_capture_png = tmp_path / "x11-teardown.png"
             x11_failure_png = tmp_path / "x11-failure.png"
-            bridge_artifact_dir = tmp_path / "bridge-artifacts"
+            capture_artifact_dir = tmp_path / "capture-artifacts"
             capture_bridge_log_path = tmp_path / "capture_bridge.log"
             capture_stop_file = tmp_path / "capture_bridge.stop"
+            input_artifact_dir = tmp_path / "input-artifacts"
+            input_bridge_log_path = tmp_path / "input_bridge.log"
+            input_stop_file = tmp_path / "input_bridge.stop"
 
             xvfb_proc = None
             xvfb_log_file = None
             capture_bridge_proc = None
             capture_bridge_log_file = None
+            input_bridge_proc = None
+            input_bridge_log_file = None
+            outcomes_syncer = None
             wine_path = None
             wineserver_path = None
             display = None
@@ -1640,7 +2667,7 @@ def main(argv=None):
 
                 copy_workspace(repo_root, workdir)
                 own_xvfb = False
-                if should_use_existing_display():
+                if should_use_existing_display(interactive=interactive and not args.list_only):
                     display = os.environ["DISPLAY"]
                 elif (not args.list_only) or shutil.which("Xvfb"):
                     # Even in --list mode (no Dream Seeker), 515.1637 dd.exe imports USER32
@@ -1648,7 +2675,15 @@ def main(argv=None):
                     xvfb_proc, display, xvfb_log_file = start_xvfb(xvfb_log_path)
                     own_xvfb = True
 
-                extra_dlls = RENDERING_EXTRA_DLLS if use_capture_bridge else ()
+                xdg_config_home = prepare_alsa_null_xdg(tmp_path) if use_alsa_null else None
+                use_d3dcompiler = (not args.list_only) and needs_d3dcompiler(
+                    args.suite,
+                    use_capture_bridge=use_capture_bridge,
+                    use_input_bridge=use_input_bridge,
+                    interactive=interactive,
+                )
+                extra_dlls = RENDERING_EXTRA_DLLS if use_d3dcompiler else ()
+
                 prepare_wine_prefix(
                     prefix,
                     wine_path,
@@ -1657,19 +2692,40 @@ def main(argv=None):
                     need_client_dlls=not args.list_only,
                     display=display,
                     clear_xauthority=own_xvfb,
+                    xdg_config_home=xdg_config_home,
                     wineboot_log_path=wineboot_log_path,
                     extra_dlls=extra_dlls,
                     bin_dir=bin_dir,
                 )
 
-                default_overrides = resolve_wine_dll_overrides(
-                    use_capture_bridge=use_capture_bridge
+                browser_runtime = (
+                    detect_browser_runtime(prefix, wine_path)
+                    if (args.suite in BROWSER_SUITES or interactive) and not args.list_only
+                    else None
+                )
+                dll_overrides, mshtml_enabled = resolve_wine_dll_overrides(
+                    args.suite,
+                    browser_runtime,
+                    use_capture_bridge=use_capture_bridge,
+                    use_input_bridge=use_input_bridge,
+                    interactive=interactive,
+                    list_only=args.list_only,
+                )
+                webview2_dir = (
+                    browser_runtime.get("webview2_dir") if browser_runtime else None
+                )
+                outcomes_syncer = (
+                    ManualOutcomesSyncer(suite_dir / "manual_outcomes.jsonl", interactive_log_env)
+                    if interactive and not args.list_only
+                    else None
                 )
                 wine_env = base_wine_env(
                     prefix,
                     display=display,
-                    dll_overrides=default_overrides,
+                    dll_overrides=dll_overrides,
                     clear_xauthority=own_xvfb,
+                    xdg_config_home=xdg_config_home,
+                    webview2_dir=webview2_dir,
                 )
 
                 with open(build_log_path, "wb") as bf:
@@ -1696,7 +2752,7 @@ def main(argv=None):
                 if args.list_only:
                     wait_wineserver(wineserver_path, wine_env)
                     full_params = build_params_string(
-                        args.params, args.client_timeout, args.build, list_only=True
+                        args.params, client_timeout, args.build, list_only=True
                     )
                     with open(dd_stdout_path, "wb") as df:
                         try:
@@ -1734,7 +2790,7 @@ def main(argv=None):
                         capture_bridge_proc, capture_bridge_log_file = start_capture_bridge(
                             suite_dir=suite_dir,
                             screenshots_dir=screenshots_dir,
-                            artifact_dir=bridge_artifact_dir,
+                            artifact_dir=capture_artifact_dir,
                             stop_file=capture_stop_file,
                             prefix=prefix,
                             display=display,
@@ -1742,6 +2798,16 @@ def main(argv=None):
                             log_path=capture_bridge_log_path,
                         )
                         watched_bridges.append(("capture_bridge.py", capture_bridge_proc))
+                    if use_input_bridge:
+                        input_bridge_proc, input_bridge_log_file = start_input_bridge(
+                            suite_dir=suite_dir,
+                            artifact_dir=input_artifact_dir,
+                            stop_file=input_stop_file,
+                            display=display,
+                            clear_xauthority=own_xvfb,
+                            log_path=input_bridge_log_path,
+                        )
+                        watched_bridges.append(("input_bridge.py", input_bridge_proc))
 
                     max_attempts = 3
                     for attempt in range(max_attempts):
@@ -1751,9 +2817,31 @@ def main(argv=None):
                         if use_capture_bridge:
                             title_hint = f"naptime-render-{os.getpid()}-{requested_port}"
                             extra_params["window_title"] = title_hint
+                        if use_input_bridge:
+                            input_title = f"naptime-input-{os.getpid()}-{requested_port}"
+                            extra_params["win_title"] = input_title
+                            title_hint = title_hint or input_title
+                        if use_alsa_null:
+                            extra_params["alsa_null"] = "1"
+                        if browser_runtime is not None:
+                            extra_params["browser_gecko"] = browser_runtime["gecko_state"]
+                            extra_params["browser_mshtml"] = (
+                                "enabled" if mshtml_enabled else "disabled"
+                            )
+                            extra_params["browser_webview2"] = browser_runtime["webview2_state"]
+                            if browser_runtime.get("webview2_state") == "disabled":
+                                extra_params["browser_webview2_disabled"] = "1"
+                        if interactive:
+                            title_hint = title_hint or "Naptime Interactive"
+                            extra_params["interactive"] = "1"
+                            if interactive_run_env:
+                                extra_params["manual_run"] = interactive_run_env
+                            if fixture_rev:
+                                extra_params["fixture_rev"] = fixture_rev
+
                         full_params = build_params_string(
                             args.params,
-                            args.client_timeout,
+                            client_timeout,
                             args.build,
                             list_only=False,
                             extra_params=extra_params,
@@ -1777,7 +2865,9 @@ def main(argv=None):
                             requested_port,
                             clear_xauthority=own_xvfb,
                             watched_bridges=watched_bridges,
+                            interactive=interactive,
                             title_hint=title_hint,
+                            outcomes_syncer=outcomes_syncer,
                         )
                         if not collision or attempt + 1 == max_attempts:
                             break
@@ -1794,16 +2884,29 @@ def main(argv=None):
                             if stale.exists():
                                 stale.unlink()
 
-                bridge_stop_err = stop_bridge_process(
-                    capture_bridge_proc,
-                    capture_stop_file,
-                    capture_bridge_log_file,
-                    label="capture_bridge.py",
-                )
+                for b_err in (
+                    stop_input_bridge_process(
+                        input_bridge_proc,
+                        suite_dir,
+                        input_stop_file,
+                        input_bridge_log_file,
+                    ),
+                    stop_bridge_process(
+                        capture_bridge_proc,
+                        capture_stop_file,
+                        capture_bridge_log_file,
+                        label="capture_bridge.py",
+                    ),
+                ):
+                    if b_err and not failure_reason:
+                        failure_reason = b_err
+                input_bridge_proc = None
+                input_bridge_log_file = None
                 capture_bridge_proc = None
                 capture_bridge_log_file = None
-                if bridge_stop_err and not failure_reason:
-                    failure_reason = bridge_stop_err
+
+                if outcomes_syncer is not None:
+                    outcomes_syncer.flush(final=True)
 
                 output_text = collect_daemon_output(suite_dir, args.suite, dd_stdout_path)
                 output_path.write_text(output_text, encoding="utf-8")
@@ -1818,9 +2921,35 @@ def main(argv=None):
                         output_text,
                         args.build,
                         list_only=args.list_only,
+                        interactive=interactive,
                         verbose=parse_param_flag(args.params, "verbose"),
                         trace=parse_param_flag(args.params, "trace"),
                     )
+                    if not eval_err and interactive and not args.list_only:
+                        outcomes_file = (
+                            Path(interactive_log_env)
+                            if interactive_log_env
+                            else (suite_dir / "manual_outcomes.jsonl")
+                        )
+                        selected_cases = select_interactive_cases(
+                            repo_root,
+                            filter_prefix=extract_filter_param(args.params) or "",
+                            exact=parse_param_flag(args.params, "exact"),
+                        )
+                        rec_code, rec_err = reconcile_interactive_outcomes(
+                            outcomes_file,
+                            trimmed_output or output_text,
+                            expected_run=interactive_run_env,
+                            expected_build=args.build or None,
+                            expected_environment="MS Windows",
+                            expected_fixture_rev=fixture_rev,
+                            expected_cases=selected_cases,
+                        )
+                        if rec_err:
+                            exit_code = 2
+                            eval_err = rec_err
+                        else:
+                            exit_code = rec_code
                     if eval_err:
                         failure_reason = eval_err
                         if output_text.strip():
@@ -1842,8 +2971,13 @@ def main(argv=None):
                 print(f"Client harness error: {exc}", file=sys.stderr)
                 return 2
             finally:
+                if outcomes_syncer is not None:
+                    outcomes_syncer.flush(final=True)
+                stop_input_bridge_process(
+                    input_bridge_proc, suite_dir, input_stop_file, input_bridge_log_file
+                )
                 stop_bridge_process(
-                    capture_bridge_proc, capture_stop_file, capture_bridge_log_file
+                    capture_bridge_proc, capture_stop_file, capture_bridge_log_file, label="capture_bridge.py"
                 )
                 if wineserver_path and prefix.is_dir():
                     kill_wineserver(wineserver_path, prefix)
@@ -1867,10 +3001,17 @@ def main(argv=None):
                             "dreamseeker.log": ds_log_path,
                             "xvfb.log": xvfb_log_path,
                             "capture_bridge.log": capture_bridge_log_path,
+                            "input_bridge.log": input_bridge_log_path,
+                            "manual_outcomes.jsonl": suite_dir / "manual_outcomes.jsonl",
                             "skin-state.txt": suite_dir / "client-failure-skin.txt",
                             "x11-failure.png": x11_failure_png,
                             "x11-teardown.png": x11_capture_png,
                         }
+                        bridge_dirs = {}
+                        if use_capture_bridge:
+                            bridge_dirs["capture"] = capture_artifact_dir
+                        if use_input_bridge:
+                            bridge_dirs["input"] = input_artifact_dir
                         saved = save_failure_artifacts(
                             artifacts_root,
                             args.suite,
@@ -1882,7 +3023,7 @@ def main(argv=None):
                             workdir,
                             prefix,
                             extra,
-                            bridge_artifact_dir=bridge_artifact_dir if use_capture_bridge else None,
+                            bridge_artifact_dirs=bridge_dirs,
                         )
                         print(f"Saved client artifacts to {saved}", file=sys.stderr)
                     except OSError as exc:

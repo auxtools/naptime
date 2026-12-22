@@ -1,0 +1,889 @@
+#define FILE_DIR fixtures/sound
+#define NT_CUSTOM_CLIENT_UNAVAILABLE
+#include "skins/sound.dmf"
+#include "../framework/runner.dm"
+#include "../framework/client.dm"
+#include "proactive_sound.dm"
+
+/world
+	name = "naptime_sound"
+	maxx = 7
+	maxy = 7
+	maxz = 1
+	fps = 20
+
+var/nt_sound_probe_done = 0
+var/nt_sound_capable = 0
+var/nt_sound_probe_reason = null
+var/nt_sound_preflight_error = null
+var/nt_snd_cb_accept = 0
+var/client/nt_snd_cb_client = null
+var/list/nt_snd_events = list()
+var/nt_snd_sync_token = null
+var/nt_snd_sync_seen = 0
+
+/client/verb/nt_snd_sync(token as text)
+	set name = "nt-snd-sync"
+	set hidden = 1
+	set instant = 1
+	if(!nt_client_is_active(src))
+		return
+	if(token == nt_snd_sync_token)
+		nt_snd_sync_seen = 1
+
+/client/verb/nt_snd_event(tag as text)
+	set name = "nt-snd-event"
+	set hidden = 1
+	set instant = 1
+	if(!nt_snd_cb_accept || src != nt_snd_cb_client || !nt_client_is_active(src))
+		return
+	nt_snd_events += tag
+
+/proc/nt_sound_sync_cmd(client/C)
+	if(!nt_client_is_active(C))
+		return 0
+	var/tok = nt_client_next_token()
+	nt_snd_sync_token = tok
+	nt_snd_sync_seen = 0
+	winset(C, null, list("command" = "nt-snd-sync [tok]"))
+	var/ticks = 0
+	while(!nt_snd_sync_seen && ticks < 60 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	nt_snd_sync_token = null
+	return nt_snd_sync_seen
+
+// Returns a valid SoundQuery() list for an active client, or null if invalid/disconnected.
+/proc/nt_sound_snapshot(client/C)
+	if(!nt_client_is_active(C))
+		return null
+	var/list/L = C.SoundQuery()
+	if(!islist(L))
+		return null
+	return L
+
+// Finds a channel inside an already-validated SoundQuery() list.
+/proc/nt_sound_find(list/L, ch)
+	if(!islist(L))
+		return null
+	for(var/sound/S in L)
+		if(S.channel == ch)
+			return S
+	return null
+
+// Polls SoundQuery() until channel `ch` is present/absent in a valid snapshot.
+// Returns the valid snapshot list, or null if the client disconnected or SoundQuery() was invalid.
+/proc/nt_sound_wait_snap(client/C, ch, want_present = 1, max_ticks = 20)
+	var/ticks = 0
+	var/list/L = null
+	while(ticks < max_ticks)
+		L = nt_sound_snapshot(C)
+		if(!islist(L))
+			return null
+		var/sound/S = nt_sound_find(L, ch)
+		if(want_present && S)
+			return L
+		if(!want_present && !S)
+			return L
+		sleep(1)
+		ticks++
+	return nt_sound_snapshot(C)
+
+// Waits until SoundQuery() returns a valid empty list. Returns 1 on valid empty, 0 otherwise.
+/proc/nt_sound_wait_empty(client/C, max_ticks = 20)
+	var/ticks = 0
+	while(ticks < max_ticks)
+		var/list/L = nt_sound_snapshot(C)
+		if(!islist(L))
+			return 0
+		if(!L.len)
+			return 1
+		sleep(1)
+		ticks++
+	var/list/final_l = nt_sound_snapshot(C)
+	return islist(final_l) && !final_l.len
+
+/proc/nt_sound_require_ready()
+	if(nt_sound_preflight_error)
+		CRASH(nt_sound_preflight_error)
+
+/proc/nt_client_unavailable_reason(id, client/C)
+	if(!nt_sound_probe_done)
+		nt_sound_probe_done = 1
+		nt_sound_capable = 0
+		nt_sound_probe_reason = null
+		nt_sound_preflight_error = null
+		if(!nt_client_is_active(C) || !nt_sound_sync_cmd(C))
+			nt_sound_preflight_error = "sound preflight failed: client inactive or sync command unacknowledged"
+			return null
+		var/list/init_snap = nt_sound_snapshot(C)
+		if(!islist(init_snap))
+			nt_sound_preflight_error = "sound preflight failed: initial SoundQuery() returned non-list"
+			return null
+
+		C << sound('tone_a.wav', repeat = 1, channel = 1000, volume = 25)
+		var/list/snap_on = nt_sound_wait_snap(C, 1000, 1, 15)
+		var/sync_ok = nt_sound_sync_cmd(C)
+		C << sound(null, channel = 1000)
+		var/cleared_ok = nt_sound_wait_empty(C, 15)
+
+		if(!sync_ok || !islist(snap_on))
+			nt_sound_preflight_error = "sound preflight failed: invalid SoundQuery() or lost sync during control cue"
+			return null
+
+		var/sound/S = nt_sound_find(snap_on, 1000)
+		if(!S)
+			if(world.params["no_audio"] == "1" && !snap_on.len && cleared_ok)
+				nt_sound_probe_reason = "audio backend unavailable (no_audio=1 and synchronized control cue returned empty SoundQuery)"
+				return nt_sound_probe_reason
+			nt_sound_preflight_error = "sound preflight failed: control cue absent from SoundQuery() without confirmed clean no_audio=1 state"
+			return null
+
+		if(S.file != 'tone_a.wav' || S.channel != 1000 || S.repeat != 1 || S.len <= 0 || !cleared_ok)
+			nt_sound_preflight_error = "sound preflight failed: control cue metadata or cleanup check failed"
+			return null
+
+		nt_sound_capable = 1
+	return nt_sound_probe_reason
+
+/proc/nt_client_register()
+	test("client/sound/channel/lifecycle", /proc/test_client_sound_lifecycle)
+	test("client/sound/channel/update_frequency", /proc/test_client_sound_update_frequency)
+	test("client/sound/channel/wait_queue", /proc/test_client_sound_wait_queue)
+	test("client/sound/params/callbacks", /proc/test_client_sound_params_callbacks)
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
+	test("client/sound/atom/hidden_rejoin", /proc/test_client_sound_atom_hidden_rejoin, 2983529)
+#else
+	unsupported("client/sound/atom/hidden_rejoin", "requires BYOND 516.1648+ (sound.atom)", 2983529)
+#endif
+	test("client/sound/hearers/broadcast", /proc/test_client_sound_hearers_broadcast)
+	test("client/sound/channel/rapid_overlap", /proc/test_client_sound_rapid_overlap)
+	test("client/sound/effects/echo_environment", /proc/test_client_sound_echo_environment)
+	test("client/sound/channel/update_idle", /proc/test_client_sound_update_idle, 2412681)
+	test("client/sound/channel/stop", /proc/test_client_sound_channel_stop, 1518573)
+	test("client/sound/channel/high_positional", /proc/test_client_sound_high_positional, 802153)
+	test("client/sound/channel/clear_queue", /proc/test_client_sound_clear_queue, 100408)
+	nt_proactive_sound_register()
+
+/proc/nt_client_reset_skin(client/C)
+	nt_pro_sound_cleanup()
+	nt_snd_cb_accept = 0
+	nt_snd_cb_client = null
+	nt_snd_events = list()
+	nt_snd_sync_token = null
+	nt_snd_sync_seen = 0
+	if(!nt_client_is_active(C))
+		return 0
+	C << sound(null)
+	if(nt_sound_capable && !nt_sound_wait_empty(C, 15))
+		CRASH("sound reset failed: active channels did not clear")
+	var/label_txt = winget(C, "sound_label", "text")
+	if(!nt_client_is_active(C))
+		return 0
+	return label_txt == "sound-sentinel"
+
+/proc/known_failures(id)
+	if(id == "client/sound/atom/hidden_rejoin" && world.byond_version == 516 && world.byond_build >= 1659 && world.byond_build <= 1673)
+		return list("isnull(q2_expired) expected 1 got 0")
+	return null
+
+/proc/test_client_sound_lifecycle()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Start target cue on channel 1 and an independent witness loop on channel 2.
+	C << sound('tone_a.wav', repeat = 1, channel = 1, volume = 50)
+	C << sound('tone_a.wav', repeat = 1, channel = 2, volume = 50)
+
+	var/ticks = 0
+	var/list/snap0 = null
+	var/sound/q1 = null
+	var/sound/q2 = null
+	while(ticks < 20)
+		snap0 = nt_sound_snapshot(C)
+		if(!islist(snap0))
+			break
+		q1 = nt_sound_find(snap0, 1)
+		q2 = nt_sound_find(snap0, 2)
+		if(q1 && q2)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap0), 1)
+	CHECK_EQ(istype(q1), 1)
+	CHECK_EQ(istype(q2), 1)
+	if(!q1 || !q2)
+		return
+	CHECK_EQ(q1.file == 'tone_a.wav', 1)
+	CHECK_EQ(q1.channel, 1)
+	CHECK_EQ(q1.repeat, 1)
+	CHECK_EQ(q1.status, 0)
+	CHECK_EQ(q1.len > 0, 1)
+	CHECK_EQ(q2.file == 'tone_a.wav', 1)
+	CHECK_EQ(q2.channel, 2)
+	CHECK_EQ(q2.repeat, 1)
+
+	// Pause channel 1 via SOUND_UPDATE | SOUND_PAUSED (preserve repeat=1).
+	var/sound/sp = sound(null, repeat = 1, channel = 1)
+	sp.status = SOUND_UPDATE | SOUND_PAUSED
+	C << sp
+	ticks = 0
+	var/list/snap_p1 = null
+	var/sound/qp1 = null
+	var/sound/qw_a = null
+	while(ticks < 20)
+		snap_p1 = nt_sound_snapshot(C)
+		if(!islist(snap_p1))
+			break
+		qp1 = nt_sound_find(snap_p1, 1)
+		qw_a = nt_sound_find(snap_p1, 2)
+		if(qp1 && qw_a && (qp1.status & SOUND_PAUSED))
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_p1), 1)
+	CHECK_EQ(istype(qp1), 1)
+	CHECK_EQ(istype(qw_a), 1)
+	if(!qp1 || !qw_a)
+		return
+	CHECK_EQ((qp1.status & SOUND_PAUSED) != 0, 1)
+	CHECK_EQ(qp1.repeat, 1)
+	var/paused_off = qp1.offset
+	var/witness_off_a = qw_a.offset
+
+	// Wait for independent witness channel 2 to advance; confirm channel 1 stayed frozen in same snapshot.
+	ticks = 0
+	var/list/snap_p2 = null
+	var/sound/qp2 = null
+	var/sound/qw_b = null
+	while(ticks < 20)
+		sleep(1)
+		ticks++
+		snap_p2 = nt_sound_snapshot(C)
+		if(!islist(snap_p2))
+			break
+		qp2 = nt_sound_find(snap_p2, 1)
+		qw_b = nt_sound_find(snap_p2, 2)
+		if(qp2 && qw_b && qw_b.offset != witness_off_a)
+			break
+	CHECK_EQ(islist(snap_p2), 1)
+	CHECK_EQ(istype(qp2), 1)
+	CHECK_EQ(istype(qw_b), 1)
+	CHECK_EQ(qp2 ? qp2.offset : -1, paused_off)
+	CHECK_EQ(qw_b ? (qw_b.offset != witness_off_a) : 0, 1)
+
+	// Unpause channel 1 via SOUND_UPDATE and confirm its offset resumes advancing.
+	var/sound/su = sound(null, repeat = 1, channel = 1)
+	su.status = SOUND_UPDATE
+	C << su
+	ticks = 0
+	var/list/snap_r1 = null
+	var/sound/qr1 = null
+	while(ticks < 20)
+		snap_r1 = nt_sound_snapshot(C)
+		if(!islist(snap_r1))
+			break
+		qr1 = nt_sound_find(snap_r1, 1)
+		if(qr1 && !(qr1.status & SOUND_PAUSED))
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_r1) && istype(qr1), 1)
+	CHECK_EQ(qr1 ? (qr1.status & SOUND_PAUSED) : -1, 0)
+	var/resumed_off = qr1 ? qr1.offset : -1
+	ticks = 0
+	var/list/snap_r2 = null
+	var/sound/qr2 = null
+	while(ticks < 20)
+		sleep(1)
+		ticks++
+		snap_r2 = nt_sound_snapshot(C)
+		if(!islist(snap_r2))
+			break
+		qr2 = nt_sound_find(snap_r2, 1)
+		if(qr2 && qr2.offset != resumed_off)
+			break
+	CHECK_EQ(islist(snap_r2) && istype(qr2) && qr2.offset != resumed_off, 1)
+
+	// Stop channel 1 only; channel 2 must remain playing in the same valid snapshot.
+	C << sound(null, channel = 1)
+	var/list/snap_stop1 = nt_sound_wait_snap(C, 1, 0, 20)
+	CHECK_EQ(islist(snap_stop1), 1)
+	CHECK_EQ(isnull(nt_sound_find(snap_stop1, 1)), 1)
+	var/sound/q2_alive = nt_sound_find(snap_stop1, 2)
+	CHECK_EQ(istype(q2_alive) && q2_alive.file == 'tone_a.wav', 1)
+
+	// Reuse stopped channel 1 with tone_b.wav (1.0 s) while witness channel 2 stays on tone_a.wav.
+	C << sound('tone_b.wav', repeat = 1, channel = 1, volume = 50)
+	var/list/snap_rep = nt_sound_wait_snap(C, 1, 1, 20)
+	var/sound/qrep = nt_sound_find(snap_rep, 1)
+	var/sound/qw_rep = nt_sound_find(snap_rep, 2)
+	CHECK_EQ(islist(snap_rep) && istype(qrep), 1)
+	CHECK_EQ(qrep ? (qrep.file == 'tone_b.wav') : 0, 1)
+	CHECK_EQ(qrep ? (qrep.len < 1.5) : 0, 1)
+	CHECK_EQ(istype(qw_rep) && qw_rep.file == 'tone_a.wav', 1)
+
+	// Stop all channels and confirm a valid empty snapshot.
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_update_frequency()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Start target loop on channel 1 and unchanged sibling witness loop on channel 2.
+	C << sound('tone_a.wav', repeat = 1, channel = 1, volume = 50)
+	C << sound('tone_a.wav', repeat = 1, channel = 2, volume = 50)
+	var/ticks = 0
+	var/list/snap0 = null
+	var/sound/q0 = null
+	var/sound/qw0 = null
+	while(ticks < 20)
+		snap0 = nt_sound_snapshot(C)
+		if(!islist(snap0))
+			break
+		q0 = nt_sound_find(snap0, 1)
+		qw0 = nt_sound_find(snap0, 2)
+		if(q0 && qw0)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap0) && istype(q0) && istype(qw0), 1)
+	if(!q0 || !qw0)
+		return
+	var/base_len = q0.len
+	CHECK_EQ(base_len > 1.5 && base_len < 2.5, 1)
+	CHECK_EQ(abs(qw0.len - base_len) < 0.05, 1)
+
+	// Update frequency to 2x: check positive changed length, preserved repeat, and unchanged sibling.
+	var/sound/sf2 = sound(null, repeat = 1, channel = 1)
+	sf2.status = SOUND_UPDATE
+	sf2.frequency = 2
+	C << sf2
+	ticks = 0
+	var/list/snap_f2 = null
+	var/sound/q2 = null
+	var/sound/qw2 = null
+	while(ticks < 20)
+		snap_f2 = nt_sound_snapshot(C)
+		if(!islist(snap_f2))
+			break
+		q2 = nt_sound_find(snap_f2, 1)
+		qw2 = nt_sound_find(snap_f2, 2)
+		if(q2 && abs(q2.len - base_len) >= 0.05)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_f2) && istype(q2) && istype(qw2), 1)
+	CHECK_EQ(q2 ? q2.repeat : -1, 1)
+	CHECK_EQ(q2 ? (q2.len > 0 && abs(q2.len - base_len) >= 0.05) : 0, 1)
+	CHECK_EQ(qw2 ? (abs(qw2.len - base_len) < 0.05) : 0, 1)
+	var/f2_len = q2 ? q2.len : -1
+
+	// Compare a fresh cue with frequency=2 against the SOUND_UPDATE length on channel 1.
+	var/sound/sf2_fresh = sound('tone_a.wav', repeat = 1, channel = 3, volume = 50)
+	sf2_fresh.frequency = 2
+	C << sf2_fresh
+	var/list/snap_fresh = nt_sound_wait_snap(C, 3, 1, 20)
+	var/sound/qf = nt_sound_find(snap_fresh, 3)
+	CHECK_EQ(islist(snap_fresh) && istype(qf), 1)
+	CHECK_EQ(qf ? (qf.len > 0 && abs(qf.len - f2_len) < 0.05) : 0, 1)
+	C << sound(null, channel = 3)
+	var/list/snap_c3 = nt_sound_wait_snap(C, 3, 0, 20)
+	CHECK_EQ(islist(snap_c3) && isnull(nt_sound_find(snap_c3, 3)), 1)
+
+	// Update frequency to 0.5x: check positive length distinct from both baseline and 2x.
+	var/sound/sfh = sound(null, repeat = 1, channel = 1)
+	sfh.status = SOUND_UPDATE
+	sfh.frequency = 0.5
+	C << sfh
+	ticks = 0
+	var/list/snap_fh = null
+	var/sound/qh = null
+	var/sound/qwh = null
+	while(ticks < 20)
+		snap_fh = nt_sound_snapshot(C)
+		if(!islist(snap_fh))
+			break
+		qh = nt_sound_find(snap_fh, 1)
+		qwh = nt_sound_find(snap_fh, 2)
+		if(qh && abs(qh.len - base_len) >= 0.05 && abs(qh.len - f2_len) >= 0.05)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_fh) && istype(qh) && istype(qwh), 1)
+	CHECK_EQ(qh ? qh.repeat : -1, 1)
+	CHECK_EQ(qh ? (qh.len > 0 && abs(qh.len - base_len) >= 0.05 && abs(qh.len - f2_len) >= 0.05) : 0, 1)
+	CHECK_EQ(qwh ? (abs(qwh.len - base_len) < 0.05) : 0, 1)
+
+	// Restore frequency to 1x and confirm length returns to baseline while sibling remains unchanged.
+	var/sound/sf1 = sound(null, repeat = 1, channel = 1)
+	sf1.status = SOUND_UPDATE
+	sf1.frequency = 1
+	C << sf1
+	ticks = 0
+	var/list/snap_r = null
+	var/sound/qr = null
+	var/sound/qwr = null
+	while(ticks < 20)
+		snap_r = nt_sound_snapshot(C)
+		if(!islist(snap_r))
+			break
+		qr = nt_sound_find(snap_r, 1)
+		qwr = nt_sound_find(snap_r, 2)
+		if(qr && abs(qr.len - base_len) < 0.05)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_r) && istype(qr) && istype(qwr), 1)
+	CHECK_EQ(qr ? (qr.repeat == 1 && abs(qr.len - base_len) < 0.05) : 0, 1)
+	CHECK_EQ(qwr ? (abs(qwr.len - base_len) < 0.05) : 0, 1)
+
+	// SOUND_MUTE | SOUND_UPDATE keeps channel playing and does not set SOUND_PAUSED.
+	var/sound/sm = sound(null, repeat = 1, channel = 1)
+	sm.status = SOUND_UPDATE | SOUND_MUTE
+	C << sm
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+	var/list/snap_m = nt_sound_snapshot(C)
+	var/sound/qm = nt_sound_find(snap_m, 1)
+	CHECK_EQ(islist(snap_m) && istype(qm), 1)
+	CHECK_EQ(qm ? qm.status : -1, 0)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_wait_queue()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Witness loop on channel 1 + queued finite sounds on channel 2.
+	C << sound('tone_a.wav', repeat = 1, channel = 1, volume = 50)
+	C << sound('tone_b.wav', repeat = 0, wait = 1, channel = 2, volume = 50)
+	C << sound('tone_b.wav', repeat = 0, wait = 1, channel = 2, volume = 50)
+	var/ticks = 0
+	var/list/snap = null
+	var/sound/q1 = null
+	var/sound/q2 = null
+	while(ticks < 20)
+		snap = nt_sound_snapshot(C)
+		if(!islist(snap))
+			break
+		q1 = nt_sound_find(snap, 1)
+		q2 = nt_sound_find(snap, 2)
+		if(q1 && q2)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap) && istype(q1) && istype(q2), 1)
+	CHECK_EQ(q2 ? (q2.wait > 0.5) : 0, 1)
+
+	// Auto channel (channel 0) plays alongside explicit channels.
+	C << sound('tone_a.wav', repeat = 0, channel = 0, volume = 40)
+	var/list/snap0 = nt_sound_wait_snap(C, 0, 1, 20)
+	var/sound/q0 = nt_sound_find(snap0, 0)
+	CHECK_EQ(islist(snap0) && istype(q0), 1)
+	CHECK_EQ(q0 ? q0.channel : -1, 0)
+
+	// Stopping channel 2 clears both the playing and queued wait=1 cues while channel 1 survives.
+	C << sound(null, channel = 2)
+	var/list/snap_s2 = nt_sound_wait_snap(C, 2, 0, 20)
+	CHECK_EQ(islist(snap_s2), 1)
+	CHECK_EQ(isnull(nt_sound_find(snap_s2, 2)), 1)
+	CHECK_EQ(istype(nt_sound_find(snap_s2, 1), /sound), 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_params_callbacks()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+	nt_snd_cb_client = C
+	nt_snd_cb_accept = 1
+
+	// Case 1: on-end fires once with exact token when a short finite cue completes naturally.
+	// Wait directly for the callback rather than tight-polling SoundQuery() during playback.
+	var/tok1 = nt_client_next_token()
+	nt_snd_events = list()
+	var/sound/s_end = sound('tone_short.wav', repeat = 0, channel = 1, volume = 50)
+	s_end.params = list("on-end" = "nt-snd-event nat_[tok1]")
+	C << s_end
+	var/ticks = 0
+	while(!nt_snd_events.len && ticks < 40 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	sleep(3)
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+	CHECK_EQ(nt_snd_events.len, 1)
+	CHECK_EQ(nt_snd_events.len ? nt_snd_events[1] : "", "nat_[tok1]")
+	var/list/snap_end = nt_sound_wait_snap(C, 1, 0, 20)
+	CHECK_EQ(islist(snap_end) && isnull(nt_sound_find(snap_end, 1)), 1)
+
+	// Case 2: direct replacement on an active channel fires a single callback per 515.1637 -> 515.1638 contract.
+	var/tok2 = nt_client_next_token()
+	nt_snd_events = list()
+	var/sound/s_pre = sound('tone_a.wav', repeat = 1, channel = 1, volume = 50)
+	s_pre.params = list("on-end" = "nt-snd-event end_[tok2]", "on-preempt" = "nt-snd-event pre_[tok2]")
+	C << s_pre
+	var/list/snap_pre = nt_sound_wait_snap(C, 1, 1, 20)
+	CHECK_EQ(islist(snap_pre) && istype(nt_sound_find(snap_pre, 1), /sound), 1)
+	C << sound('tone_b.wav', repeat = 0, channel = 1, volume = 50)
+	ticks = 0
+	while(!nt_snd_events.len && ticks < 25 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	sleep(3)
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+	var/expected_cb = (world.byond_version > 515 || world.byond_build >= 1638) ? "pre_[tok2]" : "end_[tok2]"
+	CHECK_EQ(nt_snd_events.len, 1)
+	CHECK_EQ(nt_snd_events.len ? nt_snd_events[1] : "", expected_cb)
+
+	nt_snd_cb_accept = 0
+	nt_snd_cb_client = null
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1648)
+/proc/test_client_sound_atom_hidden_rejoin()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+	var/turf/T = locate(4, 4, 1)
+	C.mob.loc = T
+	var/obj/box = nt_track(new /obj(T))
+	var/mob/hidden = nt_track(new /mob(box))
+	var/mob/vis = nt_track(new /mob(T))
+	nt_client_sync(C)
+
+	// Confirm clean baseline, then start a surviving witness loop on channel 3.
+	var/list/snap_clean = nt_sound_snapshot(C)
+	CHECK_EQ(islist(snap_clean) && !snap_clean.len, 1)
+	C << sound('tone_a.wav', repeat = 1, channel = 3, volume = 40)
+	var/list/snap_w0 = nt_sound_wait_snap(C, 3, 1, 20)
+	CHECK_EQ(islist(snap_w0) && istype(nt_sound_find(snap_w0, 3), /sound), 1)
+
+	// Phase 1: identical finite 2.0 s cues on visible witness (ch 1) and hidden atom (ch 2).
+	var/sound/s_vis = sound('tone_a.wav', repeat = 0, channel = 1, volume = 50)
+	s_vis.atom = vis
+	var/sound/s_hid = sound('tone_a.wav', repeat = 0, channel = 2, volume = 50)
+	s_hid.atom = hidden
+	C << s_vis
+	C << s_hid
+
+	var/ticks = 0
+	var/list/snap_mid = null
+	var/sound/q1 = null
+	var/sound/q3_mid = null
+	while(ticks < 40)
+		snap_mid = nt_sound_snapshot(C)
+		if(!islist(snap_mid))
+			break
+		q1 = nt_sound_find(snap_mid, 1)
+		q3_mid = nt_sound_find(snap_mid, 3)
+		if(q1 && q3_mid && q1.offset >= 0.85)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_mid) && istype(q1) && istype(q3_mid), 1)
+	CHECK_EQ(q1 ? (q1.file == 'tone_a.wav' && q1.offset >= 0.85) : 0, 1)
+
+	// Reveal hidden atom onto the map and confirm ch 2 rejoins near ch 1's offset in one snapshot.
+	hidden.loc = T
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+	var/list/snap_rejoin = nt_sound_wait_snap(C, 2, 1, 20)
+	var/sound/q1_after = nt_sound_find(snap_rejoin, 1)
+	var/sound/q2_after = nt_sound_find(snap_rejoin, 2)
+	var/sound/q3_after = nt_sound_find(snap_rejoin, 3)
+	CHECK_EQ(islist(snap_rejoin) && istype(q1_after) && istype(q2_after) && istype(q3_after), 1)
+	CHECK_EQ(q2_after ? (q2_after.file == 'tone_a.wav') : 0, 1)
+	CHECK_EQ((q1_after && q2_after) ? (abs(q1_after.offset - q2_after.offset) < 0.4) : 0, 1)
+
+	// Clear only ch 1 and ch 2 while witness ch 3 remains active.
+	C << sound(null, channel = 1)
+	C << sound(null, channel = 2)
+	var/list/snap_p1_clr = nt_sound_wait_snap(C, 1, 0, 20)
+	snap_p1_clr = nt_sound_wait_snap(C, 2, 0, 20)
+	CHECK_EQ(islist(snap_p1_clr) && isnull(nt_sound_find(snap_p1_clr, 1)) && isnull(nt_sound_find(snap_p1_clr, 2)), 1)
+	CHECK_EQ(istype(nt_sound_find(snap_p1_clr, 3), /sound), 1)
+
+	// Phase 2: repeat with a 2.0 s cue and reveal only after the visible witness cue completes.
+	hidden.loc = box
+	nt_client_sync(C)
+	var/sound/s_vis2 = sound('tone_a.wav', repeat = 0, channel = 1, volume = 50)
+	s_vis2.atom = vis
+	var/sound/s_hid2 = sound('tone_a.wav', repeat = 0, channel = 2, volume = 50)
+	s_hid2.atom = hidden
+	C << s_vis2
+	C << s_hid2
+	var/list/snap_p2_on = nt_sound_wait_snap(C, 1, 1, 20)
+	var/sound/q1_p2 = nt_sound_find(snap_p2_on, 1)
+	CHECK_EQ(islist(snap_p2_on) && istype(q1_p2) && q1_p2.file == 'tone_a.wav', 1)
+	CHECK_EQ(istype(nt_sound_find(snap_p2_on, 3), /sound), 1)
+
+	var/list/snap_p2_end = nt_sound_wait_snap(C, 1, 0, 65)
+	CHECK_EQ(islist(snap_p2_end) && isnull(nt_sound_find(snap_p2_end, 1)), 1)
+	CHECK_EQ(istype(nt_sound_find(snap_p2_end, 3), /sound), 1)
+	sleep(3)
+
+	// Reveal hidden atom after cue expiry; witness ch 3 must stay alive while ch 2 remains absent.
+	hidden.loc = T
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+	sleep(2)
+	var/list/snap_exp = nt_sound_snapshot(C)
+	CHECK_EQ(islist(snap_exp), 1)
+	CHECK_EQ(istype(nt_sound_find(snap_exp, 3), /sound), 1)
+	var/sound/q2_expired = nt_sound_find(snap_exp, 2)
+	CHECK_EQ(isnull(q2_expired), 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+#endif
+
+/proc/test_client_sound_hearers_broadcast()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+	var/turf/T = locate(4, 4, 1)
+	C.mob.loc = T
+	var/mob/other = nt_track(new /mob(locate(4, 5, 1)))
+	var/list/H = hearers(2, T)
+	var/list/OH = ohearers(2, T)
+	CHECK_EQ((C.mob in H), 1)
+	CHECK_EQ((other in H), 1)
+	CHECK_EQ((C.mob in OH), 0)
+	CHECK_EQ((other in OH), 1)
+
+	var/list/OH_self = ohearers(2, C.mob)
+	CHECK_EQ((C.mob in OH_self), 0)
+	CHECK_EQ((other in OH_self), 1)
+
+	for(var/mob/M in hearers(2, T))
+		M << sound('tone_a.wav', repeat = 1, channel = 3, volume = 40)
+	var/list/snap3 = nt_sound_wait_snap(C, 3, 1, 20)
+	var/sound/q3 = nt_sound_find(snap3, 3)
+	CHECK_EQ(islist(snap3) && istype(q3) && q3.channel == 3 && q3.file == 'tone_a.wav', 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_rapid_overlap()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Rapidly overlap cues on channel 1, then settle on a distinctive loop after stop.
+	for(var/i in 1 to 12)
+		C << sound('tone_b.wav', repeat = 0, channel = 0, volume = 40)
+		C << sound('tone_b.wav', repeat = 0, channel = 1, volume = 40)
+	C << sound(null, channel = 1)
+	C << sound('tone_a.wav', repeat = 1, channel = 1, volume = 40)
+	var/list/snap1 = nt_sound_wait_snap(C, 1, 1, 20)
+	var/sound/q1 = nt_sound_find(snap1, 1)
+	CHECK_EQ(islist(snap1) && istype(q1) && q1.channel == 1 && q1.file == 'tone_a.wav', 1)
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_echo_environment()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Play a cue with both environment and an 18-element echo list, then reset environment.
+	var/list/echo_cfg = list(-1000, -100, -500, -200, 0, 0.5, 0, 0.25, 1.0, 1.0, 0, 0.5, 0, 1.0, 1.0, 1.0, 1.0, 1)
+	var/sound/se = sound('tone_a.wav', repeat = 1, channel = 1, volume = 40)
+	se.environment = 1
+	se.echo = echo_cfg
+	C << se
+	var/list/snap1 = nt_sound_wait_snap(C, 1, 1, 20)
+	var/sound/q1 = nt_sound_find(snap1, 1)
+	CHECK_EQ(islist(snap1) && istype(q1) && q1.channel == 1 && q1.file == 'tone_a.wav', 1)
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+
+	var/sound/s_off = sound(null, channel = 1)
+	s_off.environment = -2
+	C << s_off
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+
+/proc/test_client_sound_update_idle()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Witness loop on channel 51 proves SoundQuery() is live while testing idle channel 50 (2412681).
+	C << sound('tone_b.wav', repeat = 1, channel = 51, volume = 40)
+	var/list/snap_w = nt_sound_wait_snap(C, 51, 1, 20)
+	CHECK_EQ(islist(snap_w) && istype(nt_sound_find(snap_w, 51), /sound), 1)
+
+	// SOUND_UPDATE on an idle channel with a file must NOT start playback.
+	var/sound/s_idle = new()
+	s_idle.file = 'tone_a.wav'
+	s_idle.channel = 50
+	s_idle.wait = 0
+	s_idle.repeat = 1
+	s_idle.status = SOUND_UPDATE
+	s_idle.volume = 50
+	C << s_idle
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+	var/list/snap_idle = nt_sound_snapshot(C)
+	CHECK_EQ(islist(snap_idle), 1)
+	CHECK_EQ(istype(nt_sound_find(snap_idle, 51), /sound), 1)
+	CHECK_EQ(isnull(nt_sound_find(snap_idle, 50)), 1)
+
+	// Update an active loop without a file and with repeat=1 -> same file keeps playing.
+	C << sound('tone_a.wav', repeat = 1, channel = 50, volume = 50)
+	var/list/snap_on = nt_sound_wait_snap(C, 50, 1, 20)
+	var/sound/q0 = nt_sound_find(snap_on, 50)
+	CHECK_EQ(islist(snap_on) && istype(q0) && q0.file == 'tone_a.wav', 1)
+
+	var/sound/s_upd = sound(null, repeat = 1, channel = 50, volume = 25)
+	s_upd.status = SOUND_UPDATE
+	C << s_upd
+	CHECK_EQ(nt_sound_sync_cmd(C), 1)
+	var/list/snap_upd = nt_sound_snapshot(C)
+	var/sound/q1 = nt_sound_find(snap_upd, 50)
+	CHECK_EQ(islist(snap_upd) && istype(q1) && q1.file == 'tone_a.wav' && q1.repeat == 1, 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_channel_stop()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Two distinct loops on separate named channels; stopping one leaves the other active (1518573).
+	C << sound('tone_a.wav', repeat = 1, channel = 10, volume = 50)
+	C << sound('tone_b.wav', repeat = 1, channel = 11, volume = 50)
+	var/ticks = 0
+	var/list/snap0 = null
+	var/sound/q10 = null
+	var/sound/q11 = null
+	while(ticks < 20)
+		snap0 = nt_sound_snapshot(C)
+		if(!islist(snap0))
+			break
+		q10 = nt_sound_find(snap0, 10)
+		q11 = nt_sound_find(snap0, 11)
+		if(q10 && q11)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap0) && istype(q10) && q10.file == 'tone_a.wav', 1)
+	CHECK_EQ(istype(q11) && q11.file == 'tone_b.wav', 1)
+
+	C << sound(null, channel = 10)
+	var/list/snap_s10 = nt_sound_wait_snap(C, 10, 0, 20)
+	var/sound/q11_after = nt_sound_find(snap_s10, 11)
+	CHECK_EQ(islist(snap_s10) && isnull(nt_sound_find(snap_s10, 10)), 1)
+	CHECK_EQ(istype(q11_after) && q11_after.file == 'tone_b.wav', 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_high_positional()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// 3D positional loops on high channels 128 and 129 remain independently controllable (802153).
+	var/sound/s128 = sound('tone_a.wav', repeat = 1, channel = 128, volume = 50)
+	s128.x = 1
+	s128.y = 0
+	s128.z = 0
+	var/sound/s129 = sound('tone_b.wav', repeat = 1, channel = 129, volume = 50)
+	s129.x = -1
+	s129.y = 0
+	s129.z = 0
+	C << s128
+	C << s129
+	var/ticks = 0
+	var/list/snap0 = null
+	var/sound/q128 = null
+	var/sound/q129 = null
+	while(ticks < 20)
+		snap0 = nt_sound_snapshot(C)
+		if(!islist(snap0))
+			break
+		q128 = nt_sound_find(snap0, 128)
+		q129 = nt_sound_find(snap0, 129)
+		if(q128 && q129)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap0) && istype(q128) && q128.channel == 128, 1)
+	CHECK_EQ(istype(q129) && q129.channel == 129, 1)
+
+	var/sound/sp = sound(null, repeat = 1, channel = 128)
+	sp.status = SOUND_UPDATE | SOUND_PAUSED
+	C << sp
+	ticks = 0
+	var/list/snap_p = null
+	var/sound/qp = null
+	var/sound/q129_p = null
+	while(ticks < 20)
+		snap_p = nt_sound_snapshot(C)
+		if(!islist(snap_p))
+			break
+		qp = nt_sound_find(snap_p, 128)
+		q129_p = nt_sound_find(snap_p, 129)
+		if(qp && (qp.status & SOUND_PAUSED))
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_p) && istype(qp) && (qp.status & SOUND_PAUSED) != 0, 1)
+	CHECK_EQ(istype(q129_p) && !(q129_p.status & SOUND_PAUSED), 1)
+
+	C << sound(null, channel = 128)
+	var/list/snap_s128 = nt_sound_wait_snap(C, 128, 0, 20)
+	CHECK_EQ(islist(snap_s128) && isnull(nt_sound_find(snap_s128, 128)), 1)
+	CHECK_EQ(istype(nt_sound_find(snap_s128, 129), /sound), 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)
+
+/proc/test_client_sound_clear_queue()
+	nt_sound_require_ready()
+	var/client/C = nt_client
+
+	// Queue a 2.0 s loop behind a 1.0 s cue on ch 2 (subject) and ch 4 (uncleared control) (100408).
+	C << sound('tone_b.wav', repeat = 0, channel = 2, volume = 50)
+	C << sound('tone_a.wav', repeat = 1, wait = 1, channel = 2, volume = 50)
+	C << sound('tone_b.wav', repeat = 0, channel = 4, volume = 50)
+	C << sound('tone_a.wav', repeat = 1, wait = 1, channel = 4, volume = 50)
+
+	var/ticks = 0
+	var/list/snap0 = null
+	var/sound/q2 = null
+	var/sound/q4 = null
+	while(ticks < 20)
+		snap0 = nt_sound_snapshot(C)
+		if(!islist(snap0))
+			break
+		q2 = nt_sound_find(snap0, 2)
+		q4 = nt_sound_find(snap0, 4)
+		if(q2 && q4)
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap0) && istype(q2) && q2.file == 'tone_b.wav' && q2.wait > 1.5, 1)
+	CHECK_EQ(istype(q4) && q4.file == 'tone_b.wav' && q4.wait > 1.5, 1)
+
+	// Clear channel 2; verify ch 2 disappears while ch 4 remains active and advances to tone_a.wav.
+	C << sound(null, channel = 2)
+	var/list/snap_clr = nt_sound_wait_snap(C, 2, 0, 20)
+	CHECK_EQ(islist(snap_clr) && isnull(nt_sound_find(snap_clr, 2)), 1)
+	CHECK_EQ(istype(nt_sound_find(snap_clr, 4), /sound), 1)
+
+	ticks = 0
+	var/list/snap_adv = null
+	var/sound/q4_adv = null
+	while(ticks < 45)
+		snap_adv = nt_sound_snapshot(C)
+		if(!islist(snap_adv))
+			break
+		q4_adv = nt_sound_find(snap_adv, 4)
+		if(q4_adv && q4_adv.file == 'tone_a.wav')
+			break
+		sleep(1)
+		ticks++
+	CHECK_EQ(islist(snap_adv) && istype(q4_adv) && q4_adv.file == 'tone_a.wav', 1)
+	CHECK_EQ(isnull(nt_sound_find(snap_adv, 2)), 1)
+
+	C << sound(null)
+	CHECK_EQ(nt_sound_wait_empty(C, 20), 1)

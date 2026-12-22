@@ -1,0 +1,101 @@
+macro "macro_main"
+	elem "F2"
+		name = "F2"
+		command = "nt-macro-down F2"
+	elem "F2+UP"
+		name = "F2+UP"
+		command = "nt-macro-up F2"
+	elem "F3"
+		name = "F3"
+		command = "nt-macro-down F3"
+	elem "F3+UP"
+		name = "F3+UP"
+		command = "nt-macro-up F3"
+	elem "F4"
+		name = "F4"
+		command = "nt-macro-end init"
+	elem "F5"
+		name = "F5"
+		command = ".click"
+	elem "CTRL+E"
+		name = "CTRL+E"
+		command = "nt-macro-down CTRL_E"
+	elem "K"
+		name = "K"
+		command = "nt-macro-down K"
+	elem "K+REP"
+		name = "K+REP"
+		command = "nt-macro-rep K"
+	elem "K+UP"
+		name = "K+UP"
+		command = "nt-macro-up K"
+	elem "W"
+		name = "W"
+		command = ".north"
+	elem "D"
+		name = "D"
+		command = ".east"
+	elem "S"
+		name = "S"
+		command = ".south"
+	elem "A"
+		name = "A"
+		command = ".west"
+	elem "NORTH"
+		name = "NORTH"
+		command = ".north"
+	elem "EAST"
+		name = "EAST"
+		command = ".east"
+	elem "SOUTH"
+		name = "SOUTH"
+		command = ".south"
+	elem "WEST"
+		name = "WEST"
+		command = ".west"
+
+macro "macro_alt"
+	elem "F2"
+		name = "F2"
+		command = "nt-macro-alt F2"
+	elem "F4"
+		name = "F4"
+		command = "nt-macro-end init"
+
+window "default"
+	elem "default"
+		type = MAIN
+		pos = 40,40
+		size = 240x240
+		is-default = true
+		title = "Naptime Input"
+		titlebar = false
+		statusbar = false
+		can-close = true
+		can-minimize = false
+		can-resize = false
+		macro = "macro_main"
+	elem "map1"
+		type = MAP
+		pos = 0,0
+		size = 160x160
+		is-default = true
+		icon-size = 32
+		drop-zone = true
+	elem "input1"
+		type = INPUT
+		pos = 0,172
+		size = 160x24
+		command = "nt-input-submit "
+	elem "nondrop_label"
+		type = LABEL
+		pos = 168,0
+		size = 64x64
+		text = "nondrop"
+		drop-zone = false
+	elem "drop_label"
+		type = LABEL
+		pos = 168,72
+		size = 64x64
+		text = "drop"
+		drop-zone = true

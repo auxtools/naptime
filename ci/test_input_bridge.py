@@ -1,0 +1,1428 @@
+#!/usr/bin/env python3
+"""Offline unit tests for client/input_bridge.py (mocked xdotool, no Wine/Xvfb)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "client"))
+import input_bridge as ib  # noqa: E402
+
+
+def cp(rc: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(["xdotool"], rc, stdout=stdout, stderr=stderr)
+
+
+class InputBridgeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.world_dir = Path(self.tmp.name) / "world"
+        self.art_dir = Path(self.tmp.name) / "art"
+        self.world_dir.mkdir()
+        self.art_dir.mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _make_bridge(self, fake_run):
+        with mock.patch("shutil.which", return_value="/usr/bin/xdotool"):
+            with mock.patch.object(ib.InputBridge, "_query_display_size"):
+                bridge = ib.InputBridge(self.world_dir, self.art_dir, display=":99")
+        bridge._run_xdo = fake_run  # type: ignore[method-assign]
+        return bridge
+
+    def test_focus_mismatch_fails_click(self) -> None:
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "9999\n")  # Wrong window focused!
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=0\nY=0\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "2",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "error")
+        self.assertIn("focus_mismatch", str(ack["detail"]))
+        self.assertEqual(ack["seq"], "1")
+        self.assertEqual(ack["gen"], "2")
+        self.assertEqual(ack["action"], "click")
+
+    def test_pointer_mismatch_fails_click(self) -> None:
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=0\nY=0\n")  # Did not move to (87, 88)!
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "2",
+                "gen": "3",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "error")
+        self.assertIn("pointer_mismatch:expected=87,88,got=0,0", str(ack["detail"]))
+
+    def test_failed_release_preserves_held_state_and_fails_release_all(self) -> None:
+        fail_release = {"enabled": True}
+        ptr = {"x": 87, "y": 88}
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                ptr["x"], ptr["y"] = int(args[1]), int(args[2])
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, f"X={ptr['x']}\nY={ptr['y']}\n")
+            if args[:1] in (("mouseup",), ("keyup",)):
+                return cp(1 if fail_release["enabled"] else 0)
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        self.assertEqual(
+            bridge.handle_request({"seq": "1", "gen": "1", "title": "Naptime Input", "action": "mousedown", "button": "1"})["status"],
+            "ok",
+        )
+        self.assertEqual(
+            bridge.handle_request({"seq": "2", "gen": "1", "title": "Naptime Input", "action": "keydown", "key": "k"})["status"],
+            "ok",
+        )
+        self.assertEqual(bridge.held_buttons, {1})
+        self.assertEqual(bridge.held_keys, {"k"})
+
+        # Direct mouseup/keyup failure preserves held state
+        ack_up = bridge.handle_request({"seq": "3", "gen": "1", "title": "Naptime Input", "action": "mouseup", "button": "1"})
+        self.assertEqual(ack_up["status"], "error")
+        self.assertEqual(bridge.held_buttons, {1})
+
+        ack_ku = bridge.handle_request({"seq": "4", "gen": "1", "title": "Naptime Input", "action": "keyup", "key": "k"})
+        self.assertEqual(ack_ku["status"], "error")
+        self.assertEqual(bridge.held_keys, {"k"})
+
+        # release_all fails and preserves held sets while xdotool fails
+        ack_rel1 = bridge.handle_request({"seq": "5", "gen": "1", "title": "Naptime Input", "action": "release_all"})
+        self.assertEqual(ack_rel1["status"], "error")
+        self.assertEqual(bridge.held_buttons, {1})
+        self.assertEqual(bridge.held_keys, {"k"})
+
+        # Once xdotool succeeds again, release_all drains held sets cleanly
+        fail_release["enabled"] = False
+        ack_rel2 = bridge.handle_request({"seq": "6", "gen": "1", "title": "Naptime Input", "action": "release_all"})
+        self.assertEqual(ack_rel2["status"], "ok")
+        self.assertEqual(bridge.held_buttons, set())
+        self.assertEqual(bridge.held_keys, set())
+
+    def test_ambiguous_window_title_rejected(self) -> None:
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n1002\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request({"seq": "1", "gen": "1", "title": "Naptime Input", "action": "focus"})
+        self.assertEqual(ack["status"], "error")
+        self.assertIn("ambiguous_window_match:2", str(ack["detail"]))
+
+    def test_parse_mods_comma_and_plus(self) -> None:
+        bridge = self._make_bridge(lambda *_a, **_k: cp(0))
+        self.assertEqual(bridge._parse_mods("Shift_L,Control_L"), ["Shift_L", "Control_L"])
+        self.assertEqual(bridge._parse_mods("Shift_L+Control_L+Alt_L"), ["Shift_L", "Control_L", "Alt_L"])
+
+    def test_ppm_p6_8bit_and_16bit_crop_and_png(self) -> None:
+        # 2x2 8-bit PPM
+        rgb8 = bytes([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120])
+        w8, h8, out8 = ib.parse_ppm_p6(b"P6\n2 2\n255\n" + rgb8)
+        self.assertEqual((w8, h8, out8), (2, 2, rgb8))
+        # 2x2 16-bit PPM (big-endian; high byte matches 8-bit sample)
+        raw16 = bytearray()
+        for b in rgb8:
+            raw16.extend([b, b])
+        w16, h16, out16 = ib.parse_ppm_p6(b"P6\n2 2\n65535\n" + bytes(raw16))
+        self.assertEqual((w16, h16, out16), (2, 2, rgb8))
+        cropped = ib.crop_rgb(out16, 2, 2, 1, 1, 1, 1)
+        self.assertEqual(cropped, bytes([100, 110, 120]))
+        png = ib.encode_png_rgb(1, 1, cropped)
+        self.assertTrue(png.startswith(ib.PNG_SIG))
+
+    def test_outside_and_inset_validation(self) -> None:
+        bridge = self._make_bridge(lambda *_a, **_k: cp(0))
+        geom = {"X": 10, "Y": 10, "WIDTH": 240, "HEIGHT": 240}
+        with self.assertRaises(ValueError):
+            bridge.resolve_coords({"coord": "outside", "side": "left", "margin": "40"}, geom)
+        with self.assertRaises(ValueError):
+            bridge.compute_insets(geom, {"inner_w": "300", "inner_h": "240"})
+        self.assertEqual(
+            bridge.resolve_coords({"coord": "outside", "side": "right", "margin": "40"}, geom),
+            (290, 130),
+        )
+
+    def test_nofocus_rejects_foreign_window_and_allows_same_pid_popup(self) -> None:
+        state = {"focus": "9999", "pids": {"1001": "4242", "1002": "4242", "9999": "7777"}}
+        windowfocus_calls: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                windowfocus_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, state["focus"] + "\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, state["pids"].get(args[1], "") + "\n")
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=80\nY=80\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        # Foreign window (9999, PID 7777 != 4242) MUST fail even with nofocus=1
+        ack_bad = bridge.handle_request(
+            {"seq": "1", "gen": "1", "title": "Naptime Input", "action": "type", "text": "ok42", "submit": "1", "nofocus": "1"}
+        )
+        self.assertEqual(ack_bad["status"], "error")
+        self.assertIn("nofocus_foreign_window", str(ack_bad["detail"]))
+        self.assertEqual(windowfocus_calls, [])
+
+        # Same-PID popup/dialog (1002, PID 4242 == 4242) MUST succeed without calling windowfocus
+        state["focus"] = "1002"
+        ack_ok = bridge.handle_request(
+            {"seq": "2", "gen": "1", "title": "Naptime Input", "action": "type", "text": "ok42", "submit": "1", "nofocus": "1"}
+        )
+        self.assertEqual(ack_ok["status"], "ok")
+        self.assertEqual(ack_ok["focus_wid"], "1002")
+        self.assertEqual(windowfocus_calls, [])
+
+    def test_save_diag_writes_artifact(self) -> None:
+        bridge = self._make_bridge(lambda *_a, **_k: cp(0))
+        ack = bridge.handle_request(
+            {"seq": "9", "gen": "3", "action": "save_diag", "out": "diag_test.txt", "body": "case%3Dfoo+bar%0Agen%3D3%0A"}
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual((self.art_dir / "diag_test.txt").read_text(encoding="utf-8"), "case=foo bar\ngen=3\n")
+
+    def test_type_decodes_url_encoded_spaces(self) -> None:
+        typed: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=80\nY=80\n")
+            if args[:1] == ("type",):
+                typed.append(args)
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {"seq": "10", "gen": "1", "title": "Naptime Input", "action": "type", "text": "w2act+plain_val", "submit": "0", "nofocus": "1"}
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(typed, [("type", "--delay", "10", "--", "w2act plain_val")])
+
+    def test_malformed_terminators_rejected_without_dispatch(self) -> None:
+        dispatched: list[dict] = []
+        bridge = self._make_bridge(lambda *_a, **_k: cp(0))
+        bridge.handle_request = lambda req: (dispatched.append(req) or {"status": "ok"})  # type: ignore[method-assign]
+
+        # END=10 must be rejected without dispatching
+        (self.world_dir / "input-req-1.txt").write_text(
+            "seq=1\ngen=1\naction=focus\nEND=10\n", encoding="utf-8"
+        )
+        # Trailing fields after END=1 must be rejected without dispatching
+        (self.world_dir / "input-req-2.txt").write_text(
+            "seq=2\ngen=1\naction=focus\nEND=1\nextra=bad\n", encoding="utf-8"
+        )
+        # Duplicate END=1 in body must be rejected without dispatching
+        (self.world_dir / "input-req-3.txt").write_text(
+            "seq=3\ngen=1\nEND=1\naction=focus\nEND=1\n", encoding="utf-8"
+        )
+        should_exit, code = bridge.process_pending_requests()
+        self.assertEqual((should_exit, code), (False, 0))
+        self.assertEqual(dispatched, [])
+        for seq in ("1", "2", "3"):
+            ack_path = self.world_dir / f"input-ack-{seq}.txt"
+            self.assertTrue(ack_path.is_file())
+            ack = ib.parse_kv_with_exact_end(ack_path.read_text(encoding="utf-8"))
+            self.assertIsNotNone(ack)
+            self.assertEqual(ack["status"], "error")
+            self.assertEqual(ack["detail"], "malformed_terminator")
+
+    def test_filename_mismatch_and_out_of_order_seq_rejected(self) -> None:
+        dispatched: list[str] = []
+        bridge = self._make_bridge(lambda *_a, **_k: cp(0))
+
+        def fake_handle(req: dict[str, str]) -> dict[str, object]:
+            dispatched.append(req["seq"])
+            return {"seq": req["seq"], "gen": req.get("gen", ""), "action": req.get("action", ""), "status": "ok"}
+
+        bridge.handle_request = fake_handle  # type: ignore[method-assign]
+
+        # Exact finding #6 regression: seq=8 in file 1, seq=7 in file 2 must BOTH be rejected
+        (self.world_dir / "input-req-1.txt").write_text("seq=8\ngen=1\naction=focus\nEND=1\n", encoding="utf-8")
+        (self.world_dir / "input-req-2.txt").write_text("seq=7\ngen=1\naction=focus\nEND=1\n", encoding="utf-8")
+        bridge.process_pending_requests()
+        self.assertEqual(dispatched, [])
+        for seq in ("1", "2"):
+            ack = ib.parse_kv_with_exact_end((self.world_dir / f"input-ack-{seq}.txt").read_text(encoding="utf-8"))
+            self.assertIsNotNone(ack)
+            self.assertEqual(ack["status"], "error")
+            self.assertIn("seq_filename_mismatch", ack["detail"])
+
+        # Valid seq=8 advances last_seq to 8, then filename-matched decreasing seq=7 MUST be rejected
+        (self.world_dir / "input-req-8.txt").write_text("seq=8\ngen=1\naction=focus\nEND=1\n", encoding="utf-8")
+        bridge.process_pending_requests()
+        self.assertEqual(dispatched, ["8"])
+
+        (self.world_dir / "input-req-7.txt").write_text("seq=7\ngen=1\naction=focus\nEND=1\n", encoding="utf-8")
+        bridge.process_pending_requests()
+        self.assertEqual(dispatched, ["8"])
+        ack7 = ib.parse_kv_with_exact_end((self.world_dir / "input-ack-7.txt").read_text(encoding="utf-8"))
+        self.assertIsNotNone(ack7)
+        self.assertEqual(ack7["status"], "error")
+        self.assertIn("seq_not_increasing", ack7["detail"])
+
+        # Higher seq=10 after seq=8 succeeds
+        (self.world_dir / "input-req-10.txt").write_text("seq=10\ngen=1\naction=focus\nEND=1\n", encoding="utf-8")
+        bridge.process_pending_requests()
+        self.assertEqual(dispatched, ["8", "10"])
+
+    def test_action_stop_clean_and_failed_release(self) -> None:
+        # Clean action=stop: releases held key & button, writes exact END=1 status=ok ack, exits 0
+        bridge_ok = self._make_bridge(lambda *_a, **_k: cp(0))
+        bridge_ok.held_buttons.add(1)
+        bridge_ok.held_keys.add("Shift_L")
+        (self.world_dir / "input-req-900001.txt").write_text(
+            "seq=900001\ngen=shutdown\naction=stop\nEND=1\n", encoding="utf-8"
+        )
+        rc_ok = ib.run_bridge_loop(bridge_ok, stop_file=None, poll_interval=0.005)
+        self.assertEqual(rc_ok, 0)
+        self.assertEqual(bridge_ok.held_buttons, set())
+        self.assertEqual(bridge_ok.held_keys, set())
+        raw_ok = (self.world_dir / "input-ack-900001.txt").read_text(encoding="utf-8")
+        self.assertTrue(raw_ok.rstrip("\n").endswith("\nEND=1"))
+        ack_ok = ib.parse_kv_with_exact_end(raw_ok)
+        self.assertEqual(
+            ack_ok,
+            {"seq": "900001", "gen": "shutdown", "action": "stop", "status": "ok", "detail": "stopped"},
+        )
+
+        # Failed release on action=stop: writes status=error ack and exits non-zero (1)
+        bridge_fail = self._make_bridge(
+            lambda *args, **_k: cp(1) if args[:1] in (("mouseup",), ("keyup",)) else cp(0)
+        )
+        bridge_fail.held_buttons.add(1)
+        bridge_fail.held_keys.add("k")
+        (self.world_dir / "input-req-900002.txt").write_text(
+            "seq=900002\ngen=shutdown\naction=stop\nEND=1\n", encoding="utf-8"
+        )
+        rc_fail = ib.run_bridge_loop(bridge_fail, stop_file=None, poll_interval=0.005)
+        self.assertNotEqual(rc_fail, 0)
+        self.assertEqual(bridge_fail.held_buttons, {1})
+        self.assertEqual(bridge_fail.held_keys, {"k"})
+        ack_fail = ib.parse_kv_with_exact_end(
+            (self.world_dir / "input-ack-900002.txt").read_text(encoding="utf-8")
+        )
+        self.assertIsNotNone(ack_fail)
+        self.assertEqual(ack_fail["seq"], "900002")
+        self.assertEqual(ack_fail["gen"], "shutdown")
+        self.assertEqual(ack_fail["action"], "stop")
+        self.assertEqual(ack_fail["status"], "error")
+        self.assertIn("release_failed:", ack_fail["detail"])
+
+    def test_stop_file_shutdown_fails_nonzero_on_release_failure(self) -> None:
+        stop_file = self.world_dir / "bridge.stop"
+        stop_file.write_text("stop\n", encoding="utf-8")
+
+        bridge_fail = self._make_bridge(
+            lambda *args, **_k: cp(1) if args[:1] in (("mouseup",), ("keyup",)) else cp(0)
+        )
+        bridge_fail.held_buttons.add(1)
+        rc_fail = ib.run_bridge_loop(bridge_fail, stop_file=stop_file, poll_interval=0.005)
+        self.assertNotEqual(rc_fail, 0)
+        self.assertEqual(bridge_fail.held_buttons, {1})
+
+        bridge_ok = self._make_bridge(lambda *_a, **_k: cp(0))
+        bridge_ok.held_buttons.add(1)
+        rc_ok = ib.run_bridge_loop(bridge_ok, stop_file=stop_file, poll_interval=0.005)
+        self.assertEqual(rc_ok, 0)
+        self.assertEqual(bridge_ok.held_buttons, set())
+
+    def test_open_popup_fails_when_sibling_window_exists_and_pixels_unchanged(self) -> None:
+        # Mocked negative test: a second same-PID sibling window (1002) is ALREADY visible before click,
+        # no new popup window appears, and sampled root pixels remain unchanged -> MUST error.
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    return cp(0, "1001\n1002\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n")
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=87\nY=88\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        bridge.sample_root_patch = lambda *_a, **_k: b"\x20\xe0\xc0" * 81  # type: ignore[method-assign]
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "open_popup",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+                "timeout": "0.1",
+            }
+        )
+        self.assertEqual(ack["status"], "error")
+        self.assertIn("popup_not_opened", str(ack["detail"]))
+
+    def test_open_popup_succeeds_on_new_popup_or_changed_patch(self) -> None:
+        clicked = {"done": False}
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    return cp(0, "1001\n1002\n1003\n" if clicked["done"] else "1001\n1002\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n")
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=87\nY=88\n")
+            if args[:1] == ("click",):
+                clicked["done"] = True
+                return cp(0)
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        bridge.sample_root_patch = lambda *_a, **_k: b"\x20\xe0\xc0" * 81  # type: ignore[method-assign]
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "open_popup",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+                "timeout": "0.2",
+            }
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(ack["popup_opened"], 1)
+        self.assertEqual(ack["clicked"], 1)
+        self.assertEqual(ack["obs_valid"], 1)
+        self.assertEqual(ack["popup_wid"], "1003")
+        self.assertEqual(ack["new_wids"], 1)
+
+    def test_open_popup_allow_no_popup_verified_vs_error_propagation(self) -> None:
+        # 1. Verified click + valid before/after observations with unchanged sibling -> ok with popup_opened=0
+        state = {"focus": "1001", "click_rc": 0, "after_patch_ok": True, "pid": "4242"}
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    return cp(0, "1001\n1002\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, f"{state['focus']}\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, f"{state['pid']}\n") if state["pid"] else cp(1, "")
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=87\nY=88\n")
+            if args[:1] == ("click",):
+                return cp(state["click_rc"])
+            return cp(0)
+
+        base_req = {
+            "seq": "1",
+            "gen": "1",
+            "title": "Naptime Input",
+            "action": "open_popup",
+            "allow_no_popup": "1",
+            "coord": "dm",
+            "x": "48",
+            "y": "112",
+            "map_x": "0",
+            "map_y": "0",
+            "map_w": "160",
+            "map_h": "160",
+            "inner_w": "240",
+            "inner_h": "240",
+            "timeout": "0.06",
+        }
+
+        bridge = self._make_bridge(fake_run)
+        calls = {"n": 0}
+
+        def fake_patch(*_a, **_k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return b"\x20\xe0\xc0" * 81
+            return (b"\x20\xe0\xc0" * 81) if state["after_patch_ok"] else b""
+
+        bridge.sample_root_patch = fake_patch  # type: ignore[method-assign]
+        ack_none = bridge.handle_request(base_req)
+        self.assertEqual(ack_none["status"], "ok")
+        self.assertEqual(ack_none["popup_opened"], 0)
+        self.assertEqual(ack_none["clicked"], 1)
+        self.assertEqual(ack_none["obs_valid"], 1)
+
+        # 2. Focus mismatch (rejected click) with allow_no_popup=1 -> MUST return status=error
+        state["focus"] = "9999"
+        calls["n"] = 0
+        ack_focus = bridge.handle_request({**base_req, "seq": "2"})
+        self.assertEqual(ack_focus["status"], "error")
+        self.assertIn("focus_mismatch", str(ack_focus["detail"]))
+
+        # 3. Failed xdotool click with allow_no_popup=1 -> MUST return status=error
+        state["focus"] = "1001"
+        state["click_rc"] = 1
+        calls["n"] = 0
+        ack_clk = bridge.handle_request({**base_req, "seq": "3"})
+        self.assertEqual(ack_clk["status"], "error")
+
+        # 4. Failed after-click patch observation with allow_no_popup=1 -> MUST return status=error
+        state["click_rc"] = 0
+        state["after_patch_ok"] = False
+        calls["n"] = 0
+        ack_obs = bridge.handle_request({**base_req, "seq": "4"})
+        self.assertEqual(ack_obs["status"], "error")
+        self.assertIn("popup_observation_invalid", str(ack_obs["detail"]))
+
+        # 5. Unavailable before observations (no PID and no patch) -> MUST return status=error
+        state["after_patch_ok"] = True
+        state["pid"] = ""
+        bridge.sample_root_patch = lambda *_a, **_k: b""  # type: ignore[method-assign]
+        ack_unavail = bridge.handle_request({**base_req, "seq": "5"})
+        self.assertEqual(ack_unavail["status"], "error")
+        self.assertIn("popup_observation_unavailable", str(ack_unavail["detail"]))
+
+    def test_open_popup_rejects_failed_or_incomplete_pid_baseline(self) -> None:
+        # Strict-mode negative test: unchanged sibling (1001, 1002) with ONLY the initial
+        # PID window search failing (or returning incomplete baseline missing target wid 1001)
+        # MUST fail before clicking rather than counting existing windows as newly opened.
+        for first_resp in (cp(1, ""), cp(0, "1002\n")):
+            pid_calls = {"n": 0}
+            clicks = {"n": 0}
+
+            def fake_run(*args, _first=first_resp, _pc=pid_calls, _ck=clicks, **_kw):
+                if args[:2] == ("search", "--onlyvisible"):
+                    if "--pid" in args:
+                        _pc["n"] += 1
+                        return _first if _pc["n"] == 1 else cp(0, "1001\n1002\n")
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowname",):
+                    return cp(0, "Naptime Input\n")
+                if args[:1] == ("getwindowgeometry",):
+                    return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if args[:1] == ("windowfocus",):
+                    return cp(0)
+                if args[:1] == ("getwindowfocus",):
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowpid",):
+                    return cp(0, "4242\n")
+                if args[:1] == ("getmouselocation",):
+                    return cp(0, "X=87\nY=88\n")
+                if args[:1] == ("click",):
+                    _ck["n"] += 1
+                    return cp(0)
+                return cp(0)
+
+            bridge = self._make_bridge(fake_run)
+            bridge.sample_root_patch = lambda *_a, **_k: b"\x20\xe0\xc0" * 81  # type: ignore[method-assign]
+            ack = bridge.handle_request(
+                {
+                    "seq": "1",
+                    "gen": "1",
+                    "title": "Naptime Input",
+                    "action": "open_popup",
+                    "coord": "dm",
+                    "x": "48",
+                    "y": "112",
+                    "map_x": "0",
+                    "map_y": "0",
+                    "map_w": "160",
+                    "map_h": "160",
+                    "inner_w": "240",
+                    "inner_h": "240",
+                    "timeout": "0.1",
+                }
+            )
+            self.assertEqual(ack["status"], "error")
+            self.assertIn("popup_baseline_incomplete", str(ack["detail"]))
+            self.assertEqual(clicks["n"], 0)
+
+    def test_list_windows_clean_nomatch_and_match(self) -> None:
+        # Clean no-match: xdotool search returns rc=1 with empty stdout and empty stderr.
+        def fake_nomatch(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(1, "", "")
+            return cp(0)
+
+        bridge_nm = self._make_bridge(fake_nomatch)
+        ack_nm = bridge_nm.handle_request(
+            {"seq": "1", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+        )
+        self.assertEqual(ack_nm["status"], "ok")
+        self.assertEqual(ack_nm["count"], 0)
+        self.assertEqual(ack_nm["windows"], "")
+
+        # Clean match: xdotool search returns rc=0 with window ID and clean getwindowname.
+        def fake_match(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n", "")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "click\n", "")
+            return cp(0)
+
+        bridge_m = self._make_bridge(fake_match)
+        ack_m = bridge_m.handle_request(
+            {"seq": "2", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+        )
+        self.assertEqual(ack_m["status"], "ok")
+        self.assertEqual(ack_m["count"], 1)
+        self.assertEqual(ack_m["windows"], "1001:click")
+
+    def test_list_windows_rejects_failed_queries_and_stderr(self) -> None:
+        # Exit 2 with error and empty stdout must return status=error (never count=0).
+        for bad_res in (
+            cp(2, "", "X11 connection error\n"),
+            cp(2, "", ""),
+            cp(1, "", "Invalid regex\n"),
+            cp(1, "1001\n", ""),
+            cp(0, "", "XGetWindowProperty failed\n"),
+        ):
+            def fake_bad(*args, _bad=bad_res, **_kw):
+                if args[:2] == ("search", "--onlyvisible"):
+                    return _bad
+                return cp(0)
+
+            bridge = self._make_bridge(fake_bad)
+            ack = bridge.handle_request(
+                {"seq": "1", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+            )
+            self.assertEqual(ack["status"], "error", f"Expected error for {bad_res!r}, got {ack!r}")
+            self.assertIn("list_windows_search_failed", str(ack["detail"]))
+
+        # getwindowname error must also fail closed rather than returning an empty name.
+        def fake_bad_name(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n", "")
+            if args[:1] == ("getwindowname",):
+                return cp(1, "", "BadWindow\n")
+            return cp(0)
+
+        bridge_bn = self._make_bridge(fake_bad_name)
+        ack_bn = bridge_bn.handle_request(
+            {"seq": "2", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+        )
+        self.assertEqual(ack_bn["status"], "error")
+        self.assertIn("list_windows_name_failed", str(ack_bn["detail"]))
+
+    def test_no_sync_flag_on_mousemove_and_windowfocus(self) -> None:
+        calls: list[tuple] = []
+        focus = {"wid": "9999"}
+        ptr = {"x": 10, "y": 20}
+
+        def fake_run(*args, **_kw):
+            calls.append(args)
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                self.assertNotIn("--sync", args)
+                focus["wid"] = args[1]
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, f"{focus['wid']}\n")
+            if args[:1] == ("mousemove",):
+                self.assertNotIn("--sync", args)
+                ptr["x"], ptr["y"] = int(args[1]), int(args[2])
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, f"X={ptr['x']}\nY={ptr['y']}\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(ack["focus_wid"], "1001")
+        self.assertEqual(ack["ptr_x"], 87)
+        self.assertEqual(ack["ptr_y"], 88)
+        self.assertTrue(any(c[:1] == ("windowfocus",) for c in calls))
+        self.assertTrue(any(c[:1] == ("mousemove",) for c in calls))
+        for c in calls:
+            self.assertNotIn("--sync", c)
+
+    def test_already_focused_and_at_coords_skip_windowfocus_and_mousemove(self) -> None:
+        focus_calls: list[tuple] = []
+        move_calls: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                focus_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                move_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=87\nY=88\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(focus_calls, [])
+        self.assertEqual(move_calls, [])
+
+    def test_delayed_pointer_and_focus_arrival_passes(self) -> None:
+        focus_polls = {"n": 0}
+        ptr_polls = {"n": 0}
+        move_calls: list[tuple] = []
+        focus_calls: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                focus_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                focus_polls["n"] += 1
+                # Initial check + first 2 polls return old wid; 3rd poll after windowfocus succeeds
+                return cp(0, "1001\n" if focus_polls["n"] >= 4 else "9999\n")
+            if args[:1] == ("mousemove",):
+                move_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                ptr_polls["n"] += 1
+                # Wait until mousemove has been issued, then arrive on the 3rd post-move poll
+                if move_calls and ptr_polls["n"] >= 4:
+                    return cp(0, "X=87\nY=88\n")
+                return cp(0, "X=10\nY=20\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "click",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(ack["focus_wid"], "1001")
+        self.assertEqual(ack["ptr_x"], 87)
+        self.assertEqual(ack["ptr_y"], 88)
+        self.assertEqual(focus_calls, [("windowfocus", "1001")])
+        self.assertEqual(move_calls, [("mousemove", "87", "88")])
+
+    def test_stuck_pointer_retries_once_and_returns_error(self) -> None:
+        move_calls: list[tuple] = []
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                move_calls.append(args)
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=5\nY=6\n")
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack = bridge.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "move",
+                "coord": "dm",
+                "x": "48",
+                "y": "112",
+                "map_x": "0",
+                "map_y": "0",
+                "map_w": "160",
+                "map_h": "160",
+                "inner_w": "240",
+                "inner_h": "240",
+            }
+        )
+        self.assertEqual(ack["status"], "error")
+        self.assertIn("pointer_mismatch:expected=87,88,got=5,6,rc=0", str(ack["detail"]))
+        self.assertEqual(move_calls, [("mousemove", "87", "88"), ("mousemove", "87", "88")])
+
+    def test_late_focus_match_past_deadline_suppresses_click(self) -> None:
+        # Scenario (a) from delta review: focus on 9999 targeting 1001, clock advances past
+        # 0.5s during windowfocus (+5.0s) or during post-focus getwindowfocus (+0.4s after
+        # +0.2s windowfocus) returning 1001. Neither case may dispatch a click.
+        for wf_delta, gf_delta in ((5.0, 4.5), (0.2, 0.4)):
+            clock = {"now": 100.0}
+            clicks: list[tuple] = []
+            seen_timeouts: list[tuple[str, float]] = []
+            focused = {"wid": "9999"}
+
+            def fake_run(*args, _wf=wf_delta, _gf=gf_delta, _clk=clock, _ck=clicks, _to=seen_timeouts, _f=focused, **kw):
+                if "timeout" in kw:
+                    _to.append((args[0], kw["timeout"]))
+                if args[:2] == ("search", "--onlyvisible"):
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowname",):
+                    return cp(0, "Naptime Input\n")
+                if args[:1] == ("getwindowgeometry",):
+                    return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if args[:1] == ("windowfocus",):
+                    _clk["now"] += _wf
+                    _f["wid"] = "1001"
+                    return cp(0)
+                if args[:1] == ("getwindowfocus",):
+                    if _f["wid"] == "1001":
+                        _clk["now"] += _gf
+                    return cp(0, f"{_f['wid']}\n")
+                if args[:1] == ("getmouselocation",):
+                    return cp(0, "X=87\nY=88\n")
+                if args[:1] == ("click",):
+                    _ck.append(args)
+                    return cp(0)
+                return cp(0)
+
+            bridge = self._make_bridge(fake_run)
+            with mock.patch.object(ib.time, "monotonic", side_effect=lambda _c=clock: _c["now"]):
+                ack = bridge.handle_request(
+                    {
+                        "seq": "1",
+                        "gen": "1",
+                        "title": "Naptime Input",
+                        "action": "click",
+                        "coord": "dm",
+                        "x": "48",
+                        "y": "112",
+                        "map_x": "0",
+                        "map_y": "0",
+                        "map_w": "160",
+                        "map_h": "160",
+                        "inner_w": "240",
+                        "inner_h": "240",
+                    }
+                )
+            self.assertEqual(ack["status"], "error", f"Expected error for wf={wf_delta}, gf={gf_delta}: {ack!r}")
+            self.assertIn("focus_timeout", str(ack["detail"]))
+            self.assertEqual(clicks, [], f"Click must NOT be dispatched after focus deadline (wf={wf_delta}, gf={gf_delta})")
+            # Every focus-phase subprocess call must be capped to remaining deadline (<= 0.5s)
+            focus_timeouts = [t for cmd, t in seen_timeouts if cmd in ("windowfocus", "getwindowfocus")]
+            self.assertTrue(focus_timeouts)
+            for t in focus_timeouts:
+                self.assertGreater(t, 0.0)
+                self.assertLessEqual(t, 0.5)
+            if wf_delta == 0.2:
+                # Second getwindowfocus must receive remaining ~0.3s, not 5.0s
+                gf_timeouts = [t for cmd, t in seen_timeouts if cmd == "getwindowfocus"]
+                self.assertEqual(len(gf_timeouts), 2)
+                self.assertAlmostEqual(gf_timeouts[1], 0.3, places=6)
+
+    def test_late_pointer_match_past_deadline_suppresses_click(self) -> None:
+        # Scenario (b) from delta review: focus already 1001, clock advances past 0.5s during
+        # mousemove (+5.0s) or during post-move getmouselocation (+0.4s after +0.2s mousemove)
+        # returning target (87, 88). Neither case may dispatch a click.
+        for mm_delta, gm_delta in ((5.0, 4.5), (0.2, 0.4)):
+            clock = {"now": 200.0}
+            clicks: list[tuple] = []
+            seen_timeouts: list[tuple[str, float]] = []
+            ptr = {"x": 0, "y": 0, "moved": False}
+
+            def fake_run(*args, _mm=mm_delta, _gm=gm_delta, _clk=clock, _ck=clicks, _to=seen_timeouts, _p=ptr, **kw):
+                if "timeout" in kw:
+                    _to.append((args[0], kw["timeout"]))
+                if args[:2] == ("search", "--onlyvisible"):
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowname",):
+                    return cp(0, "Naptime Input\n")
+                if args[:1] == ("getwindowgeometry",):
+                    return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if args[:1] == ("getwindowfocus",):
+                    return cp(0, "1001\n")
+                if args[:1] == ("mousemove",):
+                    _clk["now"] += _mm
+                    _p["x"], _p["y"], _p["moved"] = int(args[1]), int(args[2]), True
+                    return cp(0)
+                if args[:1] == ("getmouselocation",):
+                    if _p["moved"]:
+                        _clk["now"] += _gm
+                    return cp(0, f"X={_p['x']}\nY={_p['y']}\n")
+                if args[:1] == ("click",):
+                    _ck.append(args)
+                    return cp(0)
+                return cp(0)
+
+            bridge = self._make_bridge(fake_run)
+            with mock.patch.object(ib.time, "monotonic", side_effect=lambda _c=clock: _c["now"]):
+                ack = bridge.handle_request(
+                    {
+                        "seq": "1",
+                        "gen": "1",
+                        "title": "Naptime Input",
+                        "action": "click",
+                        "coord": "dm",
+                        "x": "48",
+                        "y": "112",
+                        "map_x": "0",
+                        "map_y": "0",
+                        "map_w": "160",
+                        "map_h": "160",
+                        "inner_w": "240",
+                        "inner_h": "240",
+                    }
+                )
+            self.assertEqual(ack["status"], "error", f"Expected error for mm={mm_delta}, gm={gm_delta}: {ack!r}")
+            self.assertIn("pointer_timeout", str(ack["detail"]))
+            self.assertEqual(clicks, [], f"Click must NOT be dispatched after pointer deadline (mm={mm_delta}, gm={gm_delta})")
+            ptr_timeouts = [t for cmd, t in seen_timeouts if cmd in ("mousemove", "getmouselocation")]
+            self.assertTrue(ptr_timeouts)
+            for t in ptr_timeouts:
+                self.assertGreater(t, 0.0)
+                self.assertLessEqual(t, 0.5)
+            if mm_delta == 0.2:
+                gm_timeouts = [t for cmd, t in seen_timeouts if cmd == "getmouselocation"]
+                self.assertEqual(len(gm_timeouts), 2)
+                self.assertAlmostEqual(gm_timeouts[1], 0.3, places=6)
+
+    def test_in_deadline_recovery_caps_timeouts_and_dispatches_click(self) -> None:
+        clock = {"now": 300.0}
+        clicks: list[tuple] = []
+        seen_timeouts: list[tuple[str, float]] = []
+        focused = {"wid": "9999"}
+        ptr = {"x": 0, "y": 0}
+
+        def fake_run(*args, **kw):
+            if "timeout" in kw:
+                seen_timeouts.append((args[0], kw["timeout"]))
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("windowfocus",):
+                clock["now"] += 0.15
+                focused["wid"] = "1001"
+                return cp(0)
+            if args[:1] == ("getwindowfocus",):
+                clock["now"] += 0.05
+                return cp(0, f"{focused['wid']}\n")
+            if args[:1] == ("mousemove",):
+                clock["now"] += 0.15
+                ptr["x"], ptr["y"] = int(args[1]), int(args[2])
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                clock["now"] += 0.05
+                return cp(0, f"X={ptr['x']}\nY={ptr['y']}\n")
+            if args[:1] == ("click",):
+                clicks.append(args)
+                return cp(0)
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        with mock.patch.object(ib.time, "monotonic", side_effect=lambda: clock["now"]):
+            ack = bridge.handle_request(
+                {
+                    "seq": "1",
+                    "gen": "1",
+                    "title": "Naptime Input",
+                    "action": "click",
+                    "coord": "dm",
+                    "x": "48",
+                    "y": "112",
+                    "map_x": "0",
+                    "map_y": "0",
+                    "map_w": "160",
+                    "map_h": "160",
+                    "inner_w": "240",
+                    "inner_h": "240",
+                }
+            )
+        self.assertEqual(ack["status"], "ok")
+        self.assertEqual(clicks, [("click", "1")])
+        wf_timeouts = [t for cmd, t in seen_timeouts if cmd == "windowfocus"]
+        gf_timeouts = [t for cmd, t in seen_timeouts if cmd == "getwindowfocus"]
+        mm_timeouts = [t for cmd, t in seen_timeouts if cmd == "mousemove"]
+        gm_timeouts = [t for cmd, t in seen_timeouts if cmd == "getmouselocation"]
+        self.assertAlmostEqual(gf_timeouts[0], 0.5, places=6)
+        self.assertAlmostEqual(wf_timeouts[0], 0.45, places=6)
+        self.assertAlmostEqual(gf_timeouts[1], 0.30, places=6)
+        self.assertAlmostEqual(gm_timeouts[0], 0.5, places=6)
+        self.assertAlmostEqual(mm_timeouts[0], 0.45, places=6)
+        self.assertAlmostEqual(gm_timeouts[1], 0.30, places=6)
+
+    def test_initial_query_past_deadline_suppresses_click(self) -> None:
+        # Even if the initial getwindowfocus or getmouselocation already matches, exceeding the
+        # 0.5s deadline during that initial query must reject without dispatching a click.
+        for slow_cmd, expected_err in (("getwindowfocus", "focus_timeout"), ("getmouselocation", "pointer_timeout")):
+            clock = {"now": 400.0}
+            clicks: list[tuple] = []
+
+            def fake_run(*args, _slow=slow_cmd, _clk=clock, _ck=clicks, **_kw):
+                if args[:2] == ("search", "--onlyvisible"):
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowname",):
+                    return cp(0, "Naptime Input\n")
+                if args[:1] == ("getwindowgeometry",):
+                    return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if args[:1] == ("getwindowfocus",):
+                    if _slow == "getwindowfocus":
+                        _clk["now"] += 0.6
+                    return cp(0, "1001\n")
+                if args[:1] == ("getmouselocation",):
+                    if _slow == "getmouselocation":
+                        _clk["now"] += 0.6
+                    return cp(0, "X=87\nY=88\n")
+                if args[:1] == ("click",):
+                    _ck.append(args)
+                    return cp(0)
+                return cp(0)
+
+            bridge = self._make_bridge(fake_run)
+            with mock.patch.object(ib.time, "monotonic", side_effect=lambda _c=clock: _c["now"]):
+                ack = bridge.handle_request(
+                    {
+                        "seq": "1",
+                        "gen": "1",
+                        "title": "Naptime Input",
+                        "action": "click",
+                        "coord": "dm",
+                        "x": "48",
+                        "y": "112",
+                        "map_x": "0",
+                        "map_y": "0",
+                        "map_w": "160",
+                        "map_h": "160",
+                        "inner_w": "240",
+                        "inner_h": "240",
+                    }
+                )
+            self.assertEqual(ack["status"], "error")
+            self.assertIn(expected_err, str(ack["detail"]))
+            self.assertEqual(clicks, [])
+
+
+def _extract_dm_proc(dm_path: Path, proc_name: str) -> str:
+    lines = dm_path.read_text(encoding="utf-8").splitlines()
+    start = None
+    header = f"/proc/{proc_name}("
+    for idx, line in enumerate(lines):
+        if line.startswith(header):
+            start = idx
+            break
+    if start is None:
+        raise AssertionError(f"proc {proc_name} not found in {dm_path}")
+    out = [lines[start]]
+    for line in lines[start + 1 :]:
+        if line and not line[0].isspace() and not line.startswith("//"):
+            break
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def _find_linux_byond_bin() -> Path | None:
+    env_root = os.environ.get("BYOND_ROOT")
+    candidates: list[Path] = []
+    if env_root:
+        candidates.append(Path(env_root))
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        byond_dir = parent / "byond"
+        if byond_dir.is_dir():
+            candidates.append(byond_dir)
+    for root in candidates:
+        for version_dir in sorted(root.iterdir(), reverse=True):
+            bin_dir = version_dir / "linux" / "byond" / "bin"
+            if (bin_dir / "DreamMaker").is_file() and (bin_dir / "DreamDaemon").is_file():
+                return bin_dir
+    dm = shutil.which("DreamMaker")
+    dd = shutil.which("DreamDaemon")
+    if dm and dd:
+        return Path(dm).parent
+    return None
+
+
+class InputHelperTypeTests(unittest.TestCase):
+    def _helper_path(self) -> Path:
+        return Path(ib.__file__).resolve().parent / "input_helper.dm"
+
+    def test_nt_in_type_source_guards_nonempty_submit(self) -> None:
+        src = _extract_dm_proc(self._helper_path(), "nt_in_type")
+        # Nonempty submit branch must NOT gate on winget(..., "focus") and fall through to submit=1
+        self.assertIn("if(submit && istext(text) && length(text))", src)
+        self.assertNotIn('if(submit && istext(text) && length(text) && winget(C, "input1", "focus") == "true")', src)
+        self.assertIn('winget(C, "input1", "focus") != "true"', src)
+        self.assertIn('if(!matched)', src)
+        self.assertIn('CRASH("input type failed: input1 text mismatch', src)
+        self.assertIn('return nt_in_key(C, "Return", nofocus)', src)
+
+    @unittest.skipUnless(_find_linux_byond_bin() is not None, "requires local Linux DreamMaker/DreamDaemon")
+    def test_nt_in_type_dm_paths_persistent_empty_lost_focus_and_last_attempt_recovery(self) -> None:
+        byond_bin = _find_linux_byond_bin()
+        assert byond_bin is not None
+        proc_src = _extract_dm_proc(self._helper_path(), "nt_in_type")
+        harness = f"""
+var/nt_in_inp_x = 0
+var/nt_in_inp_y = 172
+var/nt_in_inp_h = 24
+
+var/mock_active = 1
+var/mock_mode = ""
+var/mock_type_calls = 0
+var/mock_click_calls = 0
+var/mock_return_calls = 0
+var/mock_unchecked_submit_calls = 0
+var/mock_focus_reads = 0
+var/mock_text_reads = 0
+var/mock_last_error = ""
+
+/proc/nt_client_is_active(client/C)
+\treturn mock_active
+
+/proc/nt_in_click_client(client/C, cx, cy, button = 1, nofocus = 0)
+\tmock_click_calls++
+\treturn list("status" = "ok")
+
+/proc/nt_in_must_rpc(list/fields, timeout_ticks = 80)
+\tif(fields["action"] == "type")
+\t\tmock_type_calls++
+\t\tif(fields["submit"] == 1)
+\t\t\tmock_unchecked_submit_calls++
+\treturn list("status" = "ok")
+
+/proc/nt_in_key(client/C, key, nofocus = 0)
+\tif(key == "Return")
+\t\tmock_return_calls++
+\treturn list("status" = "ok", "key" = key)
+
+/proc/mock_winset(client/C, elem, params)
+\treturn
+
+/proc/mock_winget(client/C, elem, prop)
+\tif(prop == "focus")
+\t\tmock_focus_reads++
+\t\tif(mock_mode == "lost_focus_initial")
+\t\t\treturn "false"
+\t\tif(mock_mode == "lost_focus_during")
+\t\t\treturn mock_type_calls == 0 ? "true" : "false"
+\t\tif(mock_mode == "lost_focus_before_submit")
+\t\t\treturn mock_focus_reads >= 5 ? "false" : "true"
+\t\treturn "true"
+\tif(prop == "text")
+\t\tmock_text_reads++
+\t\tif(mock_mode == "persistent_empty")
+\t\t\treturn ""
+\t\tif(mock_mode == "recover_last_attempt")
+\t\t\tif(mock_type_calls == 1)
+\t\t\t\treturn ""
+\t\t\tif(mock_type_calls == 2)
+\t\t\t\treturn "wasd"
+\t\t\tif(mock_type_calls >= 3)
+\t\t\t\treturn "wasdk42"
+\t\t\treturn ""
+\t\tif(mock_mode == "lost_focus_before_submit")
+\t\t\treturn mock_type_calls >= 1 ? "wasdk42" : ""
+\t\treturn ""
+\treturn ""
+
+#define winget(C, elem, prop) mock_winget(C, elem, prop)
+#define winset(C, elem, params) mock_winset(C, elem, params)
+#define sleep(t)
+
+{proc_src}
+
+#undef winget
+#undef winset
+#undef sleep
+
+/proc/run_case(mode, text = "wasdk42", submit = 1)
+\tmock_active = 1
+\tmock_mode = mode
+\tmock_type_calls = 0
+\tmock_click_calls = 0
+\tmock_return_calls = 0
+\tmock_unchecked_submit_calls = 0
+\tmock_focus_reads = 0
+\tmock_text_reads = 0
+\tmock_last_error = ""
+\tvar/ok = 1
+\ttry
+\t\tnt_in_type(null, text, submit, 1)
+\tcatch(var/exception/E)
+\t\tok = 0
+\t\tmock_last_error = E.name
+\treturn "[mode]|ok=[ok]|type=[mock_type_calls]|click=[mock_click_calls]|ret=[mock_return_calls]|unck=[mock_unchecked_submit_calls]|err=[mock_last_error]"
+
+/world/New()
+\t..()
+\tvar/list/rows = list()
+\trows += run_case("persistent_empty")
+\trows += run_case("lost_focus_initial")
+\trows += run_case("lost_focus_during")
+\trows += run_case("lost_focus_before_submit")
+\trows += run_case("recover_last_attempt")
+\trows += run_case("lost_focus_initial", "plain", 0)
+\ttext2file(jointext(rows, "\\n") + "\\n", "out.txt")
+\tshutdown()
+"""
+        env = dict(os.environ)
+        env["LD_LIBRARY_PATH"] = str(byond_bin) + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        with tempfile.TemporaryDirectory(prefix="nt_in_type_dm_") as td:
+            td_path = Path(td)
+            dme = td_path / "harness.dme"
+            dme.write_text(harness, encoding="utf-8")
+            dm_res = subprocess.run(
+                [str(byond_bin / "DreamMaker"), str(dme)],
+                cwd=td,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            self.assertEqual(dm_res.returncode, 0, f"DreamMaker failed:\n{dm_res.stdout}\n{dm_res.stderr}")
+            dd_res = subprocess.run(
+                [str(byond_bin / "DreamDaemon"), str(td_path / "harness.dmb"), "-invisible", "-trusted"],
+                cwd=td,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            out_file = td_path / "out.txt"
+            self.assertTrue(out_file.is_file(), f"DreamDaemon did not write out.txt (rc={dd_res.returncode}):\n{dd_res.stdout}\n{dd_res.stderr}")
+            rows = {}
+            for line in out_file.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                parts = line.split("|")
+                key = parts[0]
+                kv = dict(p.split("=", 1) for p in parts[1:])
+                rows.setdefault(key, []).append(kv)
+
+            # 1. Persistent empty text: 3 type attempts, 2 re-focus clicks, ZERO Return, clear error
+            r_empty = rows["persistent_empty"][0]
+            self.assertEqual(r_empty["ok"], "0")
+            self.assertEqual(r_empty["type"], "3")
+            self.assertEqual(r_empty["click"], "2")
+            self.assertEqual(r_empty["ret"], "0")
+            self.assertEqual(r_empty["unck"], "0")
+            self.assertIn("input1 text mismatch", r_empty["err"])
+
+            # 2a. Initial lost focus: ZERO type, ZERO unchecked submit=1, ZERO Return, clear error
+            r_init = rows["lost_focus_initial"][0]
+            self.assertEqual(r_init["ok"], "0")
+            self.assertEqual(r_init["type"], "0")
+            self.assertEqual(r_init["ret"], "0")
+            self.assertEqual(r_init["unck"], "0")
+            self.assertIn("input1 not focused", r_init["err"])
+
+            # 2b. Lost focus during typing: ZERO Return, clear focus error
+            r_during = rows["lost_focus_during"][0]
+            self.assertEqual(r_during["ok"], "0")
+            self.assertEqual(r_during["ret"], "0")
+            self.assertEqual(r_during["unck"], "0")
+            self.assertIn("input1 not focused", r_during["err"])
+
+            # 2c. Lost focus right before submit: ZERO Return, clear focus error
+            r_presub = rows["lost_focus_before_submit"][0]
+            self.assertEqual(r_presub["ok"], "0")
+            self.assertEqual(r_presub["ret"], "0")
+            self.assertEqual(r_presub["unck"], "0")
+            self.assertIn("input1 lost focus before submit", r_presub["err"])
+
+            # 3. Recovery on last attempt (attempt 3): 3 type attempts, 2 clicks, 1 Return, ok=1
+            r_rec = rows["recover_last_attempt"][0]
+            self.assertEqual(r_rec["ok"], "1")
+            self.assertEqual(r_rec["type"], "3")
+            self.assertEqual(r_rec["click"], "2")
+            self.assertEqual(r_rec["ret"], "1")
+            self.assertEqual(r_rec["unck"], "0")
+
+            # 4. Non-submit (submit=0): single type call without requiring input1 focus
+            r_nosub = rows["lost_focus_initial"][1]
+            self.assertEqual(r_nosub["ok"], "1")
+            self.assertEqual(r_nosub["type"], "1")
+            self.assertEqual(r_nosub["ret"], "0")
+            self.assertEqual(r_nosub["unck"], "0")
+
+
+if __name__ == "__main__":
+    unittest.main()
