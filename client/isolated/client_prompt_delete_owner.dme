@@ -16,6 +16,7 @@
 
 var/nt_w3_started = 0
 var/nt_w3_owner_witnessed = 0
+var/nt_w3_owner_closed = 0
 var/nt_w3_sync_seen = 0
 var/nt_w3_second_val = ""
 var/nt_w3_done = 0
@@ -104,13 +105,22 @@ var/nt_iso_disconnected = 0
 		fdel("pre-prompt-closed.txt")
 		fdel("pre-prompt-deleted.txt")
 		text2file("[run_id]|OwnerPrompt", "pre-prompt-deleted.txt")
+		nt_w3_owner_closed = 0
 		var/close_ticks = 0
 		while(close_ticks < 80)
 			if(fexists("pre-prompt-closed.txt"))
 				if(trimtext(file2text("pre-prompt-closed.txt")) == "closed|[run_id]")
+					nt_w3_owner_closed = 1
 					break
 			sleep(1)
 			close_ticks++
+		if(!nt_w3_owner_closed)
+			if(nt_w3_done)
+				return
+			nt_w3_done = 1
+			nt_result("client/session/prompt/delete_owner", "ERROR", "owner dialog did not close")
+			world.nt_iso_shutdown(C)
+			return
 		fdel("prompt-action-2.txt")
 		text2file("return|FollowupPrompt", "prompt-action-2.txt")
 		var/res = (C && C.mob) ? input(C.mob, "Second prompt", "FollowupPrompt", "fresh_ok") as text|null : null

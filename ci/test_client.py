@@ -4304,6 +4304,233 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 ["pre-prompt-closed.txt", "pre-prompt-deleted.txt"],
             )
 
+    def test_pr15_r3_wait_closed_empty_title_race_and_strict_x11_diagnostics(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr15_r3_fixes_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        actions = [
+            {
+                "file": "pre-prompt-armed.txt",
+                "action": "witness",
+                "response_file": "pre-prompt-witnessed.txt",
+                "title": "OwnerPrompt",
+            },
+            {
+                "file": "pre-prompt-deleted.txt",
+                "action": "wait_closed",
+                "response_file": "pre-prompt-closed.txt",
+                "title": "OwnerPrompt",
+            },
+            {
+                "file": "prompt-action-2.txt",
+                "action": "key",
+                "key": "Return",
+                "title": "FollowupPrompt",
+            },
+        ]
+        ds = MagicMock(pid=7777)
+
+        # Blocking #1: OwnerPrompt changing wid 111 -> 333 on same owning client fails at wait_closed,
+        # before follow-up, and at verify_complete without acknowledging closure or sending Return.
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="r3-b1-wait",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.2,
+                action_timeout=0.2,
+                dismiss_timeout=0.1,
+            )
+            (unit_dir / "pre-prompt-armed.txt").write_text("r3-b1-wait|OwnerPrompt\n", encoding="utf-8")
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+            ):
+                self.assertEqual(sup.poll(ds), "")
+            (unit_dir / "pre-prompt-deleted.txt").write_text("r3-b1-wait|OwnerPrompt\n", encoding="utf-8")
+            keys = []
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(
+                    wc,
+                    "_query_matching_x11_windows",
+                    side_effect=lambda _e, t, owner_pids=None, **_k: (
+                        self.assertEqual(owner_pids, {7777})
+                        or ((["333"], "") if t == "OwnerPrompt" else (["222"], ""))
+                    ),
+                ),
+                patch.object(wc, "_send_x11_key", side_effect=lambda *a, **k: (keys.append(a), (True, ""))[1]),
+            ):
+                err = sup.poll(ds)
+            self.assertIn("wid 333; witnessed 111", err)
+            self.assertFalse((unit_dir / "pre-prompt-closed.txt").exists())
+            self.assertEqual(keys, [])
+
+        for stage in ("before_followup", "at_complete"):
+            with tempfile.TemporaryDirectory() as tmp:
+                unit_dir = Path(tmp)
+                sup = wc.IsolatedPromptSupervisor(
+                    unit_dir=unit_dir,
+                    run_id=f"r3-{stage}",
+                    prompt_actions=actions,
+                    display=":99",
+                    witness_timeout=0.2,
+                    action_timeout=0.2,
+                    dismiss_timeout=0.1,
+                )
+                (unit_dir / "pre-prompt-armed.txt").write_text(f"r3-{stage}|OwnerPrompt\n", encoding="utf-8")
+                with (
+                    patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                    patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+                ):
+                    self.assertEqual(sup.poll(ds), "")
+                (unit_dir / "pre-prompt-deleted.txt").write_text(f"r3-{stage}|OwnerPrompt\n", encoding="utf-8")
+                with (
+                    patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                    patch.object(wc, "_query_matching_x11_windows", return_value=([], "")),
+                ):
+                    self.assertEqual(sup.poll(ds), "")
+                (unit_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+                keys = []
+                closed_222 = {"v": False}
+
+                def fake_q(_e, t, owner_pids=None, **_k):
+                    self.assertEqual(owner_pids, {7777})
+                    if t == "OwnerPrompt":
+                        return (["333"], "") if stage == "before_followup" else ([], "")
+                    return ([], "") if closed_222["v"] else (["222"], "")
+
+                def fake_s(_e, wid, key, **_k):
+                    keys.append((wid, key))
+                    closed_222["v"] = True
+                    return True, ""
+
+                with (
+                    patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                    patch.object(wc, "_query_matching_x11_windows", side_effect=fake_q),
+                    patch.object(wc, "_send_x11_key", side_effect=fake_s),
+                ):
+                    err_p = sup.poll(ds)
+                if stage == "before_followup":
+                    self.assertIn("wid 333; witnessed 111", err_p)
+                    self.assertEqual(keys, [])
+                else:
+                    self.assertEqual(err_p, "")
+                    self.assertEqual(keys, [("222", "Return")])
+                    with (
+                        patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                        patch.object(wc, "_query_matching_x11_windows", return_value=(["333"], "")),
+                    ):
+                        err_c = sup.verify_complete(ds)
+                    self.assertIn("wid 333; witnessed 111", err_c)
+
+        # Blocking #2: prompt-action-2.txt appearing during wait_closed lookup fails immediately without
+        # writing pre-prompt-closed.txt or dispatching Return.
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_r = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="r3-b2",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.2,
+                action_timeout=0.2,
+                dismiss_timeout=0.2,
+            )
+            (unit_dir / "pre-prompt-armed.txt").write_text("r3-b2|OwnerPrompt\n", encoding="utf-8")
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+            ):
+                self.assertEqual(sup_r.poll(ds), "")
+            (unit_dir / "pre-prompt-deleted.txt").write_text("r3-b2|OwnerPrompt\n", encoding="utf-8")
+            keys_r = []
+
+            def fake_q_race(_e, t, **_k):
+                if t == "OwnerPrompt":
+                    (unit_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+                    return ([], "")
+                return (["222"], "")
+
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", side_effect=fake_q_race),
+                patch.object(wc, "_send_x11_key", side_effect=lambda *a, **k: (keys_r.append(a), (True, ""))[1]),
+            ):
+                err_r = sup_r.poll(ds)
+            self.assertIn("Out-of-order prompt marker: 'prompt-action-2.txt'", err_r)
+            self.assertFalse((unit_dir / "pre-prompt-closed.txt").exists())
+            self.assertEqual(sup_r.next_index, 1)
+            self.assertEqual(keys_r, [])
+
+        # Edge-case polish: strict disappearing-window stderr retry + contradictory rc=0 stderr rejection.
+        hosted_bw = (
+            "X Error of failed request:  BadWindow (invalid Window parameter)\n"
+            "  Major opcode of failed request:  3 (X_GetWindowAttributes)\n"
+            "  Resource id in failed request:  0xc00008\n"
+            "  Serial number of failed request:  58\n"
+            "  Current serial number in output stream:  59\n"
+        )
+        # Mixed BadWindow + unrelated error does NOT retry.
+        mixed_calls = []
+        with (
+            patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+            patch.object(
+                wc.subprocess,
+                "run",
+                side_effect=lambda cmd, **_kw: (
+                    mixed_calls.append(cmd)
+                    or MagicMock(returncode=1, stdout="", stderr=hosted_bw + "Error: Cannot read window list\n")
+                ),
+            ),
+            patch.object(wc.time, "sleep") as sleep_m,
+        ):
+            wids_m, err_m = wc._query_matching_x11_windows({"DISPLAY": ":99"}, "DupPrompt")
+        self.assertIsNone(wids_m)
+        self.assertIn("Cannot read window list", err_m)
+        self.assertEqual(len(mixed_calls), 1)
+        self.assertEqual(sleep_m.call_count, 0)
+
+        # Contradictory rc=0 with non-empty stderr and partial IDs in search is rejected.
+        with (
+            patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+            patch.object(
+                wc.subprocess,
+                "run",
+                return_value=MagicMock(returncode=0, stdout="999\n", stderr="Error: Cannot read window list\n"),
+            ),
+            patch.object(wc.time, "sleep") as sleep_s0,
+        ):
+            wids_s0, err_s0 = wc._query_matching_x11_windows({"DISPLAY": ":99"}, "DupPrompt")
+        self.assertIsNone(wids_s0)
+        self.assertIn("xdotool search stderr error", err_s0)
+        self.assertEqual(sleep_s0.call_count, 0)
+
+        # Contradictory rc=0 with BadWindow on stderr in windowfocus is rejected without calling key.
+        focus_calls = []
+        with (
+            patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+            patch.object(
+                wc.subprocess,
+                "run",
+                side_effect=lambda cmd, **_kw: (
+                    focus_calls.append(cmd) or MagicMock(returncode=0, stdout="", stderr=hosted_bw)
+                ),
+            ),
+            patch.object(wc, "_query_matching_x11_windows", return_value=(["701"], "")),
+        ):
+            ok_f0, err_f0 = wc._send_x11_key(
+                {"DISPLAY": ":99"}, "701", "Return", exact_title="DupPrompt", owner_pids={200}
+            )
+        self.assertFalse(ok_f0)
+        self.assertIn("windowfocus stderr error", err_f0)
+        self.assertEqual(len(focus_calls), 1)
+        self.assertEqual(focus_calls[0][1], "windowfocus")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2894,6 +2894,33 @@ def _x11_env(display, clear_xauthority=False):
     return env
 
 
+X11_BADWINDOW_HEADER_RE = re.compile(
+    r"^(?:X Error(?: of failed request)?:\s*)?BadWindow(?:\s*\([^)]*\))?$|^No such window\.?$"
+)
+X11_ERROR_DETAIL_LINE_RE = re.compile(
+    r"^(?:Major opcode|Minor opcode|Resource id|Value|Serial number|Current serial number) "
+    r"(?:of failed request|in failed request|in output stream):\s*.+$"
+)
+
+
+def _is_transient_x11_badwindow_stderr(stderr_txt):
+    """Return True only when every non-empty stderr line belongs to X11 BadWindow / No such window diagnostics."""
+    lines = [line.strip() for line in (stderr_txt or "").splitlines() if line.strip()]
+    if not lines:
+        return False
+    in_badwindow_block = False
+    saw_badwindow = False
+    for line in lines:
+        if X11_BADWINDOW_HEADER_RE.match(line):
+            saw_badwindow = True
+            in_badwindow_block = "BadWindow" in line
+            continue
+        if in_badwindow_block and X11_ERROR_DETAIL_LINE_RE.match(line):
+            continue
+        return False
+    return saw_badwindow
+
+
 def _query_matching_x11_windows(env, exact_title, owner_pids=None, exclude_wids=None):
     """Query visible X11 windows matching exact_title and verified owning PIDs.
 
@@ -2927,7 +2954,7 @@ def _query_matching_x11_windows(env, exact_title, owner_pids=None, exclude_wids=
         stdout_lines = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
         if res.returncode == 1 and not stdout_lines and not stderr_txt:
             return [], ""
-        if "BadWindow" in stderr_txt or "No such window" in stderr_txt:
+        if _is_transient_x11_badwindow_stderr(stderr_txt):
             if search_attempt < max_search_retries:
                 time.sleep(0.05)
                 continue
@@ -2936,7 +2963,7 @@ def _query_matching_x11_windows(env, exact_title, owner_pids=None, exclude_wids=
             return None, f"xdotool search stderr error: {stderr_txt}"
         if res.returncode != 0:
             return None, f"xdotool search error (code {res.returncode}): {stderr_txt or 'no stderr'}"
-        if stderr_txt and not stdout_lines:
+        if stderr_txt:
             return None, f"xdotool search stderr error: {stderr_txt}"
         break
 
@@ -3025,6 +3052,8 @@ def _send_x11_key(env, wid, key_name, exact_title=None, owner_pids=None, exclude
         focus_err = (focus_res.stderr or "").strip()
         if focus_res.returncode != 0:
             return False, f"xdotool windowfocus failed (code {focus_res.returncode}): {focus_err}"
+        if focus_err:
+            return False, f"xdotool windowfocus stderr error: {focus_err}"
         time.sleep(0.12)
         if exact_title:
             live, q_err = _query_matching_x11_windows(
@@ -3363,6 +3392,9 @@ class IsolatedPromptSupervisor:
         self.run_id = run_id
         self.actions = list(prompt_actions)
         self.specs_by_file = {spec["file"]: spec for spec in self.actions}
+        self.wait_closed_titles = {
+            spec["title"] for spec in self.actions if spec.get("action") == "wait_closed"
+        }
         self.next_index = 0
         self.env = _x11_env(display, clear_xauthority=clear_xauthority)
         self.prefix = prefix
@@ -3386,6 +3418,7 @@ class IsolatedPromptSupervisor:
         owner_pids = self._owner_pids(ds_proc) if ds_proc is not None else None
         query_pids = owner_pids if owner_pids else None
         for w_wid, w_title in self.witnessed_dialogs:
+            require_empty = w_title in self.wait_closed_titles
             deadline = time.monotonic() + max(0.0, float(wait_timeout))
             while True:
                 still, q_err = _query_matching_x11_windows(
@@ -3396,12 +3429,17 @@ class IsolatedPromptSupervisor:
                         f"X11 lookup error verifying witnessed dialog '{w_title}' closed "
                         f"({context_label}): {q_err}"
                     )
-                if w_wid not in still:
+                if (not still) if require_empty else (w_wid not in still):
                     break
                 if time.monotonic() >= deadline:
+                    if w_wid in still:
+                        return (
+                            f"Witnessed dialog '{w_title}' (wid {w_wid}) remained open "
+                            f"{context_label}"
+                        )
                     return (
-                        f"Witnessed dialog '{w_title}' (wid {w_wid}) remained open "
-                        f"{context_label}"
+                        f"Dialog '{w_title}' remained open on owning client "
+                        f"(wid {', '.join(still)}; witnessed {w_wid}) {context_label}"
                     )
                 time.sleep(0.05)
         return ""
@@ -3455,6 +3493,9 @@ class IsolatedPromptSupervisor:
             if len(wins) == 1:
                 break
             time.sleep(0.05)
+        marker_err = self._check_unexpected_or_out_of_order_markers()
+        if marker_err:
+            return marker_err
         resp_path = self.unit_dir / spec["response_file"]
         if len(wins) == 1:
             self.witnessed_wids.add(wins[0])
@@ -3491,6 +3532,9 @@ class IsolatedPromptSupervisor:
         )
         if stale_err:
             return stale_err
+        marker_err = self._check_unexpected_or_out_of_order_markers()
+        if marker_err:
+            return marker_err
         resp_path = self.unit_dir / spec["response_file"]
         _atomic_write_text(resp_path, f"closed|{self.run_id}\n")
         return ""
