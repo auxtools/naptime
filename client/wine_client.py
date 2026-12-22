@@ -1578,6 +1578,17 @@ def evaluate_output(
         total = sum(counts.values())
         if total == 0:
             if interactive and verdict == "NEUTRAL":
+                manual_grades, _manual_sum, manual_err = _parse_manual_transcript_rows(
+                    body_lines[:sum_idx]
+                )
+                if manual_err:
+                    return 2, trimmed, manual_err
+                if manual_grades:
+                    return (
+                        2,
+                        trimmed,
+                        f"zero-case summary contradicts {len(manual_grades)} MANUAL rows",
+                    )
                 return 3, trimmed, ""
             return 2, trimmed, "summary reports zero cases"
         if counts["ERROR"] > 0:
@@ -1595,7 +1606,43 @@ def evaluate_output(
                 f"verdict {verdict} does not match summary counts (expected {expected_verdict})",
             )
 
-        if not interactive:
+        if interactive:
+            manual_grades, manual_summary, manual_err = _parse_manual_transcript_rows(
+                body_lines[:sum_idx]
+            )
+            if manual_err:
+                return 2, trimmed, manual_err
+            tx_pass = sum(1 for a, _, _ in manual_grades if a == "pass")
+            tx_fail = sum(1 for a, _, _ in manual_grades if a == "fail")
+            tx_skip = sum(1 for a, _, _ in manual_grades if a == "skip")
+            tx_int = sum(1 for a, _, _ in manual_grades if a == "interrupted")
+            if manual_summary is None:
+                return 2, trimmed, "interactive transcript missing MANUAL_SUMMARY line"
+            s_pass, s_fail, s_skip, s_int, _s_total = map(int, manual_summary.groups())
+            if (tx_pass, tx_fail, tx_skip, tx_int) != (s_pass, s_fail, s_skip, s_int):
+                return (
+                    2,
+                    trimmed,
+                    f"MANUAL rows ({tx_pass}P/{tx_fail}F/{tx_skip}S/{tx_int}I) do not match "
+                    f"MANUAL_SUMMARY ({s_pass}P/{s_fail}F/{s_skip}S/{s_int}I)",
+                )
+            if (
+                counts["PASS"] != tx_pass
+                or counts["FAIL"] != tx_fail
+                or counts["SKIP"] != tx_skip + tx_int
+                or counts["ERROR"] != 0
+                or counts["XFAIL"] != 0
+                or counts["XPASS"] != 0
+                or counts["UNSUPPORTED"] != 0
+                or counts["UNAVAILABLE"] != 0
+            ):
+                return (
+                    2,
+                    trimmed,
+                    f"MANUAL rows ({tx_pass}P/{tx_fail}F/{tx_skip + tx_int}S) do not match "
+                    f"summary counts ({counts['PASS']}P/{counts['FAIL']}F/{counts['SKIP']}S)",
+                )
+        else:
             observed = {k: 0 for k in counts}
             grouped_skips = {"UNSUPPORTED": 0, "UNAVAILABLE": 0}
             case_status = {}
@@ -1773,6 +1820,42 @@ def select_interactive_cases(repo_root, filter_prefix="", exact=False):
     return selected
 
 
+def _parse_manual_transcript_rows(lines):
+    """Parse emitted MANUAL <Action> <case_id>  token=<tok> rows and MANUAL_SUMMARY."""
+    grades = []
+    seen_cases = set()
+    seen_tokens = set()
+    summary_match = None
+    for line in lines:
+        if line.startswith("MANUAL_SUMMARY"):
+            sm = MANUAL_SUMMARY_RE.fullmatch(line)
+            if not sm:
+                return [], None, f"malformed MANUAL_SUMMARY line: {line}"
+            if summary_match is not None:
+                return [], None, "multiple MANUAL_SUMMARY lines in interactive transcript"
+            summary_match = sm
+            continue
+        if line.startswith("MANUAL "):
+            mm = MANUAL_ROW_RE.fullmatch(line)
+            if not mm:
+                return [], summary_match, f"malformed MANUAL transcript row: {line}"
+            action = mm.group(1).lower()
+            case_id = mm.group(2)
+            rest = (mm.group(3) or "").strip()
+            first_seg = rest.split("  ", 1)[0].strip() if rest else ""
+            if not first_seg.startswith("token=") or not first_seg[6:].strip():
+                return [], summary_match, f"MANUAL transcript row missing token for {case_id}: {line}"
+            tok = first_seg[6:].strip()
+            if case_id in seen_cases:
+                return [], summary_match, f"duplicate MANUAL transcript row for {case_id}"
+            if tok in seen_tokens:
+                return [], summary_match, f"duplicate MANUAL transcript token {tok!r}"
+            seen_cases.add(case_id)
+            seen_tokens.add(tok)
+            grades.append((action, case_id, tok))
+    return grades, summary_match, ""
+
+
 def reconcile_interactive_outcomes(
     outcomes_path,
     output_text,
@@ -1791,7 +1874,6 @@ def reconcile_interactive_outcomes(
 
     header_build = None
     header_env = None
-    summary_match = None
     for line in lines:
         if MANUAL_RESTORE_FAIL_RE.match(line):
             return 2, f"operator restoration failed after retry: {line}"
@@ -1799,9 +1881,9 @@ def reconcile_interactive_outcomes(
         if hm:
             header_build = hm.group(1)
             header_env = hm.group(3)
-        m = MANUAL_SUMMARY_RE.fullmatch(line)
-        if m:
-            summary_match = m
+    transcript_grades, summary_match, tx_err = _parse_manual_transcript_rows(lines)
+    if tx_err:
+        return 2, tx_err
     verdict_match = None
     for line in reversed(lines):
         vm = RESULT_RE.fullmatch(line)
@@ -1861,6 +1943,7 @@ def reconcile_interactive_outcomes(
 
     seen_tokens = set()
     case_state = {}
+    terminal_records = []
     ever_failed = set()
     interruptions = 0
     run_id = None
@@ -1917,10 +2000,10 @@ def reconcile_interactive_outcomes(
         seen_tokens.add(tok)
 
         info = case_state.setdefault(cid, {"last_attempt": 0, "final": None})
-        if attempt <= info["last_attempt"]:
+        if attempt != info["last_attempt"] + 1:
             return (
                 2,
-                f"non-increasing attempt {attempt} after {info['last_attempt']} for {cid}",
+                f"non-consecutive attempt {attempt} after {info['last_attempt']} for {cid}",
             )
         if action == "replay":
             if info["final"] is not None:
@@ -1932,17 +2015,35 @@ def reconcile_interactive_outcomes(
             interruptions += 1
             info["last_attempt"] = attempt
             info["final"] = "interrupted"
+            terminal_records.append(("interrupted", cid, tok))
         else:
             if info["final"] is not None:
                 return 2, f"duplicate terminal action {action!r} after {info['final']!r} for {cid}"
             info["last_attempt"] = attempt
             info["final"] = action
+            terminal_records.append((action, cid, tok))
             if action == "fail":
                 ever_failed.add(cid)
 
     incomplete_replays = [cid for cid, st in case_state.items() if st["final"] is None]
     if incomplete_replays:
         return 2, f"manual trial ended on Replay without terminal action: {incomplete_replays[0]}"
+
+    if len(transcript_grades) != len(terminal_records):
+        return (
+            2,
+            f"manual transcript emitted {len(transcript_grades)} MANUAL rows "
+            f"but outcomes log has {len(terminal_records)} terminal grades",
+        )
+    for idx, (tx_row, jsonl_row) in enumerate(zip(transcript_grades, terminal_records), 1):
+        if tx_row != jsonl_row:
+            tx_act, tx_cid, tx_tok = tx_row
+            j_act, j_cid, j_tok = jsonl_row
+            return (
+                2,
+                f"manual transcript row #{idx} ({tx_act} {tx_cid} token={tx_tok}) "
+                f"does not match outcomes log ({j_act} {j_cid} token={j_tok})",
+            )
 
     finals = {cid: st["final"] for cid, st in case_state.items()}
     pass_n = sum(1 for v in finals.values() if v == "pass")
@@ -1951,20 +2052,21 @@ def reconcile_interactive_outcomes(
     int_n = sum(1 for v in finals.values() if v == "interrupted")
 
     selected_total = len(expected_set) if expected_set is not None else None
-    if summary_match is not None:
-        s_pass, s_fail, s_skip, s_int, s_total = map(int, summary_match.groups())
-        if selected_total is not None and s_total != selected_total:
-            return (
-                2,
-                f"manual summary total {s_total} does not match selected trial count {selected_total}",
-            )
-        selected_total = s_total
-        if (s_pass, s_fail, s_skip, s_int) != (pass_n, fail_n, skip_n, int_n):
-            return (
-                2,
-                f"manual summary ({s_pass}P/{s_fail}F/{s_skip}S/{s_int}I) does not match "
-                f"outcomes log ({pass_n}P/{fail_n}F/{skip_n}S/{int_n}I)",
-            )
+    if summary_match is None:
+        return 2, "interactive transcript missing MANUAL_SUMMARY line"
+    s_pass, s_fail, s_skip, s_int, s_total = map(int, summary_match.groups())
+    if selected_total is not None and s_total != selected_total:
+        return (
+            2,
+            f"manual summary total {s_total} does not match selected trial count {selected_total}",
+        )
+    selected_total = s_total
+    if (s_pass, s_fail, s_skip, s_int) != (pass_n, fail_n, skip_n, int_n):
+        return (
+            2,
+            f"manual summary ({s_pass}P/{s_fail}F/{s_skip}S/{s_int}I) does not match "
+            f"outcomes log ({pass_n}P/{fail_n}F/{skip_n}S/{int_n}I)",
+        )
 
     missing_selected = (
         sorted(expected_set - set(finals))

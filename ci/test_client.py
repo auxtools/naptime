@@ -2020,6 +2020,182 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 finally:
                     os.chdir(prev_cwd)
 
+    def test_launcher_rejects_nonconsecutive_and_contradictory_manual_grades(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr3_manual_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        cid = "client/interactive/skin/window_chrome"
+        pass_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            f"MANUAL Pass {cid}  token=t2\n"
+            "MANUAL_SUMMARY pass=1 fail=0 skip=0 interrupted=0 total=1\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        contradictory_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            f"MANUAL Fail {cid}  token=t1\n"
+            "MANUAL_SUMMARY pass=1 fail=0 skip=0 interrupted=0 total=1\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+        wrong_token_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            f"MANUAL Pass {cid}  token=wrong_tok\n"
+            "MANUAL_SUMMARY pass=1 fail=0 skip=0 interrupted=0 total=1\n"
+            "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            "RESULT PASS\n"
+            "DONE\n"
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            # Control 1: lone Pass at attempt 2 with no Replay at attempt 1 must fail (exit 2).
+            lone_a2 = root / "lone_attempt2.jsonl"
+            lone_a2.write_text(
+                json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t2",
+                        "attempt": 2,
+                        "action": "Pass",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            c_gap, e_gap = wc.reconcile_interactive_outcomes(
+                lone_a2,
+                pass_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_gap, 2)
+            self.assertIn("non-consecutive attempt", e_gap)
+
+            # Valid Replay at attempt 1 followed by Pass at attempt 2 succeeds (exit 0).
+            valid_replay = root / "valid_replay.jsonl"
+            valid_replay.write_text(
+                json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t1",
+                        "attempt": 1,
+                        "action": "Replay",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t2",
+                        "attempt": 2,
+                        "action": "Pass",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            c_ok, e_ok = wc.reconcile_interactive_outcomes(
+                valid_replay,
+                pass_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual((c_ok, e_ok), (0, ""))
+
+            # Control 2: transcript MANUAL Fail contradicting Pass in summary and outcomes.jsonl.
+            pass_a1 = root / "pass_attempt1.jsonl"
+            pass_a1.write_text(
+                json.dumps(
+                    {
+                        "run": "r1",
+                        "build": "516.1693",
+                        "environment": "MS Windows",
+                        "case_id": cid,
+                        "trial_token": "t1",
+                        "attempt": 1,
+                        "action": "Pass",
+                        "fixture_rev": "abc1234",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            c_eval, _, e_eval = wc.evaluate_output(contradictory_tx, "516.1693", interactive=True)
+            self.assertEqual(c_eval, 2)
+            self.assertIn("MANUAL rows", e_eval)
+            c_rec, e_rec = wc.reconcile_interactive_outcomes(
+                pass_a1,
+                contradictory_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_rec, 2)
+            self.assertIn("does not match outcomes log", e_rec)
+
+            # Wrong token in emitted MANUAL row is also rejected.
+            c_tok, e_tok = wc.reconcile_interactive_outcomes(
+                pass_a1,
+                wrong_token_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_tok, 2)
+            self.assertIn("does not match outcomes log", e_tok)
+
+            # Omitted MANUAL_SUMMARY line MUST be rejected by both evaluate_output and reconcile_interactive_outcomes.
+            missing_summary_tx = (
+                "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                f"MANUAL Pass {cid}  token=t1\n"
+                "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                "RESULT PASS\n"
+                "DONE\n"
+            )
+            c_ms_ev, _, e_ms_ev = wc.evaluate_output(missing_summary_tx, "516.1693", interactive=True)
+            self.assertEqual(c_ms_ev, 2)
+            self.assertIn("missing MANUAL_SUMMARY", e_ms_ev)
+            c_ms_rec, e_ms_rec = wc.reconcile_interactive_outcomes(
+                pass_a1,
+                missing_summary_tx,
+                expected_run="r1",
+                expected_build="516.1693",
+                expected_environment="MS Windows",
+                expected_fixture_rev="abc1234",
+                expected_cases=[cid],
+            )
+            self.assertEqual(c_ms_rec, 2)
+            self.assertIn("missing MANUAL_SUMMARY", e_ms_rec)
+
 
 if __name__ == "__main__":
     unittest.main()

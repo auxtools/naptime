@@ -981,8 +981,11 @@
 	var/prompt_seen = 0
 	var/pw_ticks = 0
 	while(!prompt_seen && pw_ticks < 30 && nt_client_is_active(C))
-		var/list/lw = nt_in_rpc(list("action" = "list_windows", "pattern" = "click"), 20)
-		if(lw["status"] == "ok" && text2num(lw["count"]) >= 1)
+		var/list/lw = nt_in_must_rpc(list("action" = "list_windows", "pattern" = "click"), 20)
+		var/cnt = text2num(lw["count"])
+		if(!isnum(cnt) || cnt < 0)
+			CRASH("input bridge list_windows returned invalid count: [lw["count"]]")
+		if(cnt >= 1)
 			prompt_seen = 1
 			break
 		sleep(world.tick_lag)
@@ -993,8 +996,11 @@
 	var/close_ticks = 0
 	var/prompt_closed = 0
 	while(!prompt_closed && close_ticks < 30 && nt_client_is_active(C))
-		var/list/lw2 = nt_in_rpc(list("action" = "list_windows", "pattern" = "click"), 20)
-		if(lw2["status"] == "ok" && text2num(lw2["count"]) == 0)
+		var/list/lw2 = nt_in_must_rpc(list("action" = "list_windows", "pattern" = "click"), 20)
+		var/cnt2 = text2num(lw2["count"])
+		if(!isnum(cnt2) || cnt2 < 0)
+			CRASH("input bridge list_windows returned invalid count: [lw2["count"]]")
+		if(cnt2 == 0)
 			prompt_closed = 1
 			break
 		sleep(world.tick_lag)

@@ -661,6 +661,73 @@ class InputBridgeTests(unittest.TestCase):
             self.assertIn("popup_baseline_incomplete", str(ack["detail"]))
             self.assertEqual(clicks["n"], 0)
 
+    def test_list_windows_clean_nomatch_and_match(self) -> None:
+        # Clean no-match: xdotool search returns rc=1 with empty stdout and empty stderr.
+        def fake_nomatch(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(1, "", "")
+            return cp(0)
+
+        bridge_nm = self._make_bridge(fake_nomatch)
+        ack_nm = bridge_nm.handle_request(
+            {"seq": "1", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+        )
+        self.assertEqual(ack_nm["status"], "ok")
+        self.assertEqual(ack_nm["count"], 0)
+        self.assertEqual(ack_nm["windows"], "")
+
+        # Clean match: xdotool search returns rc=0 with window ID and clean getwindowname.
+        def fake_match(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n", "")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "click\n", "")
+            return cp(0)
+
+        bridge_m = self._make_bridge(fake_match)
+        ack_m = bridge_m.handle_request(
+            {"seq": "2", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+        )
+        self.assertEqual(ack_m["status"], "ok")
+        self.assertEqual(ack_m["count"], 1)
+        self.assertEqual(ack_m["windows"], "1001:click")
+
+    def test_list_windows_rejects_failed_queries_and_stderr(self) -> None:
+        # Exit 2 with error and empty stdout must return status=error (never count=0).
+        for bad_res in (
+            cp(2, "", "X11 connection error\n"),
+            cp(2, "", ""),
+            cp(1, "", "Invalid regex\n"),
+            cp(1, "1001\n", ""),
+            cp(0, "", "XGetWindowProperty failed\n"),
+        ):
+            def fake_bad(*args, _bad=bad_res, **_kw):
+                if args[:2] == ("search", "--onlyvisible"):
+                    return _bad
+                return cp(0)
+
+            bridge = self._make_bridge(fake_bad)
+            ack = bridge.handle_request(
+                {"seq": "1", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+            )
+            self.assertEqual(ack["status"], "error", f"Expected error for {bad_res!r}, got {ack!r}")
+            self.assertIn("list_windows_search_failed", str(ack["detail"]))
+
+        # getwindowname error must also fail closed rather than returning an empty name.
+        def fake_bad_name(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n", "")
+            if args[:1] == ("getwindowname",):
+                return cp(1, "", "BadWindow\n")
+            return cp(0)
+
+        bridge_bn = self._make_bridge(fake_bad_name)
+        ack_bn = bridge_bn.handle_request(
+            {"seq": "2", "gen": "1", "title": "Naptime Input", "action": "list_windows", "pattern": "click"}
+        )
+        self.assertEqual(ack_bn["status"], "error")
+        self.assertIn("list_windows_name_failed", str(ack_bn["detail"]))
+
 
 if __name__ == "__main__":
     unittest.main()

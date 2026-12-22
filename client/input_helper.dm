@@ -11,6 +11,13 @@ var/nt_in_expect_end_tok = ""
 var/nt_in_end_hits = 0
 var/nt_in_stale_end_hits = 0
 var/nt_in_barrier_click = 0
+var/client/nt_in_barrier_client = null
+var/turf/nt_in_barrier_turf = null
+var/nt_in_barrier_ix = 0
+var/nt_in_barrier_iy = 0
+var/nt_in_barrier_toggle = 0
+var/nt_in_barrier_down_hits = 0
+var/nt_in_barrier_up_hits = 0
 var/nt_in_prev_fail_count = 0
 var/nt_in_last_case = ""
 var/list/nt_in_temp_caps = list()
@@ -201,6 +208,12 @@ var/nt_in_drop_h = 64
 	nt_in_end_hits = 0
 	nt_in_expect_end_tok = ""
 	nt_in_barrier_click = 0
+	nt_in_barrier_client = null
+	nt_in_barrier_turf = null
+	nt_in_barrier_ix = 0
+	nt_in_barrier_iy = 0
+	nt_in_barrier_down_hits = 0
+	nt_in_barrier_up_hits = 0
 
 /proc/nt_in_save_diag(case_id = "")
 	var/safe_tag = "fail"
@@ -237,11 +250,49 @@ var/nt_in_drop_h = 64
 	nt_in_client = null
 	nt_in_expect_end_tok = ""
 	nt_in_barrier_click = 0
+	nt_in_barrier_client = null
+	nt_in_barrier_turf = null
+	nt_in_barrier_ix = 0
+	nt_in_barrier_iy = 0
+	nt_in_barrier_down_hits = 0
+	nt_in_barrier_up_hits = 0
+
+/proc/nt_in_is_barrier_marker(list/ev)
+	if(!nt_in_barrier_click || !nt_in_barrier_turf)
+		return 0
+	if((ev["ctrl"] != "default.map1" && ev["ctrl"] != "map1") || ev["src"] != nt_in_barrier_turf || ev["loc"] != nt_in_barrier_turf)
+		return 0
+	var/kind = ev["kind"]
+	if(kind == "mouseenter")
+		return 1
+	if(kind != "click" && kind != "mousedown" && kind != "mouseup")
+		return 0
+	var/list/p = params2list(ev["params"])
+	if(!p || p["left"] != "1" || (p["button"] && p["button"] != "left") || p["right"] || p["middle"] || p["shift"] || p["ctrl"] || p["alt"])
+		return 0
+	var/ix = text2num(p["icon-x"])
+	var/iy = text2num(p["icon-y"])
+	if(!isnum(ix) || !isnum(iy))
+		return 0
+	if(abs(ix - nt_in_barrier_ix) > 1 || abs(iy - nt_in_barrier_iy) > 1)
+		return 0
+	return 1
 
 /proc/nt_in_record(client/C, list/ev)
-	if(nt_in_barrier_click && C && nt_client_is_active(C))
-		if(ev["kind"] == "click")
+	if(nt_in_barrier_click && C && C == nt_in_barrier_client && nt_client_is_active(C) && nt_in_is_barrier_marker(ev))
+		var/bkind = ev["kind"]
+		if(bkind == "click")
 			nt_in_end_hits++
+			if(nt_in_end_hits > 1)
+				nt_in_stale_end_hits++
+		else if(bkind == "mousedown")
+			nt_in_barrier_down_hits++
+			if(nt_in_barrier_down_hits > 1)
+				nt_in_stale_end_hits++
+		else if(bkind == "mouseup")
+			nt_in_barrier_up_hits++
+			if(nt_in_barrier_up_hits > 1)
+				nt_in_stale_end_hits++
 		return
 	if(!nt_in_armed || !C || C != nt_in_client || !nt_client_is_active(C))
 		return
@@ -533,11 +584,26 @@ var/nt_in_drop_h = 64
 	var/got_cmd = winget(C, macro_elem, "command")
 	if(got_cmd != want_cmd)
 		// 516.1668 (report 2980391) breaks .dmf macro readback and dispatch globally; use a
-		// swallow-guarded neutral map-click barrier there so non-macro cases still execute cleanly.
+		// tightly scoped neutral corner-turf map-click barrier there while preserving all
+		// unrelated callbacks and rejecting duplicate barrier markers.
 		if(got_cmd == "" && C.byond_version == 516 && C.byond_build == 1668)
-			nt_in_barrier_click = 1
+			if(!C.mob)
+				CRASH("input barrier fallback click sync failed on 516.1668: missing client mob")
+			var/zoom = max(1, round(nt_in_map_w / 160))
+			nt_in_barrier_turf = locate(C.mob.x - 2, C.mob.y + 2, C.mob.z)
+			if(!nt_in_barrier_turf)
+				CRASH("input barrier fallback click sync failed on 516.1668: missing barrier turf")
+			nt_in_barrier_client = C
+			nt_in_barrier_ix = nt_in_barrier_toggle ? 4 : 12
+			nt_in_barrier_iy = 29
+			nt_in_barrier_toggle = !nt_in_barrier_toggle
+			nt_in_barrier_down_hits = 0
+			nt_in_barrier_up_hits = 0
 			nt_in_end_hits = 0
-			nt_in_click_client(C, nt_in_map_x + 4, nt_in_map_y + 4, 1)
+			nt_in_barrier_click = 1
+			var/bx = (nt_in_barrier_ix - 1) * zoom + 1
+			var/by = nt_in_map_h - (32 - nt_in_barrier_iy) * zoom
+			nt_in_click_dm(C, bx, by, 1)
 			var/bw = 0
 			while(bw < timeout_ticks && nt_client_is_active(C))
 				if(nt_in_end_hits >= 1)
@@ -545,9 +611,11 @@ var/nt_in_drop_h = 64
 				sleep(world.tick_lag)
 				bw++
 			nt_in_barrier_click = 0
+			nt_in_barrier_client = null
+			nt_in_barrier_turf = null
 			nt_in_expect_end_tok = ""
-			if(nt_in_end_hits < 1)
-				CRASH("input barrier fallback click sync failed on 516.1668")
+			if(nt_in_end_hits != 1 || nt_in_barrier_down_hits > 1 || nt_in_barrier_up_hits > 1 || nt_in_stale_end_hits > 0)
+				CRASH("input barrier fallback click sync failed on 516.1668: expected 1 marker, got [nt_in_end_hits] (down=[nt_in_barrier_down_hits] up=[nt_in_barrier_up_hits] stale=[nt_in_stale_end_hits])")
 			return 1
 		CRASH("input barrier macro update failed: expected [want_cmd], got [got_cmd]")
 	nt_in_key(C, "F4")

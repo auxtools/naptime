@@ -277,13 +277,26 @@ class InputBridge:
 
     def list_visible_windows(self, pattern: str = ".") -> list[tuple[str, str]]:
         res = self._run_xdo("search", "--onlyvisible", "--name", pattern, timeout=5.0, check=False)
+        stderr = (res.stderr or "").strip()
+        stdout = (res.stdout or "").strip()
+        if res.returncode == 1 and not stdout and not stderr:
+            return []
+        if res.returncode != 0 or stderr:
+            raise RuntimeError(
+                f"list_windows_search_failed:rc={res.returncode},stderr={stderr or 'none'}"
+            )
         out: list[tuple[str, str]] = []
         for line in res.stdout.splitlines():
             wid = line.strip()
             if not wid.isdigit():
                 continue
-            nm = self._run_xdo("getwindowname", wid, timeout=5.0, check=False).stdout.strip()
-            out.append((wid, nm))
+            nm_res = self._run_xdo("getwindowname", wid, timeout=5.0, check=False)
+            nm_err = (nm_res.stderr or "").strip()
+            if nm_res.returncode != 0 or nm_err:
+                raise RuntimeError(
+                    f"list_windows_name_failed:wid={wid},rc={nm_res.returncode},stderr={nm_err or 'none'}"
+                )
+            out.append((wid, nm_res.stdout.strip()))
         return out
 
     def resolve_window(self, title: str, timeout: float = 8.0) -> tuple[str, dict[str, int]]:
