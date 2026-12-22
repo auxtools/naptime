@@ -14,6 +14,8 @@ var/nt_iso_started = 0
 var/nt_iso_obj_entered = 0
 var/nt_iso_glob_entered = 0
 var/nt_iso_both_pending_at_quit = 0
+var/nt_iso_logout_seen = 0
+var/nt_iso_del_seen = 0
 var/nt_iso_res_obj = 0
 var/nt_iso_val_obj = "UNSET"
 var/nt_iso_res_glob = 0
@@ -53,6 +55,14 @@ var/nt_iso_done = 0
 	nt_iso_started = 1
 	world.nt_iso_run(src)
 
+/mob/Logout()
+	nt_iso_logout_seen = 1
+	return ..()
+
+/client/Del()
+	nt_iso_del_seen = 1
+	return ..()
+
 /proc/nt_iso_emit()
 	test("client/session/prompt/logout", /proc/test_iso_1958133, 1958133)
 
@@ -68,9 +78,9 @@ var/nt_iso_done = 0
 		// Require BOTH prompts entered and still pending right before disconnect.
 		nt_iso_both_pending_at_quit = (nt_iso_obj_entered && nt_iso_glob_entered && !nt_iso_res_obj && !nt_iso_res_glob) ? 1 : 0
 		if(C)
-			winset(C, null, "command=.quit")
+			del(C)
 		var/ticks = 0
-		while((!nt_iso_res_obj || !nt_iso_res_glob) && ticks < 40)
+		while((!nt_iso_res_obj || !nt_iso_res_glob || !nt_iso_logout_seen || !nt_iso_del_seen) && ticks < 40)
 			sleep(1)
 			ticks++
 		if(nt_iso_done)
@@ -82,6 +92,8 @@ var/nt_iso_done = 0
 
 /proc/test_iso_1958133()
 	CHECK_EQ(nt_iso_both_pending_at_quit, 1)
+	CHECK_EQ(nt_iso_logout_seen, 1)
+	CHECK_EQ(nt_iso_del_seen, 1)
 	CHECK_EQ(nt_iso_res_obj, 1)
 	CHECK_EQ(isnull(nt_iso_val_obj), 1)
 	CHECK_EQ(nt_iso_res_glob, 1)

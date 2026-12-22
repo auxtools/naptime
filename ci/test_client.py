@@ -4040,6 +4040,270 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             self.assertEqual(c_eg1, 2)
             self.assertIn("unexpected engine diagnostic", e_eg1)
 
+    def test_pr15_ubuntu_ci_badwindow_retry_and_wait_closed_supervisor(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr15_ci_fixes_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        # 1a. Transient BadWindow (even with partial stdout) -> clean empty [].
+        calls_a = []
+        seq_a = iter(
+            [
+                MagicMock(
+                    returncode=1,
+                    stdout="701\n",
+                    stderr="X Error of failed request:  BadWindow (invalid Window parameter)\n",
+                ),
+                MagicMock(returncode=1, stdout="", stderr="No such window\n"),
+                MagicMock(returncode=1, stdout="", stderr=""),
+            ]
+        )
+
+        def fake_run_a(cmd, **_kwargs):
+            calls_a.append(cmd)
+            return next(seq_a)
+
+        with (
+            patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+            patch.object(wc.subprocess, "run", side_effect=fake_run_a),
+            patch.object(wc.time, "sleep") as sleep_a,
+        ):
+            wids_a, err_a = wc._query_matching_x11_windows({"DISPLAY": ":99"}, "DupPrompt")
+        self.assertEqual((wids_a, err_a), ([], ""))
+        self.assertEqual(len(calls_a), 3)
+        self.assertEqual(sleep_a.call_count, 2)
+
+        # 1b. Transient BadWindow -> still-visible ["701"] with verified name/pid.
+        search_b = iter(
+            [
+                MagicMock(
+                    returncode=0,
+                    stdout="700\n",
+                    stderr="X Error of failed request:  BadWindow (invalid Window parameter)\n",
+                ),
+                MagicMock(returncode=0, stdout="701\n", stderr=""),
+            ]
+        )
+
+        def fake_run_b(cmd, **_kwargs):
+            sub = cmd[1]
+            if sub == "search":
+                return next(search_b)
+            if sub == "getwindowname":
+                self.assertEqual(cmd[2], "701")
+                return MagicMock(returncode=0, stdout="DupPrompt\n", stderr="")
+            if sub == "getwindowpid":
+                self.assertEqual(cmd[2], "701")
+                return MagicMock(returncode=0, stdout="200\n", stderr="")
+            return MagicMock(returncode=1, stdout="", stderr="unexpected")
+
+        with (
+            patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+            patch.object(wc.subprocess, "run", side_effect=fake_run_b),
+            patch.object(wc.time, "sleep") as sleep_b,
+        ):
+            wids_b, err_b = wc._query_matching_x11_windows(
+                {"DISPLAY": ":99"}, "DupPrompt", owner_pids={200}
+            )
+        self.assertEqual((wids_b, err_b), (["701"], ""))
+        self.assertEqual(sleep_b.call_count, 1)
+
+        # 1c. Persistent BadWindow across all 6 attempts (1 + 5 retries) -> error.
+        calls_c = []
+        with (
+            patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+            patch.object(
+                wc.subprocess,
+                "run",
+                side_effect=lambda cmd, **_kw: (
+                    calls_c.append(cmd)
+                    or MagicMock(
+                        returncode=1,
+                        stdout="",
+                        stderr="X Error of failed request:  BadWindow (invalid Window parameter)\n",
+                    )
+                ),
+            ),
+            patch.object(wc.time, "sleep") as sleep_c,
+        ):
+            wids_c, err_c = wc._query_matching_x11_windows({"DISPLAY": ":99"}, "DupPrompt")
+        self.assertIsNone(wids_c)
+        self.assertIn("BadWindow", err_c)
+        self.assertEqual(len(calls_c), 6)
+        self.assertEqual(sleep_c.call_count, 5)
+
+        # 1d. Non-BadWindow error fails immediately without retry.
+        calls_d = []
+        with (
+            patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+            patch.object(
+                wc.subprocess,
+                "run",
+                side_effect=lambda cmd, **_kw: (
+                    calls_d.append(cmd)
+                    or MagicMock(returncode=1, stdout="", stderr="Error: Can't open display: :99")
+                ),
+            ),
+            patch.object(wc.time, "sleep") as sleep_d,
+        ):
+            wids_d, err_d = wc._query_matching_x11_windows({"DISPLAY": ":99"}, "DupPrompt")
+        self.assertIsNone(wids_d)
+        self.assertIn("Can't open display", err_d)
+        self.assertEqual(len(calls_d), 1)
+        self.assertEqual(sleep_d.call_count, 0)
+
+        # 2. IsolatedPromptSupervisor wait_closed handshake & error cases.
+        actions = [
+            {
+                "file": "pre-prompt-armed.txt",
+                "action": "witness",
+                "response_file": "pre-prompt-witnessed.txt",
+                "title": "OwnerPrompt",
+            },
+            {
+                "file": "pre-prompt-deleted.txt",
+                "action": "wait_closed",
+                "response_file": "pre-prompt-closed.txt",
+                "title": "OwnerPrompt",
+            },
+            {
+                "file": "prompt-action-2.txt",
+                "action": "key",
+                "key": "Return",
+                "title": "FollowupPrompt",
+            },
+        ]
+        ds = MagicMock(pid=7777)
+
+        # 2a. Clean disappearance writes pre-prompt-closed.txt and lets FollowupPrompt succeed.
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="run-ci-1",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.3,
+                action_timeout=0.3,
+                dismiss_timeout=0.5,
+            )
+            (unit_dir / "pre-prompt-armed.txt").write_text("run-ci-1|OwnerPrompt\n", encoding="utf-8")
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+            ):
+                self.assertEqual(sup.poll(ds), "")
+            (unit_dir / "pre-prompt-deleted.txt").write_text("run-ci-1|OwnerPrompt\n", encoding="utf-8")
+            polls = iter([(["111"], ""), ([], "")])
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", side_effect=lambda *_a, **_k: next(polls)),
+                patch.object(wc.time, "sleep", lambda _s: None),
+            ):
+                self.assertEqual(sup.poll(ds), "")
+            self.assertEqual(
+                (unit_dir / "pre-prompt-closed.txt").read_text(encoding="utf-8").strip(),
+                "closed|run-ci-1",
+            )
+            (unit_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+            closed_222 = {"v": False}
+
+            def fake_follow(_env, title, owner_pids=None, exclude_wids=None):
+                if title == "OwnerPrompt":
+                    return ([], "")
+                return ([], "") if closed_222["v"] else (["222"], "")
+
+            def fake_send(_env, wid, key, **_kwargs):
+                self.assertEqual((wid, key), ("222", "Return"))
+                closed_222["v"] = True
+                return True, ""
+
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", side_effect=fake_follow),
+                patch.object(wc, "_send_x11_key", side_effect=fake_send),
+            ):
+                self.assertEqual(sup.poll(ds), "")
+                self.assertEqual(sup.verify_complete(ds), "")
+
+        # 2b. Lingering OwnerPrompt fails without writing pre-prompt-closed.txt or sending Escape.
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_linger = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="run-ci-2",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.2,
+                action_timeout=0.2,
+                dismiss_timeout=0.15,
+            )
+            (unit_dir / "pre-prompt-armed.txt").write_text("run-ci-2|OwnerPrompt\n", encoding="utf-8")
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+            ):
+                self.assertEqual(sup_linger.poll(ds), "")
+            (unit_dir / "pre-prompt-deleted.txt").write_text("run-ci-2|OwnerPrompt\n", encoding="utf-8")
+            key_calls = []
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+                patch.object(wc, "_send_x11_key", side_effect=lambda *a, **k: (key_calls.append(a), (True, ""))[1]),
+            ):
+                err_linger = sup_linger.poll(ds)
+            self.assertIn("Witnessed dialog 'OwnerPrompt' (wid 111) remained open after owner deletion", err_linger)
+            self.assertFalse((unit_dir / "pre-prompt-closed.txt").exists())
+            self.assertEqual(key_calls, [])
+
+        # 2c. Stale run_id, out-of-order, and undeclared pre-prompt-deleted.txt all fail.
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_stale = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir, run_id="run-ci-3", prompt_actions=actions, display=":99"
+            )
+            (unit_dir / "pre-prompt-armed.txt").write_text("run-ci-3|OwnerPrompt\n", encoding="utf-8")
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+            ):
+                self.assertEqual(sup_stale.poll(ds), "")
+            (unit_dir / "pre-prompt-deleted.txt").write_text("run-ci-OLD|OwnerPrompt\n", encoding="utf-8")
+            self.assertIn("Stale or mismatched run_id in pre-prompt-deleted.txt", sup_stale.poll(ds))
+            self.assertFalse((unit_dir / "pre-prompt-closed.txt").exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_ooo = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir, run_id="run-ci-4", prompt_actions=actions, display=":99"
+            )
+            (unit_dir / "pre-prompt-deleted.txt").write_text("run-ci-4|OwnerPrompt\n", encoding="utf-8")
+            self.assertIn("Out-of-order prompt marker", sup_ooo.poll(ds))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_undec = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="run-ci-5",
+                prompt_actions=[
+                    {"file": "prompt-action-1.txt", "action": "key", "key": "Return", "title": "DupPrompt"},
+                ],
+                display=":99",
+            )
+            (unit_dir / "pre-prompt-deleted.txt").write_text("run-ci-5|OwnerPrompt\n", encoding="utf-8")
+            self.assertIn("Unexpected undeclared prompt marker file: pre-prompt-deleted.txt", sup_undec.poll(ds))
+
+        # 2d. Stale marker detection includes pre-prompt-deleted.txt and pre-prompt-closed.txt.
+        with tempfile.TemporaryDirectory() as tmp:
+            u_dir = Path(tmp)
+            (u_dir / "pre-prompt-deleted.txt").write_text("x\n", encoding="utf-8")
+            (u_dir / "pre-prompt-closed.txt").write_text("x\n", encoding="utf-8")
+            self.assertEqual(
+                sorted(wc.find_stale_isolated_markers(u_dir)),
+                ["pre-prompt-closed.txt", "pre-prompt-deleted.txt"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

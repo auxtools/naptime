@@ -133,6 +133,12 @@
           "title": "OwnerPrompt"
         },
         {
+          "file": "pre-prompt-deleted.txt",
+          "action": "wait_closed",
+          "response_file": "pre-prompt-closed.txt",
+          "title": "OwnerPrompt"
+        },
+        {
           "file": "prompt-action-2.txt",
           "action": "key",
           "key": "Return",

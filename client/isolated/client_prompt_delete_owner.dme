@@ -101,7 +101,16 @@ var/nt_iso_disconnected = 0
 			sleep(1)
 			ticks++
 		del(O)
-		sleep(6)
+		fdel("pre-prompt-closed.txt")
+		fdel("pre-prompt-deleted.txt")
+		text2file("[run_id]|OwnerPrompt", "pre-prompt-deleted.txt")
+		var/close_ticks = 0
+		while(close_ticks < 80)
+			if(fexists("pre-prompt-closed.txt"))
+				if(trimtext(file2text("pre-prompt-closed.txt")) == "closed|[run_id]")
+					break
+			sleep(1)
+			close_ticks++
 		fdel("prompt-action-2.txt")
 		text2file("return|FollowupPrompt", "prompt-action-2.txt")
 		var/res = (C && C.mob) ? input(C.mob, "Second prompt", "FollowupPrompt", "fresh_ok") as text|null : null

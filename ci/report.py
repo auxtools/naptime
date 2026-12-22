@@ -755,12 +755,12 @@ def load_client_isolated_manifest(root=None):
                 action = pa.get("action")
                 if action is None and pa.get("key"):
                     action = "key"
-                if action == "witness":
+                if action in ("witness", "wait_closed"):
                     resp_file = _validate_isolated_marker_name(
                         pa.get("response_file"), "prompt_actions.response_file", stem
                     )
                     prompt_actions.append(
-                        {"file": marker_file, "action": "witness", "response_file": resp_file, "title": title.strip()}
+                        {"file": marker_file, "action": action, "response_file": resp_file, "title": title.strip()}
                     )
                 elif action in ("key", "return", "escape"):
                     key = pa.get("key")

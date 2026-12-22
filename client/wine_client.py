@@ -2586,14 +2586,14 @@ def load_isolated_manifest(repo_root, manifest_path=None):
                 action = pa.get("action")
                 if action is None and pa.get("key"):
                     action = "key"
-                if action == "witness":
+                if action in ("witness", "wait_closed"):
                     resp_file = _validate_single_filename(
                         pa.get("response_file"), "prompt_actions.response_file", stem
                     )
                     prompt_actions.append(
                         {
                             "file": marker_file,
-                            "action": "witness",
+                            "action": action,
                             "response_file": resp_file,
                             "title": title.strip(),
                         }
@@ -2692,6 +2692,8 @@ def find_stale_isolated_markers(unit_dir):
         ISOLATED_DEFAULT_SELF_QUIT_MARKER,
         "pre-prompt-armed.txt",
         "pre-prompt-witnessed.txt",
+        "pre-prompt-deleted.txt",
+        "pre-prompt-closed.txt",
         "prompt-action.txt",
         "prompt-action-*.txt",
         "role_*_ready_*.txt",
@@ -2905,27 +2907,38 @@ def _query_matching_x11_windows(env, exact_title, owner_pids=None, exclude_wids=
         return None, "empty window title requested for X11 lookup"
     exclude = set(exclude_wids or ())
     pattern = f"^{re.escape(exact_title)}$"
-    try:
-        res = subprocess.run(
-            [xdotool, "search", "--onlyvisible", "--name", pattern],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, f"xdotool search failed: {exc}"
+    max_search_retries = 5
+    stdout_lines = []
+    for search_attempt in range(max_search_retries + 1):
+        try:
+            res = subprocess.run(
+                [xdotool, "search", "--onlyvisible", "--name", pattern],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, f"xdotool search failed: {exc}"
 
-    stderr_txt = (res.stderr or "").strip()
-    stdout_lines = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
-    if res.returncode == 1 and not stdout_lines and not stderr_txt:
-        return [], ""
-    if res.returncode != 0:
-        return None, f"xdotool search error (code {res.returncode}): {stderr_txt or 'no stderr'}"
-    if stderr_txt and not stdout_lines:
-        return None, f"xdotool search stderr error: {stderr_txt}"
+        stderr_txt = (res.stderr or "").strip()
+        stdout_lines = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
+        if res.returncode == 1 and not stdout_lines and not stderr_txt:
+            return [], ""
+        if "BadWindow" in stderr_txt or "No such window" in stderr_txt:
+            if search_attempt < max_search_retries:
+                time.sleep(0.05)
+                continue
+            if res.returncode != 0:
+                return None, f"xdotool search error (code {res.returncode}): {stderr_txt}"
+            return None, f"xdotool search stderr error: {stderr_txt}"
+        if res.returncode != 0:
+            return None, f"xdotool search error (code {res.returncode}): {stderr_txt or 'no stderr'}"
+        if stderr_txt and not stdout_lines:
+            return None, f"xdotool search stderr error: {stderr_txt}"
+        break
 
     matched = []
     for wid in stdout_lines:
@@ -3394,7 +3407,12 @@ class IsolatedPromptSupervisor:
         return ""
 
     def _check_unexpected_or_out_of_order_markers(self):
-        for pat in ("prompt-action.txt", "prompt-action-*.txt", "pre-prompt-armed.txt"):
+        for pat in (
+            "prompt-action.txt",
+            "prompt-action-*.txt",
+            "pre-prompt-armed.txt",
+            "pre-prompt-deleted.txt",
+        ):
             for path in sorted(self.unit_dir.glob(pat)):
                 if path.is_file() and path.name not in self.specs_by_file:
                     return f"Unexpected undeclared prompt marker file: {path.name}"
@@ -3444,6 +3462,37 @@ class IsolatedPromptSupervisor:
             _atomic_write_text(resp_path, f"ok|{self.run_id}\n")
         else:
             _atomic_write_text(resp_path, f"missing|{self.run_id}\n")
+        return ""
+
+    def _handle_wait_closed(self, spec, marker_text, ds_proc):
+        parts = marker_text.split("|", 1)
+        if len(parts) != 2:
+            return f"Malformed wait_closed marker in {spec['file']}: {marker_text!r}"
+        marker_run_id, marker_title = parts[0].strip(), parts[1].strip()
+        if marker_run_id != self.run_id:
+            return (
+                f"Stale or mismatched run_id in {spec['file']}: "
+                f"got {marker_run_id!r}, expected {self.run_id!r}"
+            )
+        if marker_title != spec["title"]:
+            return (
+                f"Wrong dialog title in {spec['file']}: "
+                f"got {marker_title!r}, expected {spec['title']!r}"
+            )
+        owner_pids = self._owner_pids(ds_proc)
+        if not owner_pids:
+            return f"No verified dreamseeker.exe process found for closed dialog '{marker_title}'"
+        if not any(w_title == marker_title for _, w_title in self.witnessed_dialogs):
+            return f"No witnessed dialog recorded for wait_closed target '{marker_title}'"
+        stale_err = self._verify_witnessed_closed(
+            ds_proc,
+            f"after owner deletion ({spec['file']})",
+            wait_timeout=self.dismiss_timeout,
+        )
+        if stale_err:
+            return stale_err
+        resp_path = self.unit_dir / spec["response_file"]
+        _atomic_write_text(resp_path, f"closed|{self.run_id}\n")
         return ""
 
     def _handle_key(self, spec, marker_text, ds_proc):
@@ -3536,6 +3585,8 @@ class IsolatedPromptSupervisor:
                 break
             if spec["action"] == "witness":
                 err = self._handle_witness(spec, raw, ds_proc)
+            elif spec["action"] == "wait_closed":
+                err = self._handle_wait_closed(spec, raw, ds_proc)
             else:
                 err = self._handle_key(spec, raw, ds_proc)
             if err:
