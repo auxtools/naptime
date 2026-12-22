@@ -1540,7 +1540,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                     "rendering",
                     partial_log,
                     expected_cases={"client/rendering/a"},
-                    timeout=1.0,
+                    timeout=2.0,
                     require_daemon=True,
                 )
             self.assertIn("M36_PARTIAL", partial_log.read_text(encoding="utf-8"))
@@ -1635,7 +1635,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                     "rendering",
                     partial_log,
                     expected_cases={"client/rendering/center"},
-                    timeout=1.0,
+                    timeout=2.0,
                     require_daemon=True,
                 )
             self.assertIn("PARTIAL_LINE", partial_log.read_text(encoding="utf-8"))
@@ -2457,6 +2457,15 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 + "RESULT PASS\n"
                 + "DONE\n"
             )
+            combined_body_pass = (
+                "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                + "".join(f"CHECK {cid2} sound_two_windows.dme:{ln} PASS\n" for ln in range(4, 11)) * 2
+                + f"PASS {cid2}\n"
+                + "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                + "14 checks  0 mismatches  0 exceptions\n"
+                + "RESULT PASS\n"
+                + "DONE\n"
+            )
             raw_with_preamble = login_preamble + role_body_pass
             res_two = matrix.validate_two_role_logs(
                 {"A": raw_with_preamble, "B": raw_with_preamble},
@@ -2537,13 +2546,21 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 patch("ci.matrix.ROOT", root),
             ):
                 with patch("ci.matrix.subprocess.Popen", FakeIsoTwoRolePopen):
-                    FakeIsoTwoRolePopen.reply = subprocess.CompletedProcess([], 0, role_body_pass.encode(), b"")
+                    FakeIsoTwoRolePopen.reply = subprocess.CompletedProcess([], 0, combined_body_pass.encode(), b"")
                     self.assertTrue(
                         matrix.run_client("516.1693", "sound_two_windows", iso_out_dir, {cid2}, client_isolated=True)
                     )
                     # Original archived .raw.txt files must stay completely untouched (login preamble preserved)
                     self.assertEqual(raw_a.read_text(encoding="utf-8"), raw_with_preamble)
                     self.assertEqual(raw_b.read_text(encoding="utf-8"), raw_with_preamble)
+
+                    # Truncated single-role (7-check) combined log must fail run_client() even when both raw roles pass!
+                    FakeIsoTwoRolePopen.reply = subprocess.CompletedProcess([], 0, role_body_pass.encode(), b"")
+                    with redirect_stdout(io.StringIO()):
+                        self.assertFalse(
+                            matrix.run_client("516.1693", "sound_two_windows", iso_out_dir, {cid2}, client_isolated=True)
+                        )
+                    FakeIsoTwoRolePopen.reply = subprocess.CompletedProcess([], 0, combined_body_pass.encode(), b"")
 
                     # Missing Role B raw file must fail run_client()
                     raw_b.unlink()
@@ -2558,11 +2575,12 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                             matrix.run_client("516.1693", "sound_two_windows", iso_out_dir, {cid2}, client_isolated=True)
                         )
 
-                # Now verify matrix.combine() enforces archived two-role validation too
+                # Now verify matrix.combine() and audit.audit() enforce archived two-role reconciliation too
                 prev_cwd = Path.cwd()
                 try:
                     os.chdir(root)
-                    (iso_out_dir / "516.1693-sound_two_windows.log").write_text(role_body_pass, encoding="utf-8")
+                    comb_path = iso_out_dir / "516.1693-sound_two_windows.log"
+                    comb_path.write_text(combined_body_pass, encoding="utf-8")
                     raw_b.write_text(raw_with_preamble, encoding="utf-8")
                     with (
                         patch("ci.matrix.builds", return_value=iter(["516.1693"])),
@@ -2578,8 +2596,44 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                             ),
                             0,
                         )
+                    with redirect_stdout(io.StringIO()):
+                        self.assertEqual(
+                            audit.audit(
+                                [comb_path], [], False, client=True, client_suite="sound_two_windows", client_isolated=True
+                            ),
+                            0,
+                        )
                     # Original raw file stays unmodified after combine()
                     self.assertEqual(raw_a.read_text(encoding="utf-8"), raw_with_preamble)
+
+                    # Truncated 7-check single-role combined log with both valid raw roles intact MUST fail combine() AND audit()!
+                    comb_path.write_text(role_body_pass, encoding="utf-8")
+                    with (
+                        patch("ci.matrix.builds", return_value=iter(["516.1693"])),
+                        redirect_stdout(io.StringIO()) as comb_trunc_out,
+                    ):
+                        self.assertEqual(
+                            matrix.combine(
+                                full=False,
+                                client=True,
+                                client_suite="sound_two_windows",
+                                client_isolated=True,
+                                output_dir=iso_out_dir,
+                            ),
+                            1,
+                        )
+                        self.assertIn("Combined CHECK rows", comb_trunc_out.getvalue())
+                    out_trunc_audit = io.StringIO()
+                    with redirect_stdout(out_trunc_audit):
+                        self.assertEqual(
+                            audit.audit(
+                                [comb_path], [], False, client=True, client_suite="sound_two_windows", client_isolated=True
+                            ),
+                            1,
+                        )
+                    self.assertIn("Two-window check count mismatch", out_trunc_audit.getvalue())
+                    self.assertIn("disagree with raw roles", out_trunc_audit.getvalue())
+                    comb_path.write_text(combined_body_pass, encoding="utf-8")
 
                     # Duplicated site 7x in Role B -> combine() returns 1
                     raw_b.write_text(role_dup7, encoding="utf-8")
@@ -2870,7 +2924,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                         stem = meta["suite"]
                         if stem == "sound_two_windows":
                             (merged_main_dir / f"{ver}-{stem}.log").write_text(
-                                make_client_log(ver, [(cid, "PASS", "", ())], checks={cid: two_checks}),
+                                make_client_log(ver, [(cid, "PASS", "", ())], checks={cid: two_checks * 2}),
                                 encoding="utf-8",
                             )
                             rdir = merged_main_dir.parent / "raw-roles" / ver
@@ -3492,18 +3546,19 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             two_tmp.mkdir()
             for label, texts, rcs, expected_err in (
                 ("post_done_ok", {"A": done_text, "B": done_text}, {"A": 16, "B": 240}, ""),
-                ("pre_done_fail", {"A": done_text, "B": incomplete_text}, {"A": 0, "B": 16}, "role B dreamseeker.exe exited abnormally (code 16)"),
+                ("pre_done_fail", {"A": done_text, "B": incomplete_text}, {"A": 0, "B": 16}, "role B dreamseeker.exe exited"),
                 ("signal_fail", {"A": done_text, "B": done_text}, {"A": -11, "B": 0}, "role A dreamseeker.exe terminated by signal 11"),
             ):
                 ports_iter = iter([42001, 42002])
                 ds_roles = iter(["A", "B"])
 
-                def fake_two_popen(cmd, _texts=texts, _rcs=rcs, _ds=ds_roles, **_kwargs):
+                def fake_two_popen(cmd, _texts=texts, _rcs=rcs, _ds=ds_roles, **kwargs):
                     if "dd.exe" in cmd[1]:
                         role = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
                         port = "42001" if role == "A" else "42002"
-                        (two_dir / f"client-ready-{role}.txt").write_text(port + "\n", encoding="utf-8")
-                        (two_dir / f"sound_two_windows-role-{role}.log").write_text(_texts[role], encoding="utf-8")
+                        rdir = Path(kwargs.get("cwd", two_dir))
+                        (rdir / f"client-ready-{role}.txt").write_text(port + "\n", encoding="utf-8")
+                        (rdir / f"sound_two_windows-role-{role}.log").write_text(_texts[role], encoding="utf-8")
                         p = MagicMock(returncode=0)
                         p.poll.return_value = 0
                         return p
@@ -3517,6 +3572,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                     patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports_iter)),
                     patch.object(wc.subprocess, "Popen", side_effect=fake_two_popen),
                     patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
                 ):
                     _, reason_two, _ = wc.run_two_windows_isolated(
                         stem="sound_two_windows",
@@ -3673,6 +3729,316 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             # Premature exit 144 before close-armed.txt or self-quit-armed.txt still rejected.
             self.assertIn("before close-armed.txt", _run_uc("alt_f4", 144, clean_wine_log, arm_marker=False)[0])
             self.assertIn("before run-bound self-quit marker", _run_uc("self_quit", 144, clean_wine_log, arm_marker=False)[0])
+
+    def test_pr15_independent_review_blockers_and_evidence_gaps(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr15_r5_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        cid = "client/sound/channel/two_windows"
+        owned = tuple(f"sound_two_windows.dme:{200 + i}" for i in range(1, 8))
+
+        def role_tx(ver):
+            return (
+                f"naptime  DM {ver}  DD {ver}  MS Windows\n"
+                + "".join(f"CHECK {cid} {s} PASS\n" for s in owned)
+                + f"PASS {cid}\n"
+                + "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                + "7 checks  0 mismatches  0 exceptions\n"
+                + "RESULT PASS\n"
+                + "DONE\n"
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # Blocking #1: 516.1665 per-role file-backed naptime.log isolation + missing peer rejection.
+            for has_b in (True, False):
+                u_dir = root / f"iso_1665_{has_b}"
+                u_dir.mkdir()
+                t_dir = root / f"tmp_1665_{has_b}"
+                t_dir.mkdir()
+                ports = iter([43001, 43002])
+                ds_r = iter(["A", "B"])
+                rdirs = {}
+                dd_p = {"A": 0, "B": 0}
+                ds_p = {"A": 0, "B": 0}
+
+                def fake_1665(cmd, _hb=has_b, _rd=rdirs, _dp=dd_p, _sp=ds_p, _dsr=ds_r, **kwargs):
+                    rdir = Path(kwargs["cwd"])
+                    if "dd.exe" in cmd[1]:
+                        r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                        _rd[r] = rdir
+                        (rdir / f"client-ready-{r}.txt").write_text(("43001" if r == "A" else "43002") + "\n", encoding="utf-8")
+                        (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                        p = MagicMock(returncode=0)
+
+                        def ddp(_r=r):
+                            _dp[_r] += 1
+                            if _dp[_r] == 1:
+                                (_rd["A"] / "naptime.log").write_text(role_tx("516.1665"), encoding="utf-8")
+                                if _hb:
+                                    (_rd["B"] / "naptime.log").write_text(role_tx("516.1665"), encoding="utf-8")
+                                return None
+                            return 0
+
+                        p.poll.side_effect = ddp
+                        return p
+                    r = next(_dsr)
+                    p = MagicMock(returncode=0)
+                    p.poll.side_effect = lambda _r=r: None if (_sp.__setitem__(_r, _sp[_r] + 1) or _sp[_r] == 1) else 0
+                    p.wait.return_value = 0
+                    return p
+
+                with (
+                    patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports)),
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_1665),
+                    patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
+                    patch.object(wc.time, "sleep", lambda _s: None),
+                ):
+                    outs, reason, _ = wc.run_two_windows_isolated(
+                        stem="sound_two_windows",
+                        dmb_name="sound_two_windows.dmb",
+                        unit_dir=u_dir,
+                        roles=["A", "B"],
+                        omitted_roles=[],
+                        run_id="r1665",
+                        wine_path="/usr/bin/wine",
+                        dd_exe="/byond/dd.exe",
+                        ds_exe="/byond/dreamseeker.exe",
+                        wine_env={},
+                        display=":99",
+                        base_params="",
+                        client_timeout=45,
+                        expected_build="516.1665",
+                        tmp_path=t_dir,
+                        x11_capture_png=t_dir / "cap.png",
+                        startup_timeout=2,
+                        run_timeout=5,
+                        use_alsa_null=True,
+                    )
+                if has_b:
+                    self.assertEqual(reason, "")
+                    c, comb, e = wc.aggregate_two_windows_transcripts(
+                        outs, ["A", "B"], "516.1665", verbose=True, trace=True,
+                        expected_checks_per_role=7, expected_case_id=cid, expected_owned_sites=owned,
+                    )
+                    self.assertEqual((c, e), (0, ""))
+                    self.assertEqual(comb.count(f"CHECK {cid} "), 14)
+                else:
+                    self.assertTrue(reason)
+
+            # Blocking #2: early rc=0 DS exit hidden by late server output rejected in both two-window & single-world.
+            for erole in ("A", "B"):
+                u2 = root / f"early2_{erole}"
+                u2.mkdir()
+                t2 = root / f"tmp2_{erole}"
+                t2.mkdir()
+                ports2 = iter([43101, 43102])
+                ds_r2 = iter(["A", "B"])
+                rdirs2 = {}
+                st2 = {"polled": False, "wrote": False}
+
+                def fake_early2(cmd, _er=erole, _rd=rdirs2, _st=st2, _dsr=ds_r2, **kwargs):
+                    rdir = Path(kwargs["cwd"])
+                    if "dd.exe" in cmd[1]:
+                        r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                        _rd[r] = rdir
+                        (rdir / f"client-ready-{r}.txt").write_text(("43101" if r == "A" else "43102") + "\n", encoding="utf-8")
+                        (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                        p = MagicMock(returncode=0)
+
+                        def ddp():
+                            if not _st["polled"]:
+                                return None
+                            if not _st["wrote"]:
+                                _st["wrote"] = True
+                                for k in ("A", "B"):
+                                    (_rd[k] / f"sound_two_windows-role-{k}.log").write_text(role_tx("515.1637"), encoding="utf-8")
+                            return 0
+
+                        p.poll.side_effect = ddp
+                        return p
+                    r = next(_dsr)
+                    p = MagicMock(returncode=0)
+
+                    def dsp(_r=r):
+                        if _r == _er:
+                            _st["polled"] = True
+                            return 0
+                        return 0 if _st["wrote"] else None
+
+                    p.poll.side_effect = dsp
+                    p.wait.return_value = 0
+                    return p
+
+                with (
+                    patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports2)),
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_early2),
+                    patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
+                    patch.object(wc.time, "sleep", lambda _s: None),
+                ):
+                    _, r_e2, _ = wc.run_two_windows_isolated(
+                        stem="sound_two_windows",
+                        dmb_name="sound_two_windows.dmb",
+                        unit_dir=u2,
+                        roles=["A", "B"],
+                        omitted_roles=[],
+                        run_id="r-early",
+                        wine_path="/usr/bin/wine",
+                        dd_exe="/byond/dd.exe",
+                        ds_exe="/byond/dreamseeker.exe",
+                        wine_env={},
+                        display=":99",
+                        base_params="",
+                        client_timeout=45,
+                        expected_build="515.1637",
+                        tmp_path=t2,
+                        x11_capture_png=t2 / "cap.png",
+                        startup_timeout=2,
+                        run_timeout=5,
+                        use_alsa_null=True,
+                    )
+                self.assertIn(f"role {erole} dreamseeker.exe exited early (code 0)", r_e2)
+
+            # Single-world non-intentional-disconnect early rc=0 rejected; intentional_disconnect lingering crash rejected.
+            u_sw = root / "sw"
+            u_sw.mkdir()
+            dd_out = root / "sw.dd.out"
+            ds_out = root / "sw.ds.log"
+            cap = root / "sw.png"
+            st_sw = {"ds_polled": False}
+            dd_sw = MagicMock(pid=11, returncode=0)
+            dd_sw.poll.side_effect = lambda: (
+                (u_sw / "client_resources_empty.log").write_text(
+                    "naptime  DM 515.1637  DD 515.1637  MS Windows\nRESULT PASS\nDONE\n", encoding="utf-8"
+                ) or 0
+                if st_sw["ds_polled"]
+                else None
+            )
+            ds_sw = MagicMock(pid=22, returncode=0)
+            ds_sw.poll.side_effect = lambda: (st_sw.__setitem__("ds_polled", True) or 0)
+            with (
+                patch.object(
+                    wc.subprocess,
+                    "Popen",
+                    side_effect=lambda cmd, **_kw: (
+                        (
+                            (u_sw / "client-ready.txt").write_text("41234\n", encoding="utf-8"),
+                            (u_sw / "client_resources_empty.log").write_text(
+                                "naptime  DM 515.1637  DD 515.1637  MS Windows\n", encoding="utf-8"
+                            ),
+                            dd_sw,
+                        )[2]
+                        if "dd.exe" in cmd[1]
+                        else ds_sw
+                    ),
+                ),
+                patch.object(wc, "terminate_process"),
+                patch.object(wc, "capture_x11_window", return_value=False),
+                patch.object(wc.time, "sleep", lambda _s: None),
+            ):
+                r_sw, _ = wc.run_dd_and_client(
+                    "client_resources_empty", u_sw, "/usr/bin/wine", "/byond/dd.exe", "/byond/dreamseeker.exe",
+                    {}, {}, ":99", "verbose=1", dd_out, ds_out, cap, None, 2, 5, 41234,
+                    isolated_unit={"stem": "client_resources_empty", "mode": "standard", "intentional_disconnect": False},
+                )
+            self.assertIn("dreamseeker.exe exited early (code 0)", r_sw)
+
+            # Blocking #3: intentional_disconnect lingering client WITH Wine crash diagnostic fails.
+            dd_c = MagicMock(pid=31, returncode=0)
+            dd_c_it = iter([None, 0, 0, 0])
+            dd_c.poll.side_effect = lambda: next(dd_c_it, 0)
+            ds_c = MagicMock(pid=32, returncode=-15)
+            ds_c.poll.return_value = None
+            ds_c.wait.side_effect = wc.subprocess.TimeoutExpired(cmd="ds", timeout=3)
+            with (
+                patch.object(
+                    wc.subprocess,
+                    "Popen",
+                    side_effect=lambda cmd, **_kw: (
+                        (
+                            (u_sw / "client-ready.txt").write_text("41234\n", encoding="utf-8"),
+                            (u_sw / "client_del_disconnect.log").write_text(
+                                "naptime  DM 515.1637  DD 515.1637  MS Windows\nRESULT PASS\nDONE\n", encoding="utf-8"
+                            ),
+                            dd_c,
+                        )[2]
+                        if "dd.exe" in cmd[1]
+                        else (ds_out.write_text("wine: Unhandled exception 0xc0000005\n", encoding="utf-8"), ds_c)[1]
+                    ),
+                ),
+                patch.object(wc, "terminate_process"),
+                patch.object(wc, "capture_x11_window", return_value=False),
+            ):
+                r_b3, _ = wc.run_dd_and_client(
+                    "client_del_disconnect", u_sw, "/usr/bin/wine", "/byond/dd.exe", "/byond/dreamseeker.exe",
+                    {}, {}, ":99", "verbose=1", dd_out, ds_out, cap, None, 2, 5, 41234,
+                    isolated_unit={"stem": "client_del_disconnect", "mode": "standard", "intentional_disconnect": True},
+                )
+            self.assertIn("dreamseeker.exe crashed", r_b3)
+
+            # Blocking #4: BadWindow on windowfocus must NOT count as successful key press.
+            with (
+                patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+                patch.object(
+                    wc.subprocess,
+                    "run",
+                    return_value=MagicMock(returncode=1, stdout="", stderr="BadWindow"),
+                ),
+                patch.object(wc, "_query_matching_x11_windows", return_value=([], "")),
+            ):
+                ok_b4, err_b4 = wc._send_x11_key({"DISPLAY": ":99"}, "1001", "Alt+F4", exact_title="T", owner_pids={99})
+            self.assertFalse(ok_b4)
+            self.assertIn("windowfocus failed", err_b4)
+
+            # Blocking #5: witnessed OwnerPrompt staying open through FollowupPrompt rejected.
+            p_dir = root / "prompt"
+            p_dir.mkdir()
+            sup_p = wc.IsolatedPromptSupervisor(
+                unit_dir=p_dir,
+                run_id="rp5",
+                prompt_actions=[
+                    {"file": "pre-prompt-armed.txt", "action": "witness", "response_file": "pre-prompt-witnessed.txt", "title": "OwnerPrompt"},
+                    {"file": "prompt-action-2.txt", "action": "key", "key": "Return", "title": "FollowupPrompt"},
+                ],
+                display=":99",
+                witness_timeout=0.2,
+                action_timeout=0.2,
+                dismiss_timeout=0.1,
+            )
+            ds_p = MagicMock(pid=888)
+            (p_dir / "pre-prompt-armed.txt").write_text("rp5|OwnerPrompt\n", encoding="utf-8")
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={888}),
+                patch.object(wc, "_query_matching_x11_windows", return_value=(["111"], "")),
+            ):
+                self.assertEqual(sup_p.poll(ds_p), "")
+            (p_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+            with (
+                patch.object(wc, "_dreamseeker_process_pids", return_value={888}),
+                patch.object(
+                    wc,
+                    "_query_matching_x11_windows",
+                    side_effect=lambda _e, t, **_k: (["111"], "") if t == "OwnerPrompt" else (["222"], ""),
+                ),
+            ):
+                err_b5 = sup_p.poll(ds_p)
+            self.assertIn("Witnessed dialog 'OwnerPrompt' (wid 111) remained open", err_b5)
+
+            # Evidence Gap #1: collect_role_daemon_output preserves runtime error from other stream.
+            rl = root / "roleA.log"
+            rs = root / "roleA.stdout.log"
+            rl.write_text(role_tx("515.1637"), encoding="utf-8")
+            rs.write_text("runtime error: something went wrong\n", encoding="utf-8")
+            col = wc.collect_role_daemon_output(rl, rs)
+            self.assertIn("runtime error: something went wrong", col)
+            c_eg1, _, e_eg1 = wc.evaluate_output(col, "515.1637", verbose=True, trace=True)
+            self.assertEqual(c_eg1, 2)
+            self.assertIn("unexpected engine diagnostic", e_eg1)
 
 
 if __name__ == "__main__":

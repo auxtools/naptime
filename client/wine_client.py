@@ -3010,9 +3010,20 @@ def _send_x11_key(env, wid, key_name, exact_title=None, owner_pids=None, exclude
             check=False,
         )
         focus_err = (focus_res.stderr or "").strip()
-        if focus_res.returncode != 0 and "BadWindow" not in focus_err:
+        if focus_res.returncode != 0:
             return False, f"xdotool windowfocus failed (code {focus_res.returncode}): {focus_err}"
         time.sleep(0.12)
+        if exact_title:
+            live, q_err = _query_matching_x11_windows(
+                env, exact_title, owner_pids=owner_pids, exclude_wids=exclude_wids
+            )
+            if q_err:
+                return False, f"xdotool key pre-dispatch verification lookup errored: {q_err}"
+            if str(wid) not in live:
+                return (
+                    False,
+                    f"target window {wid} ('{exact_title}') vanished before sending {key_name}",
+                )
         key_res = subprocess.run(
             [xdotool, "key", "--window", str(wid), key_name],
             env=env,
@@ -3347,12 +3358,40 @@ class IsolatedPromptSupervisor:
         self.dismiss_timeout = dismiss_timeout
         self.handled_files = set()
         self.witnessed_wids = set()
+        self.witnessed_dialogs = []
         self.error = ""
 
     def _owner_pids(self, ds_proc):
         if ds_proc is None:
             return None
         return _dreamseeker_process_pids(getattr(ds_proc, "pid", None), prefix=self.prefix)
+
+    def _verify_witnessed_closed(self, ds_proc, context_label, wait_timeout=0.0):
+        """Ensure every previously witnessed prompt dialog has closed."""
+        if not self.witnessed_dialogs:
+            return ""
+        owner_pids = self._owner_pids(ds_proc) if ds_proc is not None else None
+        query_pids = owner_pids if owner_pids else None
+        for w_wid, w_title in self.witnessed_dialogs:
+            deadline = time.monotonic() + max(0.0, float(wait_timeout))
+            while True:
+                still, q_err = _query_matching_x11_windows(
+                    self.env, w_title, owner_pids=query_pids
+                )
+                if q_err:
+                    return (
+                        f"X11 lookup error verifying witnessed dialog '{w_title}' closed "
+                        f"({context_label}): {q_err}"
+                    )
+                if w_wid not in still:
+                    break
+                if time.monotonic() >= deadline:
+                    return (
+                        f"Witnessed dialog '{w_title}' (wid {w_wid}) remained open "
+                        f"{context_label}"
+                    )
+                time.sleep(0.05)
+        return ""
 
     def _check_unexpected_or_out_of_order_markers(self):
         for pat in ("prompt-action.txt", "prompt-action-*.txt", "pre-prompt-armed.txt"):
@@ -3401,6 +3440,7 @@ class IsolatedPromptSupervisor:
         resp_path = self.unit_dir / spec["response_file"]
         if len(wins) == 1:
             self.witnessed_wids.add(wins[0])
+            self.witnessed_dialogs.append((wins[0], marker_title))
             _atomic_write_text(resp_path, f"ok|{self.run_id}\n")
         else:
             _atomic_write_text(resp_path, f"missing|{self.run_id}\n")
@@ -3424,6 +3464,13 @@ class IsolatedPromptSupervisor:
         owner_pids = self._owner_pids(ds_proc)
         if not owner_pids:
             return f"No verified dreamseeker.exe process found for prompt dialog '{marker_title}'"
+        stale_err = self._verify_witnessed_closed(
+            ds_proc,
+            f"before follow-up prompt '{marker_title}'",
+            wait_timeout=min(1.0, self.dismiss_timeout),
+        )
+        if stale_err:
+            return stale_err
         deadline = time.monotonic() + self.action_timeout
         wins = []
         while time.monotonic() < deadline:
@@ -3503,12 +3550,16 @@ class IsolatedPromptSupervisor:
                 return self.error
         return ""
 
-    def verify_complete(self):
+    def verify_complete(self, ds_proc=None):
         if self.error:
             return self.error
         if self.next_index < len(self.actions):
             missing = [a["file"] for a in self.actions[self.next_index :]]
             self.error = f"Missing required prompt action(s) before completion: {', '.join(missing)}"
+            return self.error
+        stale_err = self._verify_witnessed_closed(ds_proc, "at completion", wait_timeout=0.0)
+        if stale_err:
+            self.error = stale_err
             return self.error
         return ""
 
@@ -3543,21 +3594,90 @@ def _isolated_world_finished(
     return False
 
 
-def collect_role_daemon_output(role_log_path, role_stdout_path):
-    """Collect a single two_windows role transcript without touching shared logs."""
-    candidates = []
-    for path in (role_log_path, role_stdout_path):
+def collect_role_daemon_output(role_log_path, role_stdout_path, role_naptime_log_path=None):
+    """Collect a single two_windows role transcript across log, 516.1665 naptime.log, and stdout.
+
+    Preserves engine/runtime diagnostics (BUG:, runtime error:, etc.) from any non-primary stream
+    so a clean role log cannot mask a diagnostic emitted on another stream.
+    """
+    streams = []
+    for path in (role_naptime_log_path, role_log_path, role_stdout_path):
         if path is not None and Path(path).is_file():
-            text = normalize_output(Path(path).read_text(encoding="utf-8", errors="replace"))
+            text = normalize_output(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
             if text.strip():
-                candidates.append(text)
-    for text in candidates:
+                streams.append(text)
+    if not streams:
+        return ""
+
+    primary_idx = None
+    for idx, text in enumerate(streams):
         if HEADER_RE.search(text) and "DONE\n" in text:
-            return text
-    for text in candidates:
-        if HEADER_RE.search(text):
-            return text
-    return candidates[0] if candidates else ""
+            primary_idx = idx
+            break
+    if primary_idx is None:
+        for idx, text in enumerate(streams):
+            if HEADER_RE.search(text):
+                primary_idx = idx
+                break
+    if primary_idx is None:
+        primary_idx = 0
+
+    primary = streams[primary_idx]
+    primary_lines = set(primary.splitlines())
+    extra_diags = []
+    for idx, text in enumerate(streams):
+        if idx == primary_idx:
+            continue
+        for line in text.splitlines():
+            if DIAGNOSTIC_RE.match(line) and line not in primary_lines and line not in extra_diags:
+                extra_diags.append(line)
+    if extra_diags:
+        return normalize_output(primary + "\n".join(extra_diags) + "\n")
+    return primary
+
+
+def _sync_two_windows_handshake(role_dirs, active_roles, run_id, synced_markers):
+    """Atomically mirror valid run-bound handshake markers between isolated per-role directories."""
+    if not run_id or len(active_roles) < 2:
+        return
+    expected = str(run_id).strip()
+    for src_role in active_roles:
+        src_dir = role_dirs[src_role]
+        for stage in ("ready", "checked", "closed"):
+            fname = f"role_{src_role}_{stage}_{run_id}.txt"
+            src_path = src_dir / fname
+            if not src_path.is_file():
+                continue
+            try:
+                content = src_path.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if content != expected:
+                continue
+            for dst_role in active_roles:
+                if dst_role == src_role:
+                    continue
+                key = (dst_role, fname)
+                if key in synced_markers:
+                    continue
+                try:
+                    _atomic_write_text(role_dirs[dst_role] / fname, f"{expected}\n")
+                    synced_markers.add(key)
+                except OSError:
+                    pass
+
+
+def _role_quit_armed(role_dir, role, run_id):
+    """Return True when Role A wrote a valid run-bound quit-armed marker before sending .quit."""
+    if role != "A" or not run_id:
+        return False
+    marker = Path(role_dir) / f"role_A_quit_armed_{run_id}.txt"
+    if not marker.is_file():
+        return False
+    try:
+        return marker.read_text(encoding="utf-8", errors="replace").strip() == str(run_id).strip()
+    except OSError:
+        return False
 
 
 def archive_raw_role_transcripts(role_outputs, stem, dest_dir):
@@ -3856,17 +3976,22 @@ def run_two_windows_isolated(
     clear_xauthority=False,
     use_alsa_null=False,
 ):
-    """Run concurrent two_windows isolated worlds sharing unit_dir and Wine prefix."""
+    """Run concurrent two_windows isolated worlds in per-role directories sharing the Wine prefix."""
     omitted = set(omitted_roles or ())
     active_roles = [r for r in roles if r not in omitted]
     dd_procs = {}
     ds_procs = {}
     role_ports = {}
+    role_dirs = {}
     role_log_paths = {}
+    role_naptime_log_paths = {}
+    role_quit_requested_paths = {}
     role_stdout_paths = {}
     role_ds_log_paths = {}
     ds_out_files = {}
     open_files = []
+    synced_markers = set()
+    ds_exit_verified = {}
     failure_reason = ""
     role_outputs = {}
 
@@ -3880,16 +4005,36 @@ def run_two_windows_isolated(
         role_ports[role] = port
 
     try:
+        src_dmb = unit_dir / dmb_name
+        src_rsc = unit_dir / Path(dmb_name).with_suffix(".rsc").name
         for role in active_roles:
-            ready_path = unit_dir / f"client-ready-{role}.txt"
-            if ready_path.exists():
-                ready_path.unlink()
-            role_log = unit_dir / f"{stem}-role-{role}.log"
-            if role_log.exists():
-                role_log.unlink()
+            role_dir = unit_dir / f"role_{role}"
+            role_dir.mkdir(parents=True, exist_ok=True)
+            if src_dmb.is_file():
+                shutil.copy2(src_dmb, role_dir / dmb_name)
+            if src_rsc.is_file():
+                shutil.copy2(src_rsc, role_dir / src_rsc.name)
+            role_dirs[role] = role_dir
+
+            ready_path = role_dir / f"client-ready-{role}.txt"
+            role_log = role_dir / f"{stem}-role-{role}.log"
+            role_naptime_log = role_dir / "naptime.log"
+            role_quit_requested = role_dir / "client-quit-requested.txt"
+            role_quit_armed = role_dir / f"role_{role}_quit_armed_{run_id}.txt"
+            for stale in (
+                ready_path,
+                role_log,
+                role_naptime_log,
+                role_quit_requested,
+                role_quit_armed,
+            ):
+                if stale.exists():
+                    stale.unlink()
             role_stdout = tmp_path / f"dd-role-{role}.stdout.log"
             role_ds_log = tmp_path / f"dreamseeker-role-{role}.log"
             role_log_paths[role] = role_log
+            role_naptime_log_paths[role] = role_naptime_log
+            role_quit_requested_paths[role] = role_quit_requested
             role_stdout_paths[role] = role_stdout
             role_ds_log_paths[role] = role_ds_log
 
@@ -3931,7 +4076,7 @@ def run_two_windows_isolated(
             open_files.extend([dd_out, ds_out])
             dd_procs[role] = subprocess.Popen(
                 dd_cmd,
-                cwd=unit_dir,
+                cwd=role_dir,
                 env=wine_env,
                 stdout=dd_out,
                 stderr=subprocess.STDOUT,
@@ -3944,7 +4089,7 @@ def run_two_windows_isolated(
             for role in active_roles:
                 if role in ready_ports:
                     continue
-                rport = read_ready_port(unit_dir / f"client-ready-{role}.txt")
+                rport = read_ready_port(role_dirs[role] / f"client-ready-{role}.txt")
                 if rport is not None:
                     if rport != role_ports[role]:
                         failure_reason = (
@@ -3954,7 +4099,11 @@ def run_two_windows_isolated(
                         return {}, failure_reason, False
                     ready_ports[role] = rport
                 elif dd_procs[role].poll() is not None:
-                    diag = collect_role_daemon_output(role_log_paths[role], role_stdout_paths[role])
+                    diag = collect_role_daemon_output(
+                        role_log_paths[role],
+                        role_stdout_paths[role],
+                        role_naptime_log_path=role_naptime_log_paths[role],
+                    )
                     if PORT_COLLISION_RE.search(diag):
                         return {}, f"role {role} port bind collision", True
                     failure_reason = (
@@ -3976,7 +4125,7 @@ def run_two_windows_isolated(
             ds_cmd = [wine_path, ds_exe, build_byond_connect_url(ready_ports[role])]
             ds_procs[role] = subprocess.Popen(
                 ds_cmd,
-                cwd=unit_dir,
+                cwd=role_dirs[role],
                 env=wine_env,
                 stdout=ds_out_files[role],
                 stderr=subprocess.STDOUT,
@@ -3984,17 +4133,42 @@ def run_two_windows_isolated(
 
         run_deadline = time.monotonic() + run_timeout
         while time.monotonic() < run_deadline:
-            if all(p.poll() is not None for p in dd_procs.values()):
-                break
+            _sync_two_windows_handshake(role_dirs, active_roles, run_id, synced_markers)
             for role, dsp in ds_procs.items():
-                if dsp.poll() is not None and dsp.returncode < 0:
-                    failure_reason = (
-                        f"role {role} dreamseeker.exe terminated by signal {-dsp.returncode}"
+                if role in ds_exit_verified:
+                    continue
+                if dsp.poll() is not None:
+                    if dsp.returncode < 0:
+                        failure_reason = (
+                            f"role {role} dreamseeker.exe terminated by signal {-dsp.returncode}"
+                        )
+                        break
+                    role_crash = _detect_ds_crash_diagnostic(role_ds_log_paths[role])
+                    if role_crash:
+                        failure_reason = (
+                            f"role {role} dreamseeker.exe crashed (code {dsp.returncode}): "
+                            f"{role_crash}"
+                        )
+                        break
+                    role_finished = _isolated_world_finished(
+                        role_log_paths[role],
+                        role_stdout_paths[role],
+                        role_quit_requested_paths[role],
+                        extra_log_paths=(role_naptime_log_paths[role],),
                     )
-                    break
+                    if role_finished or _role_quit_armed(role_dirs[role], role, run_id):
+                        ds_exit_verified[role] = True
+                    else:
+                        failure_reason = (
+                            f"role {role} dreamseeker.exe exited early (code {dsp.returncode}) "
+                            "before world completed"
+                        )
+                        break
             if failure_reason:
                 break
-            time.sleep(0.1)
+            if all(p.poll() is not None for p in dd_procs.values()):
+                break
+            time.sleep(0.05)
 
         if any(p.poll() is None for p in dd_procs.values()):
             if not failure_reason:
@@ -4052,15 +4226,22 @@ def run_two_windows_isolated(
                             f"{role_crash}"
                         )
                         break
-                    if dsp.returncode == 0:
-                        continue
-                    if not _isolated_world_finished(
+                    role_finished = _isolated_world_finished(
                         role_log_paths[role],
                         role_stdout_paths[role],
-                    ):
-                        failure_reason = (
-                            f"role {role} dreamseeker.exe exited abnormally (code {dsp.returncode})"
-                        )
+                        role_quit_requested_paths[role],
+                        extra_log_paths=(role_naptime_log_paths[role],),
+                    )
+                    if not role_finished:
+                        if dsp.returncode != 0:
+                            failure_reason = (
+                                f"role {role} dreamseeker.exe exited abnormally (code {dsp.returncode})"
+                            )
+                        else:
+                            failure_reason = (
+                                f"role {role} dreamseeker.exe exited early (code {dsp.returncode}) "
+                                "before world completed"
+                            )
                         break
 
         for fh in open_files:
@@ -4070,7 +4251,9 @@ def run_two_windows_isolated(
                 pass
         for role in active_roles:
             role_outputs[role] = collect_role_daemon_output(
-                role_log_paths[role], role_stdout_paths[role]
+                role_log_paths[role],
+                role_stdout_paths[role],
+                role_naptime_log_path=role_naptime_log_paths[role],
             )
         return role_outputs, failure_reason, False
     finally:
@@ -4282,6 +4465,12 @@ def run_dd_and_client(
                                     "before dd.exe completed"
                                 )
                                 break
+                            elif not isolated_unit.get("intentional_disconnect"):
+                                failure_reason = (
+                                    f"dreamseeker.exe exited early (code {ds_proc.returncode}) "
+                                    "before dd.exe completed"
+                                )
+                                break
                             if ds_exited_at is None:
                                 ds_exited_at = time.monotonic()
                             elif time.monotonic() - ds_exited_at >= ds_grace:
@@ -4321,10 +4510,19 @@ def run_dd_and_client(
                     if uc_post:
                         failure_reason = uc_post
                 if prompt_supervisor is not None and not failure_reason:
-                    pr_post = prompt_supervisor.verify_complete()
+                    pr_post = prompt_supervisor.verify_complete(ds_proc)
                     if pr_post:
                         failure_reason = pr_post
                 launcher_cleaned_ds = False
+                if isolated_unit is not None and ds_proc is not None and not failure_reason:
+                    pre_clean_crash = _detect_ds_crash_diagnostic(ds_log_path)
+                    if pre_clean_crash:
+                        rc_part = (
+                            f" (code {ds_proc.returncode})"
+                            if ds_proc.returncode is not None
+                            else ""
+                        )
+                        failure_reason = f"dreamseeker.exe crashed{rc_part}: {pre_clean_crash}"
                 if ds_proc is not None and ds_proc.poll() is None:
                     allow_disconnect_cleanup = False
                     if (
@@ -4372,40 +4570,42 @@ def run_dd_and_client(
                     if dd_proc.returncode != 0:
                         failure_reason = f"dd.exe exited with code {dd_proc.returncode}"
                     elif isolated_unit is not None:
-                        if (
+                        ds_crash_line = _detect_ds_crash_diagnostic(ds_log_path)
+                        if ds_crash_line:
+                            rc_part = (
+                                f" (code {ds_proc.returncode})"
+                                if ds_proc is not None and ds_proc.returncode is not None
+                                else ""
+                            )
+                            failure_reason = f"dreamseeker.exe crashed{rc_part}: {ds_crash_line}"
+                        elif (
                             not launcher_cleaned_ds
                             and ds_proc is not None
                             and ds_proc.returncode is not None
+                            and ds_proc.returncode != 0
                         ):
-                            ds_crash_line = _detect_ds_crash_diagnostic(ds_log_path)
-                            if ds_crash_line:
+                            allow_verified_user_close_rc = (
+                                user_close_supervisor is not None
+                                and user_close_supervisor.closed_cleanly
+                                and ds_proc.returncode > 0
+                            )
+                            allow_post_done_quit_rc = (
+                                user_close_supervisor is None
+                                and ds_proc.returncode > 0
+                                and (
+                                    ds_exited_after_done
+                                    or _isolated_world_finished(
+                                        dd_log_path,
+                                        dd_stdout_path,
+                                        quit_requested_path,
+                                        extra_log_paths=extra_dd_logs,
+                                    )
+                                )
+                            )
+                            if not (allow_verified_user_close_rc or allow_post_done_quit_rc):
                                 failure_reason = (
-                                    f"dreamseeker.exe crashed (code {ds_proc.returncode}): "
-                                    f"{ds_crash_line}"
+                                    f"dreamseeker.exe exited abnormally (code {ds_proc.returncode})"
                                 )
-                            elif ds_proc.returncode != 0:
-                                allow_verified_user_close_rc = (
-                                    user_close_supervisor is not None
-                                    and user_close_supervisor.closed_cleanly
-                                    and ds_proc.returncode > 0
-                                )
-                                allow_post_done_quit_rc = (
-                                    user_close_supervisor is None
-                                    and ds_proc.returncode > 0
-                                    and (
-                                        ds_exited_after_done
-                                        or _isolated_world_finished(
-                                            dd_log_path,
-                                            dd_stdout_path,
-                                            quit_requested_path,
-                                            extra_log_paths=extra_dd_logs,
-                                        )
-                                    )
-                                )
-                                if not (allow_verified_user_close_rc or allow_post_done_quit_rc):
-                                    failure_reason = (
-                                        f"dreamseeker.exe exited abnormally (code {ds_proc.returncode})"
-                                    )
                     elif not interactive:
                         if quit_failed_path.is_file():
                             failure_reason = "failed to send .quit command to dreamseeker.exe"

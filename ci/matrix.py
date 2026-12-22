@@ -160,6 +160,7 @@ def validate_two_role_logs(
     expected_sites=None,
     expected_checks_per_role=7,
     combined_rows=None,
+    combined_log=None,
 ):
     """Validate both raw two-window role transcripts against owned sites and reconcile with combined result."""
     if not isinstance(role_logs, dict):
@@ -185,6 +186,7 @@ def validate_two_role_logs(
             raise ValueError(f"Role {role} did not pass {expected_case}: state={state} ({msg})")
         lines = trimmed.splitlines()
         seen_sites = []
+        seen_check_rows = []
         seen_set = set()
         failed_checks = 0
         error_checks = 0
@@ -206,6 +208,7 @@ def validate_two_role_logs(
                     raise ValueError(f"Role {role}: unexpected CHECK site {site} for {expected_case}")
                 seen_set.add(site)
                 seen_sites.append(site)
+                seen_check_rows.append((cid, site, chk_state))
                 if chk_state == "FAIL":
                     failed_checks += 1
                 elif chk_state == "ERROR":
@@ -237,7 +240,14 @@ def validate_two_role_logs(
             )
         if state == "p" and (failed_checks or error_checks or mismatches or exceptions):
             raise ValueError(f"Role {role}: non-PASS CHECK or mismatch despite PASS verdict for {expected_case}")
-        validated[role] = {"state": state, "checks": len(seen_sites), "sites": seen_set, "rows": rows}
+        validated[role] = {
+            "state": state,
+            "checks": len(seen_sites),
+            "sites": seen_set,
+            "check_rows": seen_check_rows,
+            "check_summary": checks_summary,
+            "rows": rows,
+        }
 
     if combined_rows is not None:
         if expected_case not in combined_rows or set(combined_rows) != {expected_case}:
@@ -248,6 +258,44 @@ def validate_two_role_logs(
         if comb_state != expected_comb:
             raise ValueError(
                 f"Combined verdict {comb_state!r} disagrees with validated roles {expected_comb!r} for {expected_case}"
+            )
+
+    if combined_log is not None:
+        comb_check_rows = []
+        comb_summary = None
+        for line in combined_log.splitlines():
+            if line.startswith("CHECK "):
+                match = _CHECK_LINE_RE.fullmatch(line)
+                if not match:
+                    raise ValueError(f"Combined log: malformed CHECK line: {line}")
+                cid, site, chk_state = match.groups()
+                if cid != expected_case:
+                    raise ValueError(f"Combined log: unexpected CHECK case {cid} (expected {expected_case})")
+                site = site.replace("\\", "/").removeprefix("./")
+                if "/" not in site:
+                    site = f"client/isolated/{site}"
+                comb_check_rows.append((cid, site, chk_state))
+            else:
+                sm = _CHECKS_SUMMARY_RE.fullmatch(line)
+                if sm:
+                    if comb_summary is not None:
+                        raise ValueError("Combined log: duplicate check summary line")
+                    comb_summary = tuple(map(int, sm.groups()))
+        expected_check_rows = [row for r in expected_roles for row in validated[r]["check_rows"]]
+        expected_summary = tuple(
+            sum(validated[r]["check_summary"][idx] for r in expected_roles) for idx in range(3)
+        )
+        if comb_summary is None:
+            raise ValueError(f"Combined log missing check totals summary for {expected_case}")
+        if comb_check_rows != expected_check_rows:
+            raise ValueError(
+                f"Combined CHECK rows ({len(comb_check_rows)}) do not match validated roles "
+                f"({len(expected_check_rows)}) for {expected_case}"
+            )
+        if comb_summary != expected_summary:
+            raise ValueError(
+                f"Combined check summary {comb_summary} disagrees with validated roles "
+                f"{expected_summary} for {expected_case}"
             )
     return validated
 
@@ -260,6 +308,7 @@ def _validate_archived_two_role_suite(
     unit,
     combined_rows,
     root=None,
+    combined_log=None,
 ):
     base = ROOT if root is None else Path(root)
     roles = tuple(unit.get("roles") or ("A", "B"))
@@ -279,6 +328,7 @@ def _validate_archived_two_role_suite(
         expected_sites=owned_sites,
         expected_checks_per_role=unit.get("expected_checks_per_role"),
         combined_rows=combined_rows,
+        combined_log=combined_log,
     )
 
 
@@ -481,7 +531,14 @@ def run_client(version, suite, folder, expected_cases, client_isolated=False):
         expected_case = next(iter(expected_cases))
         try:
             _validate_archived_two_role_suite(
-                version, suite, raw_dir, expected_case, iso_unit, rows, root=report.ROOT
+                version,
+                suite,
+                raw_dir,
+                expected_case,
+                iso_unit,
+                rows,
+                root=report.ROOT,
+                combined_log=log,
             )
         except (OSError, ValueError) as exc:
             print(f"{version} {suite}: two-role validation failed: {exc}", flush=True)
@@ -607,7 +664,14 @@ def combine(
                         expected_case = next(iter(by_suite[suite]))
                         try:
                             _validate_archived_two_role_suite(
-                                version, suite, raw_dir, expected_case, iso_unit, rows, root=report.ROOT
+                                version,
+                                suite,
+                                raw_dir,
+                                expected_case,
+                                iso_unit,
+                                rows,
+                                root=report.ROOT,
+                                combined_log=text,
                             )
                         except FileNotFoundError as exc:
                             incomplete = True
