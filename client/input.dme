@@ -266,12 +266,19 @@
 		return 0
 	if(!nt_client_is_active(C))
 		return 0
+	var/had_popup = C.show_popup_menus ? 1 : 0
 	C.show_popup_menus = 0
 	C.control_freak = 0
 	var/custom_title = world.params["win_title"]
 	nt_in_win_title = (istext(custom_title) && length(custom_title)) ? custom_title : "Naptime Input"
 	nt_in_active_macro = "macro_main"
 	winset(C, "default", list("title" = nt_in_win_title, "macro" = "macro_main", "size" = "240x240"))
+	winget(C, "default", "title")
+	if(!nt_client_is_active(C))
+		return 0
+	var/list/dism = nt_in_dismiss_popup(C, had_popup)
+	if(dism["status"] != "ok")
+		return 0
 	winset(C, "map1", "pos=0,0;size=160x160;icon-size=32;zoom=1;focus=true")
 	winset(C, "input1", "is-visible=true;text=")
 	winset(C, "nondrop_label", "is-visible=true")
@@ -1314,10 +1321,8 @@
 
 	// Control 1: "NT View Target" (in view(usr)) on overridden target T (item 1 alphabetically)
 	nt_in_arm(C)
-	nt_in_open_popup_dm(C, tx, ty, 3)
-	nt_in_key(C, "Down", 1)
-	nt_in_key(C, "Right", 1)
-	nt_in_key(C, "Return", 1)
+	var/list/pa1 = nt_in_open_popup_dm(C, tx, ty, 3)
+	nt_in_select_popup_item(C, pa1["popup_wid"], 1, 2)
 	nt_in_focus(C)
 	nt_in_must_barrier(C)
 	CHECK_EQ(nt_in_count("move"), 0)
@@ -1329,11 +1334,8 @@
 
 	// Control 2: "NT World Target" (in world) on plain non-overridden target Plain (item 2 alphabetically)
 	nt_in_arm(C)
-	nt_in_open_popup_dm(C, px, py, 3)
-	nt_in_key(C, "Down", 1)
-	nt_in_key(C, "Right", 1)
-	nt_in_key(C, "Down", 1)
-	nt_in_key(C, "Return", 1)
+	var/list/pa2 = nt_in_open_popup_dm(C, px, py, 3)
+	nt_in_select_popup_item(C, pa2["popup_wid"], 2, 2)
 	nt_in_focus(C)
 	nt_in_must_barrier(C)
 	CHECK_EQ(nt_in_count("move"), 0)
@@ -1345,11 +1347,8 @@
 
 	// Subject (2983792): "NT World Target" (in world) on image.override target T
 	nt_in_arm(C)
-	nt_in_open_popup_dm(C, tx, ty, 3)
-	nt_in_key(C, "Down", 1)
-	nt_in_key(C, "Right", 1)
-	nt_in_key(C, "Down", 1)
-	nt_in_key(C, "Return", 1)
+	var/list/pa3 = nt_in_open_popup_dm(C, tx, ty, 3)
+	nt_in_select_popup_item(C, pa3["popup_wid"], 2, 2)
 	nt_in_focus(C)
 	nt_in_must_barrier(C)
 	CHECK_EQ(nt_in_count("move"), 0)

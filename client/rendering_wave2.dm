@@ -431,7 +431,7 @@
     CHECK_EQ(reveal_red, 1)
 
 // ---------------------------------------------------------------------------
-// 2934678 (515.1640 -> 515.1641): Already-visible neighbor area alpha update while stationary
+// 2934678 (515.1641 -> 515.1642): Already-visible neighbor area alpha update while stationary
 // ---------------------------------------------------------------------------
 /proc/check_w2_area_stationary_alpha()
     var/client/C = nt_client
@@ -1076,17 +1076,17 @@
     var/icon/I1 = nt_w2_capture(C, "2920281_before", "old animated obj at (2,3)")
     CHECK_EQ(nt_w2_count_pixels(I1, 33, 65, 32, 32, "bright") > 500, 1)
 
-    // Multi-frame blue flick icon (8 frames x 1ds = 0.8s) so the distinct flick frame is reliably witnessed before restoring green
+    // Single icon holding green base "" and blue flick state "bflick" (5 frames x 5ds = 2.5s) so no separate flick download can race I2
     var/icon/blue_ico = nt_icon_solid("#0000ff")
-    var/icon/blue_flick = nt_icon_blank32()
-    for(var/f = 1 to 8)
-        blue_flick.Insert(blue_ico, "", SOUTH, f, 0, 1)
+    var/icon/new_ico = nt_icon_solid("#00ff00")
+    for(var/f = 1 to 5)
+        new_ico.Insert(blue_ico, "bflick", SOUTH, f, 0, 5)
 
     // Delete old_o and immediately create a green replacement at (12,11,1) -> (4,3) [97,65] and flick blue
     del(old_o)
     var/obj/nt_render_fixture/new_o = new(locate(12, 11, 1))
-    new_o.icon = nt_icon_solid("#00ff00")
-    flick(blue_flick, new_o)
+    new_o.icon = new_ico
+    flick("bflick", new_o)
 
     var/icon/I2 = nt_w2_capture(C, "2920281_flick", "old loc black, new loc shows distinct blue flick")
     var/list/d2o = list()
@@ -1099,7 +1099,7 @@
     CHECK_EQ(saw_blue_flick, 1)
 
     // Bounded wait for flick() to finish and restore the green base icon while old loc stays black
-    var/restore_deadline = world.time + 25
+    var/restore_deadline = world.time + 60
     var/restored_green = 0
     var/old_clear_after = 0
     var/icon/I3 = null

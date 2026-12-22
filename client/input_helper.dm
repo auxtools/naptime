@@ -480,6 +480,24 @@ var/nt_in_drop_h = 64
 		req["nofocus"] = 1
 	return nt_in_must_rpc(req)
 
+/proc/nt_in_popup_key(client/C, key, wait_windows = "", post_delay = "0.08")
+	var/list/req = list("action" = "key", "key" = key, "nofocus" = 1, "post_delay" = post_delay)
+	if(istext(wait_windows) && length(wait_windows))
+		req["wait_windows"] = wait_windows
+	return nt_in_must_rpc(req)
+
+/proc/nt_in_select_popup_item(client/C, popup_wid = "", subrow = 1, subcount = 2)
+	var/list/req = list("action" = "select_popup_item", "subrow" = subrow, "subcount" = subcount)
+	if(istext(popup_wid) && length(popup_wid))
+		req["popup_wid"] = popup_wid
+	return nt_in_must_rpc(req)
+
+/proc/nt_in_dismiss_popup(client/C, force = 0)
+	var/list/req = list("action" = "dismiss_popup")
+	if(force)
+		req["force"] = 1
+	return nt_in_rpc(req, 40)
+
 /proc/nt_in_keydown(client/C, key, nofocus = 0)
 	var/list/req = list("action" = "keydown", "key" = key)
 	if(nofocus)
