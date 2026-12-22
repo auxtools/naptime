@@ -383,7 +383,7 @@ def check_gutters(
     return True
 
 
-def find_viewport_in_rgb(
+def find_viewport_candidate_in_rgb(
     rgb: bytes,
     img_w: int,
     img_h: int,
@@ -392,13 +392,13 @@ def find_viewport_in_rgb(
     anchor: tuple[int, int, int],
     phase: tuple[int, int, int],
     sw: int = 8,
-) -> tuple[tuple[int, int] | None, str]:
-    """Locate unique (ax, ay) where the vp_w x vp_h map viewport sits."""
+) -> tuple[tuple[int, int] | None, tuple[int, int, int] | None, str]:
+    """Locate unique (ax, ay) viewport candidate by anchor and gutters, returning observed phase swatch."""
     if img_w < vp_w or img_h < vp_h:
-        return (None, f"window_too_small:{img_w}x{img_h}")
+        return (None, None, f"window_too_small:{img_w}x{img_h}")
     anchor_row = bytes(anchor) * sw
     stride = img_w * 3
-    matches: list[tuple[int, int]] = []
+    candidates: list[tuple[int, int]] = []
     max_y = img_h - vp_h
     max_x = img_w - vp_w
 
@@ -415,16 +415,46 @@ def find_viewport_in_rgb(
                 if x <= max_x:
                     if (
                         check_swatch(rgb, img_w, x, y, sw, anchor)
-                        and check_swatch(rgb, img_w, x + vp_w - sw, y + vp_h - sw, sw, phase)
                         and check_gutters(rgb, img_w, x, y, vp_w, vp_h, sw)
                     ):
-                        matches.append((x, y))
-                        if len(matches) > 1:
-                            return (None, "ambiguous_crop_matches")
+                        candidates.append((x, y))
             search_from = idx + 3
 
-    if len(matches) == 1:
-        return (matches[0], "ok")
+    if not candidates:
+        return (None, None, f"swatches_not_matched:{img_w}x{img_h}")
+    if len(candidates) > 1:
+        exact = [
+            (x, y)
+            for (x, y) in candidates
+            if check_swatch(rgb, img_w, x + vp_w - sw, y + vp_h - sw, sw, phase)
+        ]
+        if len(exact) == 1:
+            return (exact[0], phase, "ok")
+        return (None, None, "ambiguous_crop_matches")
+
+    ax, ay = candidates[0]
+    obs_phase = is_uniform_swatch(rgb, img_w, ax + vp_w - sw, ay + vp_h - sw, sw)
+    return ((ax, ay), obs_phase, "ok")
+
+
+def find_viewport_in_rgb(
+    rgb: bytes,
+    img_w: int,
+    img_h: int,
+    vp_w: int,
+    vp_h: int,
+    anchor: tuple[int, int, int],
+    phase: tuple[int, int, int],
+    sw: int = 8,
+) -> tuple[tuple[int, int] | None, str]:
+    """Locate unique (ax, ay) where the vp_w x vp_h map viewport sits with requested phase."""
+    loc, obs_phase, reason = find_viewport_candidate_in_rgb(
+        rgb, img_w, img_h, vp_w, vp_h, anchor, phase, sw=sw
+    )
+    if loc is None:
+        return (None, reason)
+    if obs_phase == phase:
+        return (loc, "ok")
     return (None, f"swatches_not_matched:{img_w}x{img_h}")
 
 
@@ -591,6 +621,35 @@ def capture_x11_ppm(wid: str) -> tuple[int, int, bytes] | None:
     return parsed
 
 
+def parse_allowed_stale_phases(
+    req: dict[str, str],
+    phase: tuple[int, int, int],
+    seen_phases: set[tuple[int, int, int]] | None,
+) -> tuple[set[tuple[int, int, int]] | None, str]:
+    allowed_stale: set[tuple[int, int, int]] = set()
+    has_explicit_stale = "prev_phase" in req or "valid_phases" in req
+    prev_hex = req.get("prev_phase", "").strip()
+    if prev_hex:
+        try:
+            allowed_stale.add(parse_hex_rgb(prev_hex))
+        except ValueError:
+            return (None, f"invalid_prev_phase:{prev_hex}")
+    valid_hexes = req.get("valid_phases", "").strip()
+    if valid_hexes:
+        for item in valid_hexes.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            try:
+                allowed_stale.add(parse_hex_rgb(item))
+            except ValueError:
+                return (None, f"invalid_valid_phase:{item}")
+    if not has_explicit_stale and seen_phases:
+        allowed_stale.update(seen_phases)
+    allowed_stale.discard(phase)
+    return (allowed_stale, "")
+
+
 def handle_auto(
     req: dict[str, str],
     world_dir: Path,
@@ -604,27 +663,9 @@ def handle_auto(
     vp_h = int(req.get("height", "160"))
     anchor = parse_hex_rgb(req["anchor"])
     phase = parse_hex_rgb(req["phase"])
-    allowed_stale: set[tuple[int, int, int]] = set()
-    has_explicit_stale = "prev_phase" in req or "valid_phases" in req
-    prev_hex = req.get("prev_phase", "").strip()
-    if prev_hex:
-        try:
-            allowed_stale.add(parse_hex_rgb(prev_hex))
-        except ValueError:
-            return {"seq": seq, "status": "error", "method": "auto", "detail": f"invalid_prev_phase:{prev_hex}"}
-    valid_hexes = req.get("valid_phases", "").strip()
-    if valid_hexes:
-        for item in valid_hexes.split(","):
-            item = item.strip()
-            if not item:
-                continue
-            try:
-                allowed_stale.add(parse_hex_rgb(item))
-            except ValueError:
-                return {"seq": seq, "status": "error", "method": "auto", "detail": f"invalid_valid_phase:{item}"}
-    if not has_explicit_stale and seen_phases:
-        allowed_stale.update(seen_phases)
-    allowed_stale.discard(phase)
+    allowed_stale, stale_err = parse_allowed_stale_phases(req, phase, seen_phases)
+    if allowed_stale is None:
+        return {"seq": seq, "status": "error", "method": "auto", "detail": stale_err}
     out_path = safe_scratch_path(world_dir, req.get("out", ""))
     if out_path is None:
         return {"seq": seq, "status": "error", "method": "auto", "detail": "invalid_out_path"}
@@ -816,12 +857,16 @@ def handle_x11(
     world_dir: Path,
     artifact_dir: Path,
     frame_history: dict[str, dict],
+    seen_phases: set[tuple[int, int, int]] | None = None,
 ) -> dict[str, str]:
     seq = req["seq"]
     vp_w = int(req.get("width", "160"))
     vp_h = int(req.get("height", "160"))
     anchor = parse_hex_rgb(req["anchor"])
     phase = parse_hex_rgb(req["phase"])
+    allowed_stale, stale_err = parse_allowed_stale_phases(req, phase, seen_phases)
+    if allowed_stale is None:
+        return {"seq": seq, "status": "error", "method": "x11", "detail": stale_err}
     title = req.get("title", "")
     out_path = safe_scratch_path(world_dir, req.get("out", ""))
     if out_path is None:
@@ -848,7 +893,9 @@ def handle_x11(
             continue
         fw, fh, rgb = frame
         last_frame = frame
-        loc, reason = find_viewport_in_rgb(rgb, fw, fh, vp_w, vp_h, anchor, phase, sw=8)
+        loc, obs_phase, reason = find_viewport_candidate_in_rgb(
+            rgb, fw, fh, vp_w, vp_h, anchor, phase, sw=8
+        )
         if reason == "ambiguous_crop_matches":
             artifact_dir.mkdir(parents=True, exist_ok=True)
             raw_out = artifact_dir / f"x11_ambiguous_seq{seq}.png"
@@ -862,34 +909,57 @@ def handle_x11(
             }
         if loc is not None:
             ax, ay = loc
-            cropped = crop_rgb(rgb, fw, ax, ay, vp_w, vp_h)
-            crop_png = encode_png_rgb(vp_w, vp_h, cropped)
-            raw_png = encode_png_rgb(fw, fh, rgb)
-            write_atomic(out_path, crop_png)
-            frame_history[seq] = {
-                "method": "x11",
-                "raw_png": raw_png,
-                "crop_png": crop_png,
-                "width": vp_w,
-                "height": vp_h,
-                "crop_x": ax,
-                "crop_y": ay,
-                "win_w": fw,
-                "win_h": fh,
-            }
-            if len(frame_history) > 32:
-                oldest = next(iter(frame_history))
-                frame_history.pop(oldest, None)
+            if obs_phase == phase:
+                cropped = crop_rgb(rgb, fw, ax, ay, vp_w, vp_h)
+                crop_png = encode_png_rgb(vp_w, vp_h, cropped)
+                raw_png = encode_png_rgb(fw, fh, rgb)
+                if seen_phases is not None:
+                    seen_phases.add(phase)
+                write_atomic(out_path, crop_png)
+                frame_history[seq] = {
+                    "method": "x11",
+                    "raw_png": raw_png,
+                    "crop_png": crop_png,
+                    "width": vp_w,
+                    "height": vp_h,
+                    "crop_x": ax,
+                    "crop_y": ay,
+                    "win_w": fw,
+                    "win_h": fh,
+                }
+                if len(frame_history) > 32:
+                    oldest = next(iter(frame_history))
+                    frame_history.pop(oldest, None)
+                return {
+                    "seq": seq,
+                    "status": "ok",
+                    "method": "x11",
+                    "width": str(vp_w),
+                    "height": str(vp_h),
+                    "crop_x": str(ax),
+                    "crop_y": str(ay),
+                    "win_w": str(fw),
+                    "win_h": str(fh),
+                }
+            if obs_phase is not None and obs_phase in allowed_stale:
+                obs_hex = f"#{obs_phase[0]:02x}{obs_phase[1]:02x}{obs_phase[2]:02x}"
+                last_detail = f"stale_phase obs_phase={obs_hex}"
+                time.sleep(0.04)
+                continue
+            artifact_dir.mkdir(parents=True, exist_ok=True)
+            raw_out = artifact_dir / f"x11_bad_phase_seq{seq}.png"
+            raw_out.write_bytes(encode_png_rgb(fw, fh, rgb))
+            if obs_phase is None:
+                obs_p = pixel_at(rgb, fw, ax + vp_w - 3, ay + vp_h - 3)
+                detail = f"nonuniform_phase obs_phase=#{obs_p[0]:02x}{obs_p[1]:02x}{obs_p[2]:02x}"
+            else:
+                detail = f"invalid_phase obs_phase=#{obs_phase[0]:02x}{obs_phase[1]:02x}{obs_phase[2]:02x}"
             return {
                 "seq": seq,
-                "status": "ok",
+                "status": "bad_frame",
                 "method": "x11",
-                "width": str(vp_w),
-                "height": str(vp_h),
-                "crop_x": str(ax),
-                "crop_y": str(ay),
-                "win_w": str(fw),
-                "win_h": str(fh),
+                "detail": detail,
+                "raw_path": str(raw_out),
             }
         last_detail = reason
         time.sleep(0.04)
@@ -982,31 +1052,91 @@ def write_diff_images(
             g_hi = int(req["g_hi"])
             b_lo = int(req["b_lo"])
             b_hi = int(req["b_hi"])
+            spread_raw = req.get("max_spread", "").strip()
+            max_spread = int(spread_raw) if spread_raw else None
         except (KeyError, ValueError):
+            return saved
+        if max_spread is not None and max_spread < 0:
             return saved
         u1, v1 = dm_rect_to_topdown(x1, y1, w, h, img_h)
         if u1 < 0 or v1 < 0 or u1 + w > img_w or v1 + h > img_h:
             return saved
         act_rgba = crop_rgba(rgba, img_w, u1, v1, w, h)
+        # If max_spread is requested, identify per-channel spread outliers across opaque pixels.
+        spread_allowed: list[tuple[int, int] | None] = [None, None, None]
+        spread_violated = [False, False, False]
+        if max_spread is not None:
+            opaque_rgb = [
+                (act_rgba[p * 4], act_rgba[p * 4 + 1], act_rgba[p * 4 + 2])
+                for p in range(w * h)
+                if act_rgba[p * 4 + 3] == 255
+            ]
+            if opaque_rgb:
+                for ch in range(3):
+                    vals = [pix[ch] for pix in opaque_rgb]
+                    if max(vals) - min(vals) > max_spread:
+                        spread_violated[ch] = True
+                        uniq = sorted(set(vals))
+                        best_count = 0
+                        best_windows: list[tuple[int, int]] = []
+                        for lo in uniq:
+                            hi = lo + max_spread
+                            cnt = sum(1 for v in vals if lo <= v <= hi)
+                            if cnt > best_count:
+                                best_count = cnt
+                                best_windows = [(lo, hi)]
+                            elif cnt == best_count:
+                                best_windows.append((lo, hi))
+                        # If all best windows share a common sub-interval covering strictly > half,
+                        # flag only pixels outside that majority cluster; otherwise flag all pixels.
+                        inter_lo = max(lo for lo, _ in best_windows)
+                        inter_hi = min(hi for _, hi in best_windows)
+                        if inter_lo <= inter_hi and sum(1 for v in vals if inter_lo <= v <= inter_hi) * 2 > len(vals):
+                            spread_allowed[ch] = (inter_lo, inter_hi)
+                        else:
+                            spread_allowed[ch] = None
+
         exp_c = ((r_lo + r_hi) // 2, (g_lo + g_hi) // 2, (b_lo + b_hi) // 2)
-        exp_rgb = bytes(exp_c) * (w * h)
+        exp_rgb = bytearray(w * h * 3)
         diff_rgb = bytearray(w * h * 3)
         for p in range(w * h):
             ai = p * 4
             oi = p * 3
             r, g, b, a = act_rgba[ai], act_rgba[ai + 1], act_rgba[ai + 2], act_rgba[ai + 3]
-            if a == 255 and r_lo <= r <= r_hi and g_lo <= g <= g_hi and b_lo <= b <= b_hi:
+            in_band = a == 255 and r_lo <= r <= r_hi and g_lo <= g <= g_hi and b_lo <= b <= b_hi
+            spread_ok = True
+            if a == 255 and max_spread is not None:
+                for ch, val in enumerate((r, g, b)):
+                    if spread_violated[ch]:
+                        win = spread_allowed[ch]
+                        if win is None or not (win[0] <= val <= win[1]):
+                            spread_ok = False
+                            break
+            if in_band and spread_ok:
+                exp_rgb[oi] = r
+                exp_rgb[oi + 1] = g
+                exp_rgb[oi + 2] = b
                 diff_rgb[oi] = r // 3
                 diff_rgb[oi + 1] = g // 3
                 diff_rgb[oi + 2] = b // 3
             else:
+                er, eg, eb = exp_c
+                if spread_violated[0] and spread_allowed[0] is not None:
+                    er = max(r_lo, min(r_hi, (spread_allowed[0][0] + spread_allowed[0][1]) // 2))
+                if spread_violated[1] and spread_allowed[1] is not None:
+                    eg = max(g_lo, min(g_hi, (spread_allowed[1][0] + spread_allowed[1][1]) // 2))
+                if spread_violated[2] and spread_allowed[2] is not None:
+                    eb = max(b_lo, min(b_hi, (spread_allowed[2][0] + spread_allowed[2][1]) // 2))
+                exp_rgb[oi] = er
+                exp_rgb[oi + 1] = eg
+                exp_rgb[oi + 2] = eb
                 diff_rgb[oi] = 0
                 diff_rgb[oi + 1] = 255
                 diff_rgb[oi + 2] = 255
         exp_p = artifact_dir / f"{tag}_expected.png"
         act_p = artifact_dir / f"{tag}_actual.png"
         dif_p = artifact_dir / f"{tag}_diff.png"
-        exp_p.write_bytes(encode_png_rgb(w, h, exp_rgb))
+        exp_p.write_bytes(encode_png_rgb(w, h, bytes(exp_rgb)))
         act_p.write_bytes(encode_png_rgb(w, h, rgba_to_rgb_lossy_vis(act_rgba)))
         dif_p.write_bytes(encode_png_rgb(w, h, bytes(diff_rgb)))
         saved.extend([str(exp_p), str(act_p), str(dif_p)])
@@ -1351,7 +1481,13 @@ def main() -> int:
                 )
                 write_ack(args.world_dir, seq, ack)
             elif mode == "x11":
-                ack = handle_x11(req, args.world_dir, args.artifact_dir, frame_history)
+                ack = handle_x11(
+                    req,
+                    args.world_dir,
+                    args.artifact_dir,
+                    frame_history,
+                    seen_phases,
+                )
                 write_ack(args.world_dir, seq, ack)
             elif mode == "save_artifact":
                 ack = handle_save_artifact(req, args.world_dir, args.artifact_dir, frame_history)

@@ -410,7 +410,7 @@ var/icon/nt_black_turf_icon
             "[case_tag]_warm_nomid",
             "missed_unshifted_warmup_phase",
             "both_unshifted_intermediate",
-            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 64, "r_hi" = 191, "g_lo" = 64, "g_hi" = 191, "b_lo" = 64, "b_hi" = 191)
+            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 64, "r_hi" = 191, "g_lo" = 64, "g_hi" = 191, "b_lo" = 64, "b_hi" = 191, "max_spread" = 4)
         )
         CRASH("missed unshifted warmup intermediate phase for [case_tag]")
 
@@ -468,7 +468,7 @@ var/icon/nt_black_turf_icon
             "[case_tag]_base_clk_blue",
             b_clk_st["summary"],
             "clk_initial_blue",
-            list("cmp_mode" = "solid", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "expected_hex" = "#0000ff")
+            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 0, "r_hi" = 10, "g_lo" = 0, "g_hi" = 10, "b_lo" = 245, "b_hi" = 255, "max_spread" = 4)
         )
     CHECK_EQ(base_clk_blue, 1)
 
@@ -480,7 +480,7 @@ var/icon/nt_black_turf_icon
             "[case_tag]_base_shf_blue",
             b_shf_st["summary"],
             "shf_initial_blue",
-            list("cmp_mode" = "solid", "x1" = shf_strip_x, "y1" = shf_strip_y1, "w" = 1, "h" = 8, "expected_hex" = "#0000ff")
+            list("cmp_mode" = "rgb_band", "x1" = shf_strip_x, "y1" = shf_strip_y1, "w" = 1, "h" = 8, "r_lo" = 0, "r_hi" = 10, "g_lo" = 0, "g_hi" = 10, "b_lo" = 245, "b_hi" = 255, "max_spread" = 4)
         )
     CHECK_EQ(base_shf_blue, 1)
 
@@ -516,7 +516,7 @@ var/icon/nt_black_turf_icon
             "[case_tag]_nomid",
             "missed_intermediate_phase_on_peer last=[mid_clk_st["summary"]]",
             "px=[px] py=[py] pw=[pw] pz=[pz]",
-            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 64, "r_hi" = 191, "g_lo" = 64, "g_hi" = 191, "b_lo" = 64, "b_hi" = 191)
+            list("cmp_mode" = "rgb_band", "x1" = clk_strip_x, "y1" = clk_strip_y1, "w" = 1, "h" = 8, "r_lo" = 64, "r_hi" = 191, "g_lo" = 64, "g_hi" = 191, "b_lo" = 64, "b_hi" = 191, "max_spread" = 4)
         )
         CRASH("missed intermediate outline phase on peer for [case_tag]")
 
@@ -535,14 +535,23 @@ var/icon/nt_black_turf_icon
     // Narrow discriminator for 516.1666 (subject stuck on blue) vs solid yellow or missing outline
     var/list/mid_shf_st = list()
     var/subject_stuck_blue = nt_strip_coherent_band(Imid, shf_strip_x, shf_strip_y1, shf_strip_y2, 0, 10, 0, 10, 245, 255, 4, mid_shf_st)
-    var/subject_intermediate = nt_strip_coherent_band(Imid, shf_strip_x, shf_strip_y1, shf_strip_y2, 48, 207, 48, 207, 48, 207, 4)
+    var/list/mid_inter_st = list()
+    var/subject_intermediate = nt_strip_coherent_band(Imid, shf_strip_x, shf_strip_y1, shf_strip_y2, 48, 207, 48, 207, 48, 207, 4, mid_inter_st)
     var/list/strip_diff = list()
     var/subject_matches_peer = nt_strips_match_tol(Imid, clk_strip_x, clk_strip_y1, shf_strip_x, shf_strip_y1, 1, 8, 8, strip_diff)
-    if(subject_stuck_blue || !subject_intermediate || !subject_matches_peer)
+    if(subject_stuck_blue || !subject_intermediate)
         nt_save_render_failure(
             C,
-            "[case_tag]_mid",
-            "peer=[mid_clk_st["summary"]] subject=[mid_shf_st["summary"]] stuck_blue=[subject_stuck_blue] inter=[subject_intermediate] [strip_diff["summary"]]",
+            "[case_tag]_mid_coherence",
+            "peer=[mid_clk_st["summary"]] subject=[mid_inter_st["summary"]] stuck_blue=[subject_stuck_blue] inter=[subject_intermediate]",
+            "px=[px] py=[py] pw=[pw] pz=[pz] band=48..207 spread<=4",
+            list("cmp_mode" = "rgb_band", "x1" = shf_strip_x, "y1" = shf_strip_y1, "w" = 1, "h" = 8, "r_lo" = 48, "r_hi" = 207, "g_lo" = 48, "g_hi" = 207, "b_lo" = 48, "b_hi" = 207, "max_spread" = 4)
+        )
+    if(!subject_matches_peer)
+        nt_save_render_failure(
+            C,
+            "[case_tag]_mid_peer_tol",
+            "peer=[mid_clk_st["summary"]] subject=[mid_shf_st["summary"]] [strip_diff["summary"]]",
             "px=[px] py=[py] pw=[pw] pz=[pz] tol=8",
             list("cmp_mode" = "strip_tol", "x1" = clk_strip_x, "y1" = clk_strip_y1, "x2" = shf_strip_x, "y2" = shf_strip_y1, "w" = 1, "h" = 8, "tol" = 8)
         )
