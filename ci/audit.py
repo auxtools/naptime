@@ -16,7 +16,17 @@ GENERATED = {
     "compiler/macro/stringify": ("large.dm", 1),
 }
 
-REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering", "input", "sound", "session"})
+REQUIRED_CLIENT_SUITES = frozenset({
+    "skin",
+    "rendering",
+    "rendering_wave23",
+    "rendering_wave45",
+    "input",
+    "sound",
+    "session",
+    "session_wave2",
+    "sound_wave2",
+})
 _PROC_CALL_RE = re.compile(r'(?:/proc/|\b)([A-Za-z_]\w*)\s*\(')
 
 
@@ -144,8 +154,57 @@ def read_sources(root, client=False, client_suite=None):
     return sites, set().union(*targets.values()) if targets else set(), duplicates
 
 
+def _strip_dm_comments(text):
+    """Strip DM // and nested /* ... */ comments while preserving quotes and line breaks."""
+    out = []
+    depth = 0
+    i = 0
+    n = len(text)
+    in_str = None
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if depth > 0:
+            if ch == "/" and nxt == "*":
+                depth += 1
+                i += 2
+            elif ch == "*" and nxt == "/":
+                depth -= 1
+                i += 2
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        if in_str is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == '"':
+            in_str = '"'
+            out.append(ch)
+            i += 1
+        elif ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+        elif ch == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def failure_rules(source):
-    handler = re.search(r"^/proc/known_failures\(id\)\n(.*?)(?=^/|\Z)", source, re.M | re.S)
+    stripped = _strip_dm_comments(source)
+    handler = re.search(r"^/proc/known_failures\(id\)\n(.*?)(?=^/|\Z)", stripped, re.M | re.S)
     if not handler:
         return Counter()
     body = handler[1]
@@ -153,7 +212,7 @@ def failure_rules(source):
     for group in re.findall(r'^(?:        |\t\t)if\((".*")\)$', body, re.M):
         ids.extend(re.findall(r'"([^"]+)"', group))
     if not ids and "return list(" in body:
-        ids = set(re.findall(r'\btest\("([^"]+)"', source))
+        ids = set(re.findall(r'\btest\("([^"]+)"', stripped))
     return Counter(ids)
 
 

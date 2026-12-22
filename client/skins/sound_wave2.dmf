@@ -1,0 +1,25 @@
+macro "macro"
+
+window "default"
+	elem "default"
+		type = MAIN
+		pos = 40,40
+		size = 480x360
+		title = "Naptime Sound"
+		is-default = true
+		is-visible = true
+		can-resize = true
+		can-minimize = true
+		is-maximized = false
+		is-minimized = false
+	elem "map"
+		type = MAP
+		pos = 0,0
+		size = 480x300
+		is-default = true
+	elem "sound_label"
+		type = LABEL
+		pos = 0,300
+		size = 480x60
+		text = "sound-sentinel"
+		is-visible = true

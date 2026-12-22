@@ -942,9 +942,9 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertIn("python3 -m ci.matrix", text)
         self.assertIn("python3 -m ci.audit", text)
         self.assertIn("if: always()", text)
-        self.assertIn("part: ${{ fromJSON(inputs.full && '[0,1,2,3,4,5]' || '[0,1,2,3]') }}", text)
-        self.assertIn("PARTS: ${{ inputs.full && 6 || 4 }}", text)
-        self.assertIn("CACHE_RANGE: ${{ inputs.full && format('full-{0}', matrix.part) || format('key-{0}', matrix.part) }}", text)
+        self.assertIn("part: ${{ fromJSON(inputs.full && '[0,1,2,3,4,5]' || '[0,1,2,3,4,5,6,7]') }}", text)
+        self.assertIn("PARTS: ${{ inputs.full && 6 || 8 }}", text)
+        self.assertIn("CACHE_RANGE: ${{ inputs.full && format('full-{0}', matrix.part) || format('key-8-{0}', matrix.part) }}", text)
         self.assertIn("name: client-logs-${{ matrix.part }}", text)
         self.assertIn("pattern: client-logs-*", text)
         self.assertIn("merge-multiple: true", text)
@@ -1104,8 +1104,19 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
     def test_milestones3_to_6_required_vs_optional_suites_and_interactive(self):
         self.assertEqual(
             matrix.REQUIRED_CLIENT_SUITES,
-            frozenset({"skin", "rendering", "input", "sound", "session"}),
+            frozenset({
+                "skin",
+                "rendering",
+                "rendering_wave23",
+                "rendering_wave45",
+                "input",
+                "sound",
+                "session",
+                "session_wave2",
+                "sound_wave2",
+            }),
         )
+        self.assertEqual(audit.REQUIRED_CLIENT_SUITES, matrix.REQUIRED_CLIENT_SUITES)
         self.assertNotIn("browser", matrix.REQUIRED_CLIENT_SUITES)
 
         with tempfile.TemporaryDirectory() as folder:
@@ -1378,6 +1389,59 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                     code_s = audit.audit([s_log], [], False, client=True, client_suite="sound")
                 self.assertEqual(code_s, 1, out_s.getvalue())
                 self.assertIn("Always skipped  client/sound/channel/lifecycle", out_s.getvalue())
+
+            split_suites = (
+                ("rendering_wave23", "client/rendering/wave23/smoke"),
+                ("rendering_wave45", "client/rendering/wave45/smoke"),
+                ("session_wave2", "client/session/wave2/smoke"),
+                ("sound_wave2", "client/sound/wave2/smoke"),
+            )
+            for suite_name, cid in split_suites:
+                (root / "client" / f"{suite_name}.dme").write_text(
+                    '/proc/nt_client_register()\n'
+                    f'    test("{cid}", /proc/check_{suite_name})\n'
+                    f"/proc/check_{suite_name}()\n    CHECK_EQ(1, 1)\n",
+                    encoding="utf-8",
+                )
+            split_cases = report.client_catalog(root)
+            log_dir = root / "results" / "client" / "wine"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with (
+                    patch("ci.report.ROOT", root),
+                    patch("ci.report.client_catalog", return_value=split_cases),
+                    patch("ci.report.lookup", return_value={}),
+                    patch("ci.matrix.builds", side_effect=lambda *a, **kw: iter(["516.1693"])),
+                ):
+                    for suite_name, cid in split_suites:
+                        unavail_text = make_client_log(
+                            "516.1693",
+                            [(cid, "UNAVAILABLE", "missing runtime", ())],
+                            checks={},
+                        )
+                        FakePopenM36.reply = subprocess.CompletedProcess([], 3, unavail_text.encode(), b"")
+                        with (
+                            patch("ci.matrix.subprocess.Popen", FakePopenM36),
+                            redirect_stdout(io.StringIO()) as run_unavail_out,
+                        ):
+                            self.assertFalse(matrix.run_client("516.1693", suite_name, root, {cid}))
+                        self.assertIn(f"{suite_name} suite is wholly unavailable", run_unavail_out.getvalue())
+
+                        unavail_log = log_dir / f"516.1693-{suite_name}.log"
+                        unavail_log.write_text(unavail_text, encoding="utf-8")
+                        with redirect_stdout(io.StringIO()) as comb_unavail_out:
+                            comb_rc = matrix.combine(full=False, client=True, client_suite=suite_name)
+                        self.assertEqual(comb_rc, 1, comb_unavail_out.getvalue())
+                        self.assertIn(f"{suite_name} suite is wholly unavailable", comb_unavail_out.getvalue())
+
+                        with redirect_stdout(io.StringIO()) as audit_unavail_out:
+                            audit_rc = audit.audit([unavail_log], [], False, client=True, client_suite=suite_name)
+                        self.assertEqual(audit_rc, 1, audit_unavail_out.getvalue())
+                        self.assertIn(f"Always skipped  {cid}", audit_unavail_out.getvalue())
+            finally:
+                os.chdir(prev_cwd)
 
             # Workflow combines client results accepting neutral (3) only because combine() returns 1 on XPASS/unexplained skip
             wf_text = (report.ROOT / ".github" / "workflows" / "client.yml").read_text(encoding="utf-8")
@@ -2016,6 +2080,174 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                             redirect_stdout(io.StringIO()) as comb_bad_out,
                         ):
                             self.assertEqual(matrix.combine(full=False, client=True, client_suite="input"), 1, comb_bad_out.getvalue())
+                            self.assertIn(f"disallowed skip {cid}", comb_bad_out.getvalue())
+                finally:
+                    os.chdir(prev_cwd)
+
+    def test_audit_failure_rules_survives_col1_comments(self):
+        dm_src = (
+            '/proc/known_failures(id)\n'
+            '\tif(id == "client/rendering/first")\n'
+            '\t\treturn list("err 1")\n'
+            '// Wave 2 comment at column 1 must NOT terminate rule scanning\n'
+            '\tif(id == "client/rendering/second")\n'
+            '\t\treturn list("err 2")\n'
+            '/* Multiline block comment at column 1 must NOT terminate rule scanning or leak disabled rules:\n'
+            '\tif(id == "client/rendering/disabled_in_block")\n'
+            '\t\treturn list("disabled")\n'
+            '/proc/commented_out_proc()\n'
+            '*/\n'
+            '// if(id == "client/rendering/commented_out")\n'
+            '\tif(id == "client/rendering/third")\n'
+            '\t\treturn list("err 3")\n'
+            '\treturn null\n'
+            '\n'
+            '/proc/other_proc()\n'
+            '\tif(id == "client/rendering/outside_proc")\n'
+            '\t\treturn list("ignored")\n'
+        )
+        rules = audit.failure_rules(dm_src)
+        self.assertEqual(
+            dict(rules),
+            {
+                "client/rendering/first": 1,
+                "client/rendering/second": 1,
+                "client/rendering/third": 1,
+            },
+        )
+        self.assertNotIn("client/rendering/disabled_in_block", rules)
+        self.assertNotIn("client/rendering/commented_out", rules)
+        self.assertNotIn("client/rendering/outside_proc", rules)
+
+    def test_rendering_malformed_css_516_1676_safety_skip_policy(self):
+        cid = "client/rendering/maptext/malformed_css"
+        reason = "516.1676 malformed CSS hotfix guard"
+        wrong_reason = "missing fixture"
+        self.assertTrue(report.is_reviewed_client_skip(cid, "516.1676", reason))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "516.1676", wrong_reason))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "516.1676", ""))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "516.1676", "   "))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "516.1675", reason))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "516.1677", reason))
+        self.assertFalse(report.is_reviewed_client_skip(cid, "515.1637", reason))
+
+        def make_skip_log(ver_str, skip_reason=reason):
+            return (
+                f"naptime  DM {ver_str}  DD {ver_str}  MS Windows\n"
+                f"SKIP {cid}  {skip_reason}\n"
+                "0 passed  0 failed  0 errors  0 known  0 unexpected passes  1 skipped  0 unsupported  0 unavailable\n"
+                "0 checks  0 mismatches  0 exceptions\n"
+                "RESULT NEUTRAL\n"
+                "DONE\n"
+            )
+
+        def make_pass_log(ver_str):
+            return (
+                f"naptime  DM {ver_str}  DD {ver_str}  MS Windows\n"
+                f"CHECK {cid} rendering.dme:4 PASS\n"
+                f"PASS {cid}\n"
+                "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                "1 checks  0 mismatches  0 exceptions\n"
+                "RESULT PASS\n"
+                "DONE\n"
+            )
+
+        class FakeRenderPopen:
+            reply = None
+
+            def __init__(self, cmd, stdout=None, stderr=None, **kwargs):
+                self.returncode = FakeRenderPopen.reply.returncode
+                stdout.write(FakeRenderPopen.reply.stdout)
+                stdout.flush()
+                self._stderr = FakeRenderPopen.reply.stderr
+
+            def communicate(self, timeout=None):
+                return (None, self._stderr)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            (root / "client" / "rendering.dme").write_text(
+                '/proc/nt_client_register()\n'
+                f'    test("{cid}", /proc/check_css)\n'
+                "/proc/check_css()\n"
+                "    CHECK_EQ(1, 1)\n",
+                encoding="utf-8",
+            )
+            cases = report.client_catalog(root)
+            with patch("ci.matrix.subprocess.Popen", FakeRenderPopen):
+                FakeRenderPopen.reply = subprocess.CompletedProcess([], 3, make_skip_log("516.1676").encode(), b"")
+                self.assertTrue(matrix.run_client("516.1676", "rendering", root, {cid}))
+                FakeRenderPopen.reply = subprocess.CompletedProcess(
+                    [], 3, make_skip_log("516.1676", wrong_reason).encode(), b""
+                )
+                with redirect_stdout(io.StringIO()):
+                    self.assertFalse(matrix.run_client("516.1676", "rendering", root, {cid}))
+                for bad_ver in ("516.1675", "516.1677"):
+                    FakeRenderPopen.reply = subprocess.CompletedProcess([], 3, make_skip_log(bad_ver).encode(), b"")
+                    with redirect_stdout(io.StringIO()):
+                        self.assertFalse(matrix.run_client(bad_ver, "rendering", root, {cid}))
+
+            log_dir = root / "results" / "client" / "wine"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_1676 = log_dir / "516.1676-rendering.log"
+            log_1677 = log_dir / "516.1677-rendering.log"
+            log_1676.write_text(make_skip_log("516.1676"), encoding="utf-8")
+            log_1677.write_text(make_pass_log("516.1677"), encoding="utf-8")
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_catalog", return_value=cases),
+            ):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(audit.audit([log_1676, log_1677], [], False, client=True, client_suite="rendering"), 0)
+
+                # Unrelated non-empty reason on 516.1676 MUST fail audit
+                bad_reason_log = log_dir / "516.1676-bad-reason.log"
+                bad_reason_log.write_text(make_skip_log("516.1676", wrong_reason), encoding="utf-8")
+                out_wrong = io.StringIO()
+                with redirect_stdout(out_wrong):
+                    self.assertEqual(
+                        audit.audit([bad_reason_log, log_1677], [], False, client=True, client_suite="rendering"), 1
+                    )
+                self.assertIn(f"Disallowed skip  {cid}", out_wrong.getvalue())
+
+                for bad_ver in ("516.1675", "516.1677"):
+                    bad_log = log_dir / f"{bad_ver}-rendering.log"
+                    bad_log.write_text(make_skip_log(bad_ver), encoding="utf-8")
+                    out_bad = io.StringIO()
+                    with redirect_stdout(out_bad):
+                        self.assertEqual(audit.audit([log_1676, bad_log], [], False, client=True, client_suite="rendering"), 1)
+                    self.assertIn(f"Disallowed skip  {cid}", out_bad.getvalue())
+
+                prev_cwd = Path.cwd()
+                try:
+                    os.chdir(root)
+                    with (
+                        patch("ci.report.lookup", return_value={}),
+                        patch("ci.matrix.builds", return_value=iter(["516.1676"])),
+                        redirect_stdout(io.StringIO()),
+                    ):
+                        self.assertEqual(matrix.combine(full=False, client=True, client_suite="rendering"), 3)
+
+                    # Unrelated non-empty reason on 516.1676 MUST fail matrix.combine
+                    log_1676.write_text(make_skip_log("516.1676", wrong_reason), encoding="utf-8")
+                    with (
+                        patch("ci.report.lookup", return_value={}),
+                        patch("ci.matrix.builds", return_value=iter(["516.1676"])),
+                        redirect_stdout(io.StringIO()) as comb_wrong_out,
+                    ):
+                        self.assertEqual(matrix.combine(full=False, client=True, client_suite="rendering"), 1)
+                        self.assertIn(f"disallowed skip {cid}", comb_wrong_out.getvalue())
+                    log_1676.write_text(make_skip_log("516.1676"), encoding="utf-8")
+
+                    for bad_ver in ("516.1675", "516.1677"):
+                        (log_dir / f"{bad_ver}-rendering.log").write_text(make_skip_log(bad_ver), encoding="utf-8")
+                        with (
+                            patch("ci.report.lookup", return_value={}),
+                            patch("ci.matrix.builds", return_value=iter(["516.1676", bad_ver])),
+                            redirect_stdout(io.StringIO()) as comb_bad_out,
+                        ):
+                            self.assertEqual(matrix.combine(full=False, client=True, client_suite="rendering"), 1)
                             self.assertIn(f"disallowed skip {cid}", comb_bad_out.getvalue())
                 finally:
                     os.chdir(prev_cwd)

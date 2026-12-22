@@ -636,11 +636,19 @@ def interactive_catalog(root=None):
 REVIEWED_CLIENT_SAFETY_SKIPS = {
     "client/browser/lifecycle/remove_focused": lambda v: v[0] == 516 and v[1] < 1683,
     "client/input/macro/click_missing_args": lambda v: v[0] == 515 and v[1] <= 1645,
+    "client/rendering/maptext/malformed_css": lambda v: v == (516, 1676),
+}
+REVIEWED_CLIENT_SAFETY_SKIP_REASONS = {
+    "client/rendering/maptext/malformed_css": "516.1676 malformed CSS hotfix guard",
 }
 
 
 def is_reviewed_client_skip(case_id, version, reason):
-    if not reason or not str(reason).strip():
+    reason_text = str(reason).strip() if reason is not None else ""
+    if not reason_text:
+        return False
+    expected_reason = REVIEWED_CLIENT_SAFETY_SKIP_REASONS.get(case_id)
+    if expected_reason is not None and reason_text != expected_reason:
         return False
     pred = REVIEWED_CLIENT_SAFETY_SKIPS.get(case_id)
     if pred is None or not version:
