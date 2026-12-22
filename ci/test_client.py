@@ -4531,6 +4531,246 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         self.assertEqual(len(focus_calls), 1)
         self.assertEqual(focus_calls[0][1], "windowfocus")
 
+    def test_pr15_r4_reappearance_during_followup_discovery_and_subsequent_poll(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_pr15_r4_fixes_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        actions = [
+            {
+                "file": "pre-prompt-armed.txt",
+                "action": "witness",
+                "response_file": "pre-prompt-witnessed.txt",
+                "title": "OwnerPrompt",
+            },
+            {
+                "file": "pre-prompt-deleted.txt",
+                "action": "wait_closed",
+                "response_file": "pre-prompt-closed.txt",
+                "title": "OwnerPrompt",
+            },
+            {
+                "file": "prompt-action-2.txt",
+                "action": "key",
+                "key": "Return",
+                "title": "FollowupPrompt",
+            },
+        ]
+
+        def _make_x11_sim(windows_by_wid, on_search=None):
+            key_calls = []
+
+            def fake_run(cmd, **_kwargs):
+                sub = cmd[1]
+                if sub == "search":
+                    pattern = cmd[-1]
+                    if on_search is not None:
+                        override = on_search(pattern, windows_by_wid)
+                        if override is not None:
+                            return override
+                    matched = [
+                        wid
+                        for wid, (title, _pid) in sorted(windows_by_wid.items())
+                        if f"^{wc.re.escape(title)}$" == pattern
+                    ]
+                    if not matched:
+                        return MagicMock(returncode=1, stdout="", stderr="")
+                    return MagicMock(returncode=0, stdout="\n".join(matched) + "\n", stderr="")
+                if sub == "getwindowname":
+                    wid = cmd[2]
+                    if wid not in windows_by_wid:
+                        return MagicMock(returncode=1, stdout="", stderr="No such window")
+                    return MagicMock(returncode=0, stdout=windows_by_wid[wid][0] + "\n", stderr="")
+                if sub == "getwindowpid":
+                    wid = cmd[2]
+                    if wid not in windows_by_wid:
+                        return MagicMock(returncode=1, stdout="", stderr="No such window")
+                    return MagicMock(returncode=0, stdout=f"{windows_by_wid[wid][1]}\n", stderr="")
+                if sub == "windowfocus":
+                    return MagicMock(returncode=0, stdout="", stderr="")
+                if sub == "key":
+                    key_calls.append(cmd)
+                    windows_by_wid.pop(cmd[3], None)
+                    return MagicMock(returncode=0, stdout="", stderr="")
+                return MagicMock(returncode=1, stdout="", stderr=f"unexpected {cmd}")
+
+            return fake_run, key_calls
+
+        # (a) Exact R4 scenario: 333 appears during FollowupPrompt discovery -> fails before Return (0 key calls),
+        #     and verify_complete() preserves error even after client quits and removes 333.
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="r4-ci-333",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.3,
+                action_timeout=0.5,
+                dismiss_timeout=0.3,
+            )
+            ds = MagicMock(pid=7777)
+            ds_alive = {"v": True}
+            ds.poll.side_effect = lambda: None if ds_alive["v"] else 0
+            windows = {"111": ("OwnerPrompt", 7777)}
+            f_cnt = {"n": 0}
+
+            def on_search_r4(pattern, wins):
+                if pattern == "^FollowupPrompt$":
+                    f_cnt["n"] += 1
+                    if f_cnt["n"] == 1:
+                        wins["333"] = ("OwnerPrompt", 7777)
+                    elif f_cnt["n"] == 2:
+                        wins["222"] = ("FollowupPrompt", 7777)
+                return None
+
+            fake_run, key_calls = _make_x11_sim(windows, on_search=on_search_r4)
+            with (
+                patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+                patch.object(wc.subprocess, "run", side_effect=fake_run),
+                patch.object(
+                    wc,
+                    "_dreamseeker_process_pids",
+                    side_effect=lambda *_a, **_k: {7777} if ds_alive["v"] else set(),
+                ),
+                patch.object(wc.time, "sleep", lambda _s: None),
+            ):
+                (unit_dir / "pre-prompt-armed.txt").write_text("r4-ci-333|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup.poll(ds), "")
+                windows.pop("111")
+                (unit_dir / "pre-prompt-deleted.txt").write_text("r4-ci-333|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup.poll(ds), "")
+                (unit_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+                err_poll = sup.poll(ds)
+                self.assertIn("wid 333; witnessed 111", err_poll)
+                self.assertIn("before sending Return to 'FollowupPrompt'", err_poll)
+                self.assertEqual(key_calls, [])
+                windows.clear()
+                ds_alive["v"] = False
+                self.assertEqual(sup.verify_complete(ds), err_poll)
+                self.assertEqual(key_calls, [])
+
+        # (b) Pre-key lookup error fails before sending Return (0 key calls).
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_e = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="r4-ci-err",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.3,
+                action_timeout=0.5,
+                dismiss_timeout=0.3,
+            )
+            ds = MagicMock(pid=7777)
+            ds.poll.return_value = None
+            windows = {"111": ("OwnerPrompt", 7777)}
+            seen = {"f": False}
+
+            def on_search_e(pattern, wins):
+                if pattern == "^FollowupPrompt$":
+                    wins["222"] = ("FollowupPrompt", 7777)
+                    seen["f"] = True
+                elif pattern == "^OwnerPrompt$" and seen["f"]:
+                    return MagicMock(returncode=1, stdout="", stderr="Error: Can't open display: :99")
+                return None
+
+            fake_run_e, key_calls_e = _make_x11_sim(windows, on_search=on_search_e)
+            with (
+                patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+                patch.object(wc.subprocess, "run", side_effect=fake_run_e),
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc.time, "sleep", lambda _s: None),
+            ):
+                (unit_dir / "pre-prompt-armed.txt").write_text("r4-ci-err|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_e.poll(ds), "")
+                windows.pop("111")
+                (unit_dir / "pre-prompt-deleted.txt").write_text("r4-ci-err|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_e.poll(ds), "")
+                (unit_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+                err_e = sup_e.poll(ds)
+                self.assertIn("Can't open display", err_e)
+                self.assertEqual(key_calls_e, [])
+
+        # (c) Late reappearance on subsequent poll after FollowupPrompt closes is caught before client quits,
+        #     and clean passing control succeeds.
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_l = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="r4-ci-late",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.3,
+                action_timeout=0.5,
+                dismiss_timeout=0.3,
+            )
+            ds = MagicMock(pid=7777)
+            ds_alive = {"v": True}
+            ds.poll.side_effect = lambda: None if ds_alive["v"] else 0
+            windows = {"111": ("OwnerPrompt", 7777)}
+            fake_run_l, key_calls_l = _make_x11_sim(windows)
+            with (
+                patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+                patch.object(wc.subprocess, "run", side_effect=fake_run_l),
+                patch.object(
+                    wc,
+                    "_dreamseeker_process_pids",
+                    side_effect=lambda *_a, **_k: {7777} if ds_alive["v"] else set(),
+                ),
+                patch.object(wc.time, "sleep", lambda _s: None),
+            ):
+                (unit_dir / "pre-prompt-armed.txt").write_text("r4-ci-late|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_l.poll(ds), "")
+                windows.pop("111")
+                (unit_dir / "pre-prompt-deleted.txt").write_text("r4-ci-late|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_l.poll(ds), "")
+                windows["222"] = ("FollowupPrompt", 7777)
+                (unit_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_l.poll(ds), "")
+                self.assertEqual(len(key_calls_l), 1)
+                windows["333"] = ("OwnerPrompt", 7777)
+                err_l = sup_l.poll(ds)
+                self.assertIn("wid 333; witnessed 111", err_l)
+                self.assertIn("during prompt supervision", err_l)
+                windows.clear()
+                ds_alive["v"] = False
+                self.assertEqual(sup_l.verify_complete(ds), err_l)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unit_dir = Path(tmp)
+            sup_ok = wc.IsolatedPromptSupervisor(
+                unit_dir=unit_dir,
+                run_id="r4-ci-ok",
+                prompt_actions=actions,
+                display=":99",
+                witness_timeout=0.3,
+                action_timeout=0.5,
+                dismiss_timeout=0.3,
+            )
+            ds = MagicMock(pid=7777)
+            ds.poll.return_value = None
+            windows = {"111": ("OwnerPrompt", 7777), "999": ("OwnerPrompt", 9999)}
+            fake_run_ok, key_calls_ok = _make_x11_sim(windows)
+            with (
+                patch.object(wc.shutil, "which", return_value="/usr/bin/xdotool"),
+                patch.object(wc.subprocess, "run", side_effect=fake_run_ok),
+                patch.object(wc, "_dreamseeker_process_pids", return_value={7777}),
+                patch.object(wc.time, "sleep", lambda _s: None),
+            ):
+                (unit_dir / "pre-prompt-armed.txt").write_text("r4-ci-ok|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_ok.poll(ds), "")
+                windows.pop("111")
+                (unit_dir / "pre-prompt-deleted.txt").write_text("r4-ci-ok|OwnerPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_ok.poll(ds), "")
+                windows["222"] = ("FollowupPrompt", 7777)
+                (unit_dir / "prompt-action-2.txt").write_text("return|FollowupPrompt\n", encoding="utf-8")
+                self.assertEqual(sup_ok.poll(ds), "")
+                self.assertEqual(len(key_calls_ok), 1)
+                self.assertEqual(sup_ok.poll(ds), "")
+                self.assertEqual(sup_ok.verify_complete(ds), "")
+
 
 if __name__ == "__main__":
     unittest.main()

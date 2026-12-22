@@ -3034,7 +3034,15 @@ def _find_matching_x11_windows(env, exact_title, owner_pids=None, exclude_wids=N
     return wids
 
 
-def _send_x11_key(env, wid, key_name, exact_title=None, owner_pids=None, exclude_wids=None):
+def _send_x11_key(
+    env,
+    wid,
+    key_name,
+    exact_title=None,
+    owner_pids=None,
+    exclude_wids=None,
+    pre_key_check=None,
+):
     """Focus an exact X11 window (bare-Xvfb safe windowfocus) and dispatch a key chord."""
     xdotool = shutil.which("xdotool")
     if not xdotool:
@@ -3066,6 +3074,10 @@ def _send_x11_key(env, wid, key_name, exact_title=None, owner_pids=None, exclude
                     False,
                     f"target window {wid} ('{exact_title}') vanished before sending {key_name}",
                 )
+        if pre_key_check is not None:
+            pre_err = pre_key_check()
+            if pre_err:
+                return False, pre_err
         key_res = subprocess.run(
             [xdotool, "key", "--window", str(wid), key_name],
             env=env,
@@ -3395,6 +3407,7 @@ class IsolatedPromptSupervisor:
         self.wait_closed_titles = {
             spec["title"] for spec in self.actions if spec.get("action") == "wait_closed"
         }
+        self.closed_wait_titles = set()
         self.next_index = 0
         self.env = _x11_env(display, clear_xauthority=clear_xauthority)
         self.prefix = prefix
@@ -3411,13 +3424,20 @@ class IsolatedPromptSupervisor:
             return None
         return _dreamseeker_process_pids(getattr(ds_proc, "pid", None), prefix=self.prefix)
 
-    def _verify_witnessed_closed(self, ds_proc, context_label, wait_timeout=0.0):
+    def _verify_witnessed_closed(self, ds_proc, context_label, wait_timeout=0.0, titles=None):
         """Ensure every previously witnessed prompt dialog has closed."""
         if not self.witnessed_dialogs:
             return ""
+        targets = (
+            [(w_wid, w_title) for (w_wid, w_title) in self.witnessed_dialogs if w_title in titles]
+            if titles is not None
+            else list(self.witnessed_dialogs)
+        )
+        if not targets:
+            return ""
         owner_pids = self._owner_pids(ds_proc) if ds_proc is not None else None
         query_pids = owner_pids if owner_pids else None
-        for w_wid, w_title in self.witnessed_dialogs:
+        for w_wid, w_title in targets:
             require_empty = w_title in self.wait_closed_titles
             deadline = time.monotonic() + max(0.0, float(wait_timeout))
             while True:
@@ -3537,6 +3557,7 @@ class IsolatedPromptSupervisor:
             return marker_err
         resp_path = self.unit_dir / spec["response_file"]
         _atomic_write_text(resp_path, f"closed|{self.run_id}\n")
+        self.closed_wait_titles.add(spec["title"])
         return ""
 
     def _handle_key(self, spec, marker_text, ds_proc):
@@ -3590,6 +3611,11 @@ class IsolatedPromptSupervisor:
             exact_title=marker_title,
             owner_pids=owner_pids,
             exclude_wids=self.witnessed_wids,
+            pre_key_check=lambda: self._verify_witnessed_closed(
+                ds_proc,
+                f"before sending {spec['key']} to '{marker_title}'",
+                wait_timeout=0.0,
+            ),
         )
         if not sent_ok:
             return f"Failed to send {spec['key']} to prompt dialog '{marker_title}': {send_err}"
@@ -3615,6 +3641,16 @@ class IsolatedPromptSupervisor:
         if marker_err:
             self.error = marker_err
             return self.error
+        if self.closed_wait_titles and ds_proc is not None and ds_proc.poll() is None:
+            stale_err = self._verify_witnessed_closed(
+                ds_proc,
+                "during prompt supervision",
+                wait_timeout=0.0,
+                titles=self.closed_wait_titles,
+            )
+            if stale_err:
+                self.error = stale_err
+                return self.error
         while self.next_index < len(self.actions):
             spec = self.actions[self.next_index]
             fname = spec["file"]
