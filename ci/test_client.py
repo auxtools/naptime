@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import zipfile
 
 from ci import audit, matrix, report, verify_vcredist
@@ -1540,7 +1540,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                     "rendering",
                     partial_log,
                     expected_cases={"client/rendering/a"},
-                    timeout=0.3,
+                    timeout=1.0,
                     require_daemon=True,
                 )
             self.assertIn("M36_PARTIAL", partial_log.read_text(encoding="utf-8"))
@@ -1635,7 +1635,7 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                     "rendering",
                     partial_log,
                     expected_cases={"client/rendering/center"},
-                    timeout=0.3,
+                    timeout=1.0,
                     require_daemon=True,
                 )
             self.assertIn("PARTIAL_LINE", partial_log.read_text(encoding="utf-8"))
@@ -2252,6 +2252,812 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 finally:
                     os.chdir(prev_cwd)
 
+    def test_pr16_isolated_client_manifest_cli_audit_and_two_role_accounting(self):
+        self.assertEqual(audit.REQUIRED_CLIENT_SUITES, matrix.REQUIRED_CLIENT_SUITES)
+        for required_suite in ("rendering_wave23", "rendering_wave45", "session_wave2", "sound_wave2"):
+            self.assertIn(required_suite, matrix.REQUIRED_CLIENT_SUITES)
+
+        # Default isolated build selection includes 515.1637 and latest pinned Windows build,
+        # sharded across 2 default parts (one endpoint each) with scoped 2984321 pair on part 0.
+        iso_default = list(matrix.builds("wine", False, client=True, client_isolated=True))
+        self.assertEqual(iso_default[0], "515.1637")
+        self.assertEqual(len(iso_default), 2)
+        self.assertEqual(matrix.CLIENT_ISOLATED_DEFAULT_PARTS, 2)
+        self.assertEqual(matrix.CLIENT_ISOLATED_SCOPED_UNIT, "client_key_disconnect_proc")
+        self.assertEqual(matrix.CLIENT_ISOLATED_SCOPED_BUILDS, ("516.1673", "516.1674"))
+        part0 = matrix.shard_builds(
+            "wine", False, part=0, parts=matrix.CLIENT_ISOLATED_DEFAULT_PARTS, client=True, client_isolated=True
+        )
+        part1 = matrix.shard_builds(
+            "wine", False, part=1, parts=matrix.CLIENT_ISOLATED_DEFAULT_PARTS, client=True, client_isolated=True
+        )
+        self.assertEqual(part0, ["515.1637"])
+        self.assertEqual(part1, [iso_default[1]])
+        self.assertEqual(part0 + part1, iso_default)
+        with self.assertRaises(ValueError):
+            matrix.shard_builds("wine", False, part=2, parts=2, client=True, client_isolated=True)
+        scoped = list(
+            matrix.builds(
+                "wine",
+                False,
+                client=True,
+                client_isolated=True,
+                build_list=list(matrix.CLIENT_ISOLATED_SCOPED_BUILDS),
+            )
+        )
+        self.assertEqual(scoped, ["516.1673", "516.1674"])
+
+        # Workflow contains intact regular jobs plus 2-shard default isolated jobs with distinct cache keys,
+        # part-0-only scoped 2984321 run, separate output roots, and pinned SHAs
+        wf_text = (report.ROOT / ".github" / "workflows" / "client.yml").read_text(encoding="utf-8")
+        for needle in (
+            "test-isolated:",
+            "report-isolated:",
+            "part: ${{ fromJSON(inputs.full && '[0,1,2,3]' || '[0,1]') }}",
+            "PARTS: ${{ inputs.full && 4 || 2 }}",
+            "CACHE_RANGE: ${{ inputs.full && format('isolated-full-{0}', matrix.part) || format('isolated-key-{0}', matrix.part) }}",
+            "name: client-isolated-logs-${{ matrix.part }}",
+            "pattern: client-isolated-logs-*",
+            '"$PART" == 0',
+            "results/client-isolated/wine",
+            "results/client-isolated/scoped-2984321/wine",
+            "ISOLATED_SCOPED_BUILDS: '516.1673,516.1674'",
+            "ISOLATED_SCOPED_UNIT: 'client_key_disconnect_proc'",
+            "--client-isolated",
+            "naptime-client-isolated",
+        ):
+            self.assertIn(needle, wf_text)
+        self.assertNotIn("|| '[0]')", wf_text)
+        self.assertNotIn("|| 'isolated-key'", wf_text)
+
+        # Validate isolated manifest schema, strict separation, CLI selection/listing, bare-site audit, and two-role checks
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup_fake_client_repo(root)
+            shutil.copytree(report.ROOT / "ci", root / "ci", ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "client" / "wine_client.py").write_text("# stub\n", encoding="utf-8")
+            (root / "report" / "reports.tsv").write_text(
+                "2924046\twinget as json function has an odd return for strings\n"
+                "2984321\tkey disconnect proc\n"
+                "64361\ttwo windows sound channels\n",
+                encoding="utf-8",
+            )
+            iso_dir = root / "client" / "isolated"
+            iso_dir.mkdir(parents=True)
+            (iso_dir / "client_key_disconnect_proc.dme").write_text(
+                '/proc/nt_iso_emit()\n'
+                '    test("client/session/key/disconnect_proc", /proc/test_iso_2984321, 2984321)\n'
+                "/proc/test_iso_2984321()\n"
+                "    CHECK_EQ(1, 1)\n"
+                "/proc/known_failures(id)\n"
+                "// Comment at column 1\n"
+                '    if(id == "client/session/key/disconnect_proc" && world.byond_build == 1673)\n'
+                '        return list("after_key expected 0 got 1")\n'
+                "    return null\n",
+                encoding="utf-8",
+            )
+            (iso_dir / "sound_two_windows.dme").write_text(
+                '/proc/nt_w3_emit()\n'
+                '    test("client/sound/channel/two_windows", /proc/test_w3_64361, 64361)\n'
+                "/proc/test_w3_64361()\n"
+                "    CHECK_EQ(1, 1)\n"
+                "    CHECK_EQ(2, 2)\n"
+                "    CHECK_EQ(3, 3)\n"
+                "    CHECK_EQ(4, 4)\n"
+                "    CHECK_EQ(5, 5)\n"
+                "    CHECK_EQ(6, 6)\n"
+                "    CHECK_EQ(7, 7)\n",
+                encoding="utf-8",
+            )
+            manifest_data = {
+                "schema_version": 1,
+                "units": [
+                    {
+                        "stem": "client_key_disconnect_proc",
+                        "dme": "client/isolated/client_key_disconnect_proc.dme",
+                        "family": "session",
+                        "mode": "standard",
+                        "sound_null": False,
+                        "intentional_disconnect": True,
+                    },
+                    {
+                        "stem": "sound_two_windows",
+                        "dme": "client/isolated/sound_two_windows.dme",
+                        "family": "sound",
+                        "mode": "two_windows",
+                        "roles": ["A", "B"],
+                        "expected_checks_per_role": 7,
+                        "sound_null": True,
+                    },
+                ],
+            }
+            manifest_path = iso_dir / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
+
+            # Plain client_catalog() stays completely isolated from client/isolated/
+            plain_cases = report.client_catalog(root)
+            iso_cases = report.client_isolated_catalog(root)
+            self.assertNotIn("client/session/key/disconnect_proc", plain_cases)
+            self.assertNotIn("client/sound/channel/two_windows", plain_cases)
+            self.assertEqual(
+                set(iso_cases),
+                {"client/session/key/disconnect_proc", "client/sound/channel/two_windows"},
+            )
+            self.assertEqual(
+                audit.all_failure_rules(root, client=True, client_isolated=True),
+                {"client/session/key/disconnect_proc": 1},
+            )
+
+            # Bare CHECK site resolution through owning unit to client/isolated/<file>:line
+            log_iso = root / "516.1693-client_key_disconnect_proc.log"
+            log_iso.write_text(
+                "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                "CHECK client/session/key/disconnect_proc client_key_disconnect_proc.dme:4 PASS\n"
+                "PASS client/session/key/disconnect_proc\n"
+                "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                "1 checks  0 mismatches  0 exceptions\n"
+                "RESULT PASS\n"
+                "DONE\n",
+                encoding="utf-8",
+            )
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.client_isolated_catalog", return_value=iso_cases),
+            ):
+                out_iso = io.StringIO()
+                with redirect_stdout(out_iso):
+                    rc_iso = audit.audit(
+                        [log_iso],
+                        [],
+                        False,
+                        client=True,
+                        client_suite="client_key_disconnect_proc",
+                        client_isolated=True,
+                    )
+                self.assertEqual(rc_iso, 0, out_iso.getvalue())
+                self.assertIn("1/1 cases  1/1 static assertion sites", out_iso.getvalue())
+
+                # Duplicate header inside a reboot/isolated log must fail audit
+                dup_log = root / "dup-header.log"
+                dup_log.write_text(
+                    "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                    + log_iso.read_text(encoding="utf-8"),
+                    encoding="utf-8",
+                )
+                out_dup = io.StringIO()
+                with redirect_stdout(out_dup):
+                    rc_dup = audit.audit(
+                        [dup_log],
+                        [],
+                        False,
+                        client=True,
+                        client_suite="client_key_disconnect_proc",
+                        client_isolated=True,
+                    )
+                self.assertEqual(rc_dup, 1, out_dup.getvalue())
+                self.assertIn("Duplicate header", out_dup.getvalue())
+
+            # Two-role archived validation in real run_client() and combine() paths:
+            # trims login preamble read-only while preserving originals, requires exact owned sites
+            # per role, rejects missing files, duplicated sites (7x same site), excess rows, and verdict mismatch.
+            cid2 = "client/sound/channel/two_windows"
+            owned_sites_2 = {f"client/isolated/sound_two_windows.dme:{ln}" for ln in range(4, 11)}
+            login_preamble = (
+                "Mon Dec 22 02:00:00 2026\n"
+                "World opened on network port 45123.\n"
+                "Welcome BYOND! (5.0 Public Version 516.1693)\n"
+                "Guest logged in\n"
+            )
+            role_body_pass = (
+                "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                + "".join(f"CHECK {cid2} sound_two_windows.dme:{ln} PASS\n" for ln in range(4, 11))
+                + f"PASS {cid2}\n"
+                + "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                + "7 checks  0 mismatches  0 exceptions\n"
+                + "RESULT PASS\n"
+                + "DONE\n"
+            )
+            raw_with_preamble = login_preamble + role_body_pass
+            res_two = matrix.validate_two_role_logs(
+                {"A": raw_with_preamble, "B": raw_with_preamble},
+                cid2,
+                "516.1693",
+                expected_sites=owned_sites_2,
+                combined_rows={cid2: ("p", "")},
+            )
+            self.assertEqual(res_two["A"]["checks"], 7)
+            self.assertEqual(res_two["B"]["checks"], 7)
+            with self.assertRaisesRegex(ValueError, "Missing role A"):
+                matrix.validate_two_role_logs({"B": raw_with_preamble}, cid2, "516.1693", expected_sites=owned_sites_2)
+            role_short = raw_with_preamble.replace(f"CHECK {cid2} sound_two_windows.dme:10 PASS\n", "").replace("7 checks", "6 checks")
+            with self.assertRaisesRegex(ValueError, "missing owned CHECK sites"):
+                matrix.validate_two_role_logs(
+                    {"A": raw_with_preamble, "B": role_short}, cid2, "516.1693", expected_sites=owned_sites_2
+                )
+            # Seven copies of the same site (line 4) must be rejected even though total count is 7
+            role_dup7 = (
+                login_preamble
+                + "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+                + "".join(f"CHECK {cid2} sound_two_windows.dme:4 PASS\n" for _ in range(7))
+                + f"PASS {cid2}\n"
+                + "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+                + "7 checks  0 mismatches  0 exceptions\n"
+                + "RESULT PASS\n"
+                + "DONE\n"
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate CHECK site"):
+                matrix.validate_two_role_logs(
+                    {"A": raw_with_preamble, "B": role_dup7}, cid2, "516.1693", expected_sites=owned_sites_2
+                )
+            # Excess CHECK row must be rejected
+            role_excess = raw_with_preamble.replace(
+                f"PASS {cid2}\n",
+                f"CHECK {cid2} sound_two_windows.dme:99 PASS\nPASS {cid2}\n",
+            ).replace("7 checks", "8 checks")
+            with self.assertRaisesRegex(ValueError, "unexpected CHECK site"):
+                matrix.validate_two_role_logs(
+                    {"A": raw_with_preamble, "B": role_excess}, cid2, "516.1693", expected_sites=owned_sites_2
+                )
+            # Combined verdict disagreement must be rejected
+            with self.assertRaisesRegex(ValueError, "Combined verdict"):
+                matrix.validate_two_role_logs(
+                    {"A": raw_with_preamble, "B": raw_with_preamble},
+                    cid2,
+                    "516.1693",
+                    expected_sites=owned_sites_2,
+                    combined_rows={cid2: ("b", "")},
+                )
+
+            # Real matrix.run_client() and matrix.combine() archived two-role validation
+            iso_out_dir = root / "results" / "client-isolated" / "wine"
+            iso_out_dir.mkdir(parents=True, exist_ok=True)
+            iso_raw_dir = root / "results" / "client-isolated" / "raw-roles" / "516.1693"
+            iso_raw_dir.mkdir(parents=True, exist_ok=True)
+            raw_a = iso_raw_dir / "sound_two_windows-role-A.raw.txt"
+            raw_b = iso_raw_dir / "sound_two_windows-role-B.raw.txt"
+            raw_a.write_text(raw_with_preamble, encoding="utf-8")
+            raw_b.write_text(raw_with_preamble, encoding="utf-8")
+
+            class FakeIsoTwoRolePopen:
+                reply = None
+
+                def __init__(self, cmd, stdout=None, stderr=None, **kwargs):
+                    self.returncode = FakeIsoTwoRolePopen.reply.returncode
+                    stdout.write(FakeIsoTwoRolePopen.reply.stdout)
+                    stdout.flush()
+                    self._stderr = FakeIsoTwoRolePopen.reply.stderr
+
+                def communicate(self, timeout=None):
+                    return (None, self._stderr)
+
+            shutil.copy2(report.ASSETS / "template.html", root / "report" / "template.html")
+            with (
+                patch("ci.report.ROOT", root),
+                patch("ci.report.ASSETS", root / "report"),
+                patch("ci.matrix.ROOT", root),
+            ):
+                with patch("ci.matrix.subprocess.Popen", FakeIsoTwoRolePopen):
+                    FakeIsoTwoRolePopen.reply = subprocess.CompletedProcess([], 0, role_body_pass.encode(), b"")
+                    self.assertTrue(
+                        matrix.run_client("516.1693", "sound_two_windows", iso_out_dir, {cid2}, client_isolated=True)
+                    )
+                    # Original archived .raw.txt files must stay completely untouched (login preamble preserved)
+                    self.assertEqual(raw_a.read_text(encoding="utf-8"), raw_with_preamble)
+                    self.assertEqual(raw_b.read_text(encoding="utf-8"), raw_with_preamble)
+
+                    # Missing Role B raw file must fail run_client()
+                    raw_b.unlink()
+                    with redirect_stdout(io.StringIO()):
+                        self.assertFalse(
+                            matrix.run_client("516.1693", "sound_two_windows", iso_out_dir, {cid2}, client_isolated=True)
+                        )
+                    # Duplicated site 7x in Role B must fail run_client()
+                    raw_b.write_text(role_dup7, encoding="utf-8")
+                    with redirect_stdout(io.StringIO()):
+                        self.assertFalse(
+                            matrix.run_client("516.1693", "sound_two_windows", iso_out_dir, {cid2}, client_isolated=True)
+                        )
+
+                # Now verify matrix.combine() enforces archived two-role validation too
+                prev_cwd = Path.cwd()
+                try:
+                    os.chdir(root)
+                    (iso_out_dir / "516.1693-sound_two_windows.log").write_text(role_body_pass, encoding="utf-8")
+                    raw_b.write_text(raw_with_preamble, encoding="utf-8")
+                    with (
+                        patch("ci.matrix.builds", return_value=iter(["516.1693"])),
+                        redirect_stdout(io.StringIO()),
+                    ):
+                        self.assertEqual(
+                            matrix.combine(
+                                full=False,
+                                client=True,
+                                client_suite="sound_two_windows",
+                                client_isolated=True,
+                                output_dir=iso_out_dir,
+                            ),
+                            0,
+                        )
+                    # Original raw file stays unmodified after combine()
+                    self.assertEqual(raw_a.read_text(encoding="utf-8"), raw_with_preamble)
+
+                    # Duplicated site 7x in Role B -> combine() returns 1
+                    raw_b.write_text(role_dup7, encoding="utf-8")
+                    with (
+                        patch("ci.matrix.builds", return_value=iter(["516.1693"])),
+                        redirect_stdout(io.StringIO()) as comb_dup_out,
+                    ):
+                        self.assertEqual(
+                            matrix.combine(
+                                full=False,
+                                client=True,
+                                client_suite="sound_two_windows",
+                                client_isolated=True,
+                                output_dir=iso_out_dir,
+                            ),
+                            1,
+                        )
+                        self.assertIn("duplicate CHECK site", comb_dup_out.getvalue())
+
+                    # Missing Role B file -> combine() returns 2 (incomplete)
+                    raw_b.unlink()
+                    with (
+                        patch("ci.matrix.builds", return_value=iter(["516.1693"])),
+                        redirect_stdout(io.StringIO()) as comb_miss_out,
+                    ):
+                        self.assertEqual(
+                            matrix.combine(
+                                full=False,
+                                client=True,
+                                client_suite="sound_two_windows",
+                                client_isolated=True,
+                                output_dir=iso_out_dir,
+                            ),
+                            2,
+                        )
+                        self.assertIn("Missing archived raw role transcript", comb_miss_out.getvalue())
+                    raw_b.write_text(raw_with_preamble, encoding="utf-8")
+                finally:
+                    os.chdir(prev_cwd)
+
+            # run.sh --client --client-isolated listing (without Dream Seeker) and CLI rejections
+            run_copy = root / "run.sh"
+            run_copy.write_text((report.ROOT / "run.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            run_copy.chmod(0o755)
+            # Remove wine_client.py to prove --list never needs Dream Seeker or wine_client.py
+            (root / "client" / "wine_client.py").unlink()
+            res_list = subprocess.run(
+                ["bash", str(run_copy), "--client", "--client-isolated", "--list"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_list.returncode, 0, res_list.stdout + res_list.stderr)
+            self.assertIn("client/session/key/disconnect_proc  https://www.byond.com/forum/post/2984321", res_list.stdout)
+            self.assertIn("client/sound/channel/two_windows  https://www.byond.com/forum/post/64361", res_list.stdout)
+            self.assertIn("2 cases", res_list.stdout)
+
+            res_exact = subprocess.run(
+                [
+                    "bash",
+                    str(run_copy),
+                    "--client",
+                    "--client-isolated",
+                    "--filter",
+                    "client/session/key/disconnect_proc",
+                    "--exact",
+                    "--list",
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res_exact.returncode, 0, res_exact.stdout + res_exact.stderr)
+            self.assertIn("1 cases", res_exact.stdout)
+            self.assertNotIn("two_windows", res_exact.stdout)
+
+            for bad_argv, expected_msg in (
+                (["--client-isolated"], "--client-isolated requires --client"),
+                (["--client", "--client-isolated", "--interactive"], "Cannot combine --client-isolated with --interactive"),
+                (["--client", "--client-isolated", "--seed", "1"], "Only the main suite supports --seed"),
+                (["--client", "--client-isolated", "--suite", "diagnostics"], "Cannot combine --suite with --client"),
+                (["--client", "--client-isolated", "--filter", "client/session/absent", "--list"], "ERROR selection  no cases"),
+                (["--client", "--client-isolated", "--client-suite", "unknown_unit", "--list"], "Unknown isolated client suite"),
+                (["--client", "--client-suite", "client_key_disconnect_proc"], "Unknown client suite"),
+            ):
+                with self.subTest(bad_argv=bad_argv):
+                    r = subprocess.run(
+                        ["bash", str(run_copy), *bad_argv],
+                        cwd=root,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertIn(expected_msg, r.stderr)
+
+            # Unlisted draft .dme in client/isolated/ must be rejected by manifest validation
+            (iso_dir / "client_occupied_logout.dme").write_text("// draft\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unlisted isolated client DMEs"):
+                report.load_client_isolated_manifest(root)
+            (iso_dir / "client_occupied_logout.dme").unlink()
+
+            # Unit with 2 registrations must be rejected (exactly 1 case per isolated unit)
+            (iso_dir / "client_key_disconnect_proc.dme").write_text(
+                '/proc/nt_iso_emit()\n'
+                '    test("client/session/key/a", /proc/test_a)\n'
+                '    test("client/session/key/b", /proc/test_b)\n'
+                "/proc/test_a()\n    CHECK_EQ(1, 1)\n"
+                "/proc/test_b()\n    CHECK_EQ(2, 2)\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "must register exactly 1 case"):
+                report.client_isolated_catalog(root)
+
+            # Paired invalid-manifest checks (parity with harness-pr1516):
+            # 1) Path traversal and nested subdirectories under client/isolated/ rejected
+            orig_manifest_text = manifest_path.read_text(encoding="utf-8")
+            bad_manifest = json.loads(orig_manifest_text)
+            bad_manifest["units"][0]["dme"] = "client/skin.dme"
+            manifest_path.write_text(json.dumps(bad_manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must stay directly under client/isolated"):
+                report.load_client_isolated_manifest(root)
+
+            sub_dir = iso_dir / "nested"
+            sub_dir.mkdir()
+            (sub_dir / "client_key_disconnect_proc.dme").write_text("// nested\n", encoding="utf-8")
+            bad_nested = json.loads(orig_manifest_text)
+            bad_nested["units"][0]["dme"] = "client/isolated/nested/client_key_disconnect_proc.dme"
+            manifest_path.write_text(json.dumps(bad_nested), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must stay directly under client/isolated"):
+                report.load_client_isolated_manifest(root)
+
+            # 2) Uppercase draft prefixes rejected case-insensitively
+            for draft_stem in ("Client_Occupied_Logout", "CLIENT_VERBS_MAPLESS"):
+                bad_draft = json.loads(orig_manifest_text)
+                bad_draft["units"][0]["stem"] = draft_stem
+                bad_draft["units"][0]["dme"] = f"client/isolated/{draft_stem}.dme"
+                manifest_path.write_text(json.dumps(bad_draft), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Refusing draft isolated unit"):
+                    report.load_client_isolated_manifest(root)
+
+            # 3) Strict Python bool enforcement (never coerce string "false" to True)
+            for bool_field in ("intentional_disconnect", "sound_null"):
+                bad_bool = json.loads(orig_manifest_text)
+                bad_bool["units"][0][bool_field] = "false"
+                manifest_path.write_text(json.dumps(bad_bool), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, f"Invalid {bool_field} flag"):
+                    report.load_client_isolated_manifest(root)
+
+            # 4) Invalid prompt marker filenames, quit_marker, boolean expected_checks_per_role, and explicit sound_null: null rejected
+            for bad_fname, err_pat in (
+                ("../escape.txt", "Invalid prompt_actions.file"),
+                ("bad name.txt", "Invalid prompt_actions.file"),
+                ("wrong.bin", "Expected .txt filename"),
+            ):
+                bad_marker = json.loads(orig_manifest_text)
+                bad_marker["units"][0]["mode"] = "prompt"
+                bad_marker["units"][0]["prompt_actions"] = [
+                    {"file": bad_fname, "action": "key", "key": "Return", "title": "BadPrompt"}
+                ]
+                manifest_path.write_text(json.dumps(bad_marker), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, err_pat):
+                    report.load_client_isolated_manifest(root)
+
+            bad_quit = json.loads(orig_manifest_text)
+            bad_quit["units"][0]["mode"] = "user_close"
+            bad_quit["units"][0]["close_trigger"] = "self_quit"
+            bad_quit["units"][0]["quit_marker"] = "../quit.txt"
+            manifest_path.write_text(json.dumps(bad_quit), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid quit_marker"):
+                report.load_client_isolated_manifest(root)
+
+            bad_checks_bool = json.loads(orig_manifest_text)
+            bad_checks_bool["units"][1]["expected_checks_per_role"] = True
+            manifest_path.write_text(json.dumps(bad_checks_bool), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid expected_checks_per_role"):
+                report.load_client_isolated_manifest(root)
+
+            bad_sound_null = json.loads(orig_manifest_text)
+            bad_sound_null["units"][0]["sound_null"] = None
+            manifest_path.write_text(json.dumps(bad_sound_null), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid sound_null flag"):
+                report.load_client_isolated_manifest(root)
+
+            # Valid self_quit default quit_marker and explicit quit_marker are retained
+            good_quit = json.loads(orig_manifest_text)
+            good_quit["units"][0]["mode"] = "user_close"
+            good_quit["units"][0]["close_trigger"] = "self_quit"
+            manifest_path.write_text(json.dumps(good_quit), encoding="utf-8")
+            parsed_quit = {u["stem"]: u for u in report.load_client_isolated_manifest(root)}
+            self.assertEqual(parsed_quit["client_key_disconnect_proc"]["quit_marker"], "self-quit-armed.txt")
+            good_quit["units"][0]["quit_marker"] = "custom-quit.txt"
+            manifest_path.write_text(json.dumps(good_quit), encoding="utf-8")
+            parsed_quit2 = {u["stem"]: u for u in report.load_client_isolated_manifest(root)}
+            self.assertEqual(parsed_quit2["client_key_disconnect_proc"]["quit_marker"], "custom-quit.txt")
+
+            # Simulate 2-shard default isolated CI merge across all 17 units x 2 endpoints (34 logs)
+            # plus scoped 2984321 pair (2 logs) = 36 logical logs combined cleanly across both roots.
+            shard_root = root / "shard_merge_repo"
+            setup_fake_client_repo(shard_root)
+            (shard_root / "report" / "reports.tsv").write_text(
+                "2924046\twinget as json function has an odd return for strings\n"
+                "2984321\tkey disconnect proc\n"
+                "64361\ttwo windows sound channels\n",
+                encoding="utf-8",
+            )
+            shard_iso_dir = shard_root / "client" / "isolated"
+            shard_iso_dir.mkdir(parents=True)
+            shard_units = []
+            shard_units.append(
+                {
+                    "stem": "client_key_disconnect_proc",
+                    "dme": "client/isolated/client_key_disconnect_proc.dme",
+                    "family": "session",
+                    "mode": "standard",
+                    "sound_null": False,
+                    "intentional_disconnect": True,
+                }
+            )
+            (shard_iso_dir / "client_key_disconnect_proc.dme").write_text(
+                '/proc/nt_iso_emit()\n'
+                '    test("client/session/key/disconnect_proc", /proc/test_iso_2984321, 2984321)\n'
+                "/proc/test_iso_2984321()\n"
+                "    CHECK_EQ(1, 1)\n",
+                encoding="utf-8",
+            )
+            shard_units.append(
+                {
+                    "stem": "sound_two_windows",
+                    "dme": "client/isolated/sound_two_windows.dme",
+                    "family": "sound",
+                    "mode": "two_windows",
+                    "roles": ["A", "B"],
+                    "expected_checks_per_role": 7,
+                    "sound_null": True,
+                }
+            )
+            (shard_iso_dir / "sound_two_windows.dme").write_text(
+                '/proc/nt_w3_emit()\n'
+                '    test("client/sound/channel/two_windows", /proc/test_w3_64361, 64361)\n'
+                "/proc/test_w3_64361()\n"
+                "    CHECK_EQ(1, 1)\n"
+                "    CHECK_EQ(2, 2)\n"
+                "    CHECK_EQ(3, 3)\n"
+                "    CHECK_EQ(4, 4)\n"
+                "    CHECK_EQ(5, 5)\n"
+                "    CHECK_EQ(6, 6)\n"
+                "    CHECK_EQ(7, 7)\n",
+                encoding="utf-8",
+            )
+            for idx in range(15):
+                stem = f"unit_std_{idx:02d}"
+                cid = f"client/session/isolated/unit_{idx:02d}"
+                (shard_iso_dir / f"{stem}.dme").write_text(
+                    f'/proc/nt_iso_emit()\n    test("{cid}", /proc/test_u_{idx:02d})\n'
+                    f"/proc/test_u_{idx:02d}()\n    CHECK_EQ(1, 1)\n",
+                    encoding="utf-8",
+                )
+                shard_units.append(
+                    {
+                        "stem": stem,
+                        "dme": f"client/isolated/{stem}.dme",
+                        "family": "session",
+                        "mode": "standard",
+                        "sound_null": False,
+                    }
+                )
+            (shard_iso_dir / "manifest.json").write_text(
+                json.dumps({"schema_version": 1, "units": shard_units}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+            merged_main_dir = shard_root / "results" / "client-isolated" / "wine"
+            merged_scoped_dir = shard_root / "results" / "client-isolated" / "scoped-2984321" / "wine"
+            merged_main_dir.mkdir(parents=True)
+            merged_scoped_dir.mkdir(parents=True)
+            shard_cases = report.client_isolated_catalog(shard_root)
+            self.assertEqual(len(shard_cases), 17)
+            two_checks = [(f"sound_two_windows.dme:{ln}", "PASS") for ln in range(4, 11)]
+
+            # Part 0 produces 515.1637 (17 logs + 2 raw roles) + scoped 516.1673/516.1674 (2 logs);
+            # Part 1 produces iso_default[1] (17 logs + 2 raw roles).
+            for part_idx, part_builds in ((0, part0), (1, part1)):
+                for ver in part_builds:
+                    for cid, meta in shard_cases.items():
+                        stem = meta["suite"]
+                        if stem == "sound_two_windows":
+                            (merged_main_dir / f"{ver}-{stem}.log").write_text(
+                                make_client_log(ver, [(cid, "PASS", "", ())], checks={cid: two_checks}),
+                                encoding="utf-8",
+                            )
+                            rdir = merged_main_dir.parent / "raw-roles" / ver
+                            rdir.mkdir(parents=True, exist_ok=True)
+                            raw_log = make_client_log(ver, [(cid, "PASS", "", ())], checks={cid: two_checks})
+                            for rname in ("A", "B"):
+                                (rdir / f"{stem}-role-{rname}.raw.txt").write_text(raw_log, encoding="utf-8")
+                        else:
+                            (merged_main_dir / f"{ver}-{stem}.log").write_text(
+                                make_client_log(
+                                    ver, [(cid, "PASS", "", ())], checks={cid: [(f"{stem}.dme:4", "PASS")]}
+                                ),
+                                encoding="utf-8",
+                            )
+                if part_idx == 0:
+                    for ver in matrix.CLIENT_ISOLATED_SCOPED_BUILDS:
+                        (merged_scoped_dir / f"{ver}-{matrix.CLIENT_ISOLATED_SCOPED_UNIT}.log").write_text(
+                            make_client_log(
+                                ver,
+                                [("client/session/key/disconnect_proc", "PASS", "", ())],
+                                checks={"client/session/key/disconnect_proc": [("client_key_disconnect_proc.dme:4", "PASS")]},
+                            ),
+                            encoding="utf-8",
+                        )
+
+            main_logs = sorted(merged_main_dir.glob("*.log"))
+            scoped_logs = sorted(merged_scoped_dir.glob("*.log"))
+            self.assertEqual(len(main_logs), 34)
+            self.assertEqual(len(scoped_logs), 2)
+            self.assertEqual(len(main_logs) + len(scoped_logs), 36)
+
+            with patch("ci.report.ROOT", shard_root):
+                prev_cwd = os.getcwd()
+                os.chdir(shard_root)
+                try:
+                    with redirect_stdout(io.StringIO()):
+                        self.assertEqual(
+                            matrix.combine(
+                                full=False,
+                                client=True,
+                                client_isolated=True,
+                                output_dir=merged_main_dir,
+                                report_stem="client-isolated",
+                            ),
+                            0,
+                        )
+                        self.assertEqual(
+                            matrix.combine(
+                                full=False,
+                                client=True,
+                                client_suite=matrix.CLIENT_ISOLATED_SCOPED_UNIT,
+                                client_isolated=True,
+                                build_list=list(matrix.CLIENT_ISOLATED_SCOPED_BUILDS),
+                                output_dir=merged_scoped_dir,
+                                report_stem="client-isolated-2984321",
+                            ),
+                            0,
+                        )
+                    self.assertTrue((shard_root / "naptime-client-isolated.json").is_file())
+                    self.assertTrue((shard_root / "naptime-client-isolated-2984321.json").is_file())
+                    main_report = json.loads((shard_root / "naptime-client-isolated.json").read_text(encoding="utf-8"))
+                    scoped_report = json.loads(
+                        (shard_root / "naptime-client-isolated-2984321.json").read_text(encoding="utf-8")
+                    )
+                    self.assertEqual(len(main_report["cases"]), 17)
+                    self.assertEqual(main_report["versions"], iso_default)
+                    self.assertEqual(main_report["platforms"]["wine"]["missing"], [])
+                    self.assertEqual(len(scoped_report["cases"]), 1)
+                    self.assertEqual(scoped_report["versions"], list(matrix.CLIENT_ISOLATED_SCOPED_BUILDS))
+                    self.assertEqual(scoped_report["platforms"]["wine"]["missing"], [])
+                finally:
+                    os.chdir(prev_cwd)
+
+    def test_pr16_wire_contract_with_wine_client(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("_naptime_test_wine_client_pr16", wc_path)
+        self.assertIsNotNone(spec)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        # 1. Manifest schema parity between ci.report and client/wine_client.py
+        manifest_file = report.ROOT / "client" / "isolated" / "manifest.json"
+        if manifest_file.is_file() and hasattr(wc, "load_isolated_manifest"):
+            raw_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            expected_count = len(raw_manifest["units"]) if isinstance(raw_manifest, dict) else len(raw_manifest)
+            tool_units = {u["stem"]: u for u in report.load_client_isolated_manifest(report.ROOT)}
+            harness_units = wc.load_isolated_manifest(report.ROOT, manifest_path=manifest_file)
+            self.assertEqual(set(tool_units), set(harness_units))
+            self.assertEqual(len(tool_units), expected_count)
+            self.assertGreater(len(tool_units), 0)
+            for stem, tu in tool_units.items():
+                hu = harness_units[stem]
+                for field in (
+                    "stem",
+                    "dme",
+                    "family",
+                    "mode",
+                    "sound_null",
+                    "intentional_disconnect",
+                    "url_query",
+                    "close_trigger",
+                    "window_title",
+                    "quit_marker",
+                    "prompt_actions",
+                    "roles",
+                    "expected_checks_per_role",
+                ):
+                    self.assertEqual(tu[field], hu[field], f"Mismatch on {stem}.{field}")
+
+        # 2. Exact CLI flag contract between run.sh / ci.matrix and wine_client.parse_args
+        if hasattr(wc, "parse_args"):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                setup_fake_client_repo(root)
+                shutil.copytree(report.ROOT / "ci", root / "ci", ignore=shutil.ignore_patterns("__pycache__"))
+                (root / "report" / "reports.tsv").write_text(
+                    "2924046\twinget as json function has an odd return for strings\n"
+                    "64361\ttwo windows sound channels\n",
+                    encoding="utf-8",
+                )
+                iso_dir = root / "client" / "isolated"
+                iso_dir.mkdir(parents=True)
+                (iso_dir / "sound_two_windows.dme").write_text(
+                    '/proc/nt_w3_emit()\n'
+                    '    test("client/sound/channel/two_windows", /proc/test_w3_64361, 64361)\n'
+                    "/proc/test_w3_64361()\n    CHECK_EQ(1, 1)\n",
+                    encoding="utf-8",
+                )
+                (iso_dir / "manifest.json").write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "units": [
+                                {
+                                    "stem": "sound_two_windows",
+                                    "dme": "client/isolated/sound_two_windows.dme",
+                                    "family": "sound",
+                                    "mode": "two_windows",
+                                    "roles": ["A", "B"],
+                                    "expected_checks_per_role": 7,
+                                    "sound_null": True,
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                captured = root / "captured_argv.json"
+                (root / "client" / "wine_client.py").write_text(
+                    f"import json, sys\nopen({str(captured)!r}, 'w').write(json.dumps(sys.argv[1:]))\n",
+                    encoding="utf-8",
+                )
+                run_copy = root / "run.sh"
+                run_copy.write_text((report.ROOT / "run.sh").read_text(encoding="utf-8"), encoding="utf-8")
+                run_copy.chmod(0o755)
+                raw_dir = root / "raw-roles"
+                raw_dir.mkdir()
+                res = subprocess.run(
+                    [
+                        "bash",
+                        str(run_copy),
+                        "--client",
+                        "--client-isolated",
+                        "--client-suite",
+                        "sound_two_windows",
+                        "--verbose",
+                        "--trace",
+                    ],
+                    cwd=root,
+                    env=dict(os.environ, NAPTIME_ISOLATED_RAW_LOG_DIR=str(raw_dir)),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                argv = json.loads(captured.read_text(encoding="utf-8"))
+                parsed = wc.parse_args(argv)
+                self.assertTrue(parsed.isolated)
+                self.assertEqual(parsed.suite, "sound_two_windows")
+                self.assertEqual(parsed.isolated_manifest, root / "client" / "isolated" / "manifest.json")
+                self.assertEqual(parsed.raw_log_dir, raw_dir)
+                self.assertEqual(parsed.repo_root, root)
+                self.assertIn("verbose=1", parsed.params)
+                self.assertIn("trace=1", parsed.params)
+                parsed_list = wc.parse_args([*argv, "--list"])
+                self.assertTrue(parsed_list.list_only)
+
     def test_launcher_rejects_nonconsecutive_and_contradictory_manual_grades(self):
         wc_path = report.ROOT / "client" / "wine_client.py"
         spec = importlib.util.spec_from_file_location("wine_client_pr3_manual_test", wc_path)
@@ -2584,6 +3390,289 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
             )
             self.assertEqual(c_bad_rec, 2)
             self.assertTrue(e_bad_rec)
+
+    def test_isolated_post_done_quit_exit_codes_and_premature_rejection(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_iso_quit_rc_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        done_text = "naptime  DM 515.1637  DD 515.1637  MS Windows\nRESULT PASS\nDONE\n"
+        incomplete_text = "naptime  DM 515.1637  DD 515.1637  MS Windows\nRESULT PASS\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unit_dir = root / "isolated"
+            unit_dir.mkdir()
+            dd_stdout = root / "dd.stdout.log"
+            ds_log = root / "ds.log"
+            cap_png = root / "cap.png"
+            unit = {"stem": "client_export_reconnect", "mode": "standard"}
+
+            def _run_case(dd_text, ds_rc, dd_rc=0, ds_exits_before_dd=True, hang_dd=False):
+                log_file = unit_dir / "client_export_reconnect.log"
+                if log_file.exists():
+                    log_file.unlink()
+                dd_proc = MagicMock(pid=101, returncode=dd_rc)
+                if hang_dd:
+                    dd_proc.poll.return_value = None
+                elif ds_exits_before_dd:
+                    dd_polls = iter([None, None, dd_rc, dd_rc, dd_rc])
+                    dd_proc.poll.side_effect = lambda: next(dd_polls, dd_rc)
+                else:
+                    dd_polls = iter([None, dd_rc, dd_rc, dd_rc])
+                    dd_proc.poll.side_effect = lambda: next(dd_polls, dd_rc)
+
+                ds_proc = MagicMock(pid=202, returncode=ds_rc)
+                if ds_exits_before_dd:
+                    ds_proc.poll.return_value = ds_rc
+                else:
+                    ds_polls = iter([None, ds_rc, ds_rc])
+                    ds_proc.poll.side_effect = lambda: next(ds_polls, ds_rc)
+                    ds_proc.wait.return_value = ds_rc
+
+                def fake_popen(cmd, **_kwargs):
+                    if "dd.exe" in cmd[1]:
+                        (unit_dir / "client-ready.txt").write_text("41234\n", encoding="utf-8")
+                        log_file.write_text(dd_text, encoding="utf-8")
+                        return dd_proc
+                    return ds_proc
+
+                clock = {"now": 100.0}
+
+                def fake_sleep(dur):
+                    clock["now"] += (3.0 if hang_dd else dur)
+
+                with (
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_popen),
+                    patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
+                    patch.object(wc.time, "monotonic", side_effect=lambda: clock["now"]),
+                    patch.object(wc.time, "sleep", side_effect=fake_sleep),
+                ):
+                    return wc.run_dd_and_client(
+                        "client_export_reconnect",
+                        unit_dir,
+                        "/usr/bin/wine",
+                        "/byond/dd.exe",
+                        "/byond/dreamseeker.exe",
+                        {},
+                        {},
+                        ":99",
+                        "verbose=1",
+                        dd_stdout,
+                        ds_log,
+                        cap_png,
+                        None,
+                        2,
+                        20,
+                        41234,
+                        isolated_unit=unit,
+                    )
+
+            for rc in (16, 240):
+                reason_ok, _ = _run_case(done_text, ds_rc=rc, dd_rc=0, ds_exits_before_dd=True)
+                self.assertEqual(reason_ok, "", f"post-DONE rc={rc} should succeed")
+                reason_after, _ = _run_case(done_text, ds_rc=rc, dd_rc=0, ds_exits_before_dd=False)
+                self.assertEqual(reason_after, "", f"post-DONE rc={rc} after dd exit should succeed")
+                reason_early, _ = _run_case(incomplete_text, ds_rc=rc, dd_rc=0, ds_exits_before_dd=True)
+                self.assertIn(f"dreamseeker.exe exited abnormally (code {rc}) before dd.exe completed", reason_early)
+
+            reason_dd_fail, _ = _run_case(done_text, ds_rc=16, dd_rc=1, ds_exits_before_dd=True)
+            self.assertIn("dd.exe exited with code 1", reason_dd_fail)
+            reason_hang, _ = _run_case(done_text, ds_rc=16, dd_rc=0, ds_exits_before_dd=True, hang_dd=True)
+            self.assertIn("dreamseeker.exe exited early (code 16) before dd.exe completed", reason_hang)
+            reason_sig, _ = _run_case(done_text, ds_rc=-11, dd_rc=0, ds_exits_before_dd=True)
+            self.assertIn("terminated by signal 11", reason_sig)
+
+            # two_windows: positive .quit codes accepted only when that role wrote RESULT+DONE.
+            two_dir = root / "two"
+            two_dir.mkdir()
+            two_tmp = root / "two_tmp"
+            two_tmp.mkdir()
+            for label, texts, rcs, expected_err in (
+                ("post_done_ok", {"A": done_text, "B": done_text}, {"A": 16, "B": 240}, ""),
+                ("pre_done_fail", {"A": done_text, "B": incomplete_text}, {"A": 0, "B": 16}, "role B dreamseeker.exe exited abnormally (code 16)"),
+                ("signal_fail", {"A": done_text, "B": done_text}, {"A": -11, "B": 0}, "role A dreamseeker.exe terminated by signal 11"),
+            ):
+                ports_iter = iter([42001, 42002])
+                ds_roles = iter(["A", "B"])
+
+                def fake_two_popen(cmd, _texts=texts, _rcs=rcs, _ds=ds_roles, **_kwargs):
+                    if "dd.exe" in cmd[1]:
+                        role = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                        port = "42001" if role == "A" else "42002"
+                        (two_dir / f"client-ready-{role}.txt").write_text(port + "\n", encoding="utf-8")
+                        (two_dir / f"sound_two_windows-role-{role}.log").write_text(_texts[role], encoding="utf-8")
+                        p = MagicMock(returncode=0)
+                        p.poll.return_value = 0
+                        return p
+                    role = next(_ds)
+                    rc = _rcs[role]
+                    p = MagicMock(returncode=rc)
+                    p.poll.return_value = rc
+                    return p
+
+                with (
+                    patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports_iter)),
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_two_popen),
+                    patch.object(wc, "terminate_process"),
+                ):
+                    _, reason_two, _ = wc.run_two_windows_isolated(
+                        stem="sound_two_windows",
+                        dmb_name="sound_two_windows.dmb",
+                        unit_dir=two_dir,
+                        roles=["A", "B"],
+                        omitted_roles=[],
+                        run_id="run-515",
+                        wine_path="/usr/bin/wine",
+                        dd_exe="/byond/dd.exe",
+                        ds_exe="/byond/dreamseeker.exe",
+                        wine_env={},
+                        display=":99",
+                        base_params="",
+                        client_timeout=45,
+                        expected_build="515.1637",
+                        tmp_path=two_tmp,
+                        x11_capture_png=two_tmp / "cap.png",
+                        startup_timeout=2,
+                        run_timeout=5,
+                        use_alsa_null=True,
+                    )
+                if expected_err:
+                    self.assertIn(expected_err, reason_two, label)
+                else:
+                    self.assertEqual(reason_two, "", label)
+
+    def test_isolated_user_close_positive_win32_codes_and_crash_rejection(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_iso_uc_rc_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        clean_wine_log = (
+            "MESA-EGL: warning: DRI3 error: Could not get DRI3 device\n"
+            "MESA-EGL: warning: failed to open /dev/dri/card1: Permission denied\n"
+        )
+        crash_wine_lines = (
+            "wine: Unhandled page fault on read access to 00000000 at address 0x00401000\n",
+            "Unhandled exception: page fault on read access to 0x00000000\n",
+            "01a4:err:seh:raise_exception Unhandled exception code c0000005\n",
+        )
+        done_text = "naptime  DM 515.1637  DD 515.1637  MS Windows\nRESULT PASS\nDONE\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unit_dir = root / "isolated"
+            unit_dir.mkdir()
+            dd_stdout = root / "dd.stdout.log"
+            ds_log = root / "ds.log"
+            cap_png = root / "cap.png"
+
+            def _run_uc(trigger, ds_rc, ds_log_text, arm_marker=True):
+                for f in ("close-armed.txt", "self-quit-armed.txt", "client_reboot_closed.log", "sound_echo_exit.log"):
+                    p = unit_dir / f
+                    if p.exists():
+                        p.unlink()
+                stem = "client_reboot_closed" if trigger == "alt_f4" else "sound_echo_exit"
+                title = "naptime_wave3_reboot_closed" if trigger == "alt_f4" else "naptime_wave3_1312554"
+                unit = {
+                    "stem": stem,
+                    "mode": "user_close",
+                    "close_trigger": trigger,
+                    "window_title": title,
+                    "quit_marker": "self-quit-armed.txt",
+                }
+                sup = wc.IsolatedUserCloseSupervisor(
+                    unit_dir=unit_dir,
+                    display=":99",
+                    close_trigger=trigger,
+                    expected_title=title,
+                    run_id="run-uc-515",
+                    quit_marker="self-quit-armed.txt",
+                    window_timeout=0.3,
+                    close_timeout=0.3,
+                    ds_log_path=ds_log,
+                )
+                dd_proc = MagicMock(pid=101, returncode=0)
+                dd_polls = iter([None, None, 0, 0, 0])
+                dd_proc.poll.side_effect = lambda: next(dd_polls, 0)
+
+                ds_state = {"exited": (trigger == "self_quit") or (not arm_marker)}
+                ds_proc = MagicMock(pid=202, returncode=ds_rc)
+                ds_proc.poll.side_effect = lambda: ds_rc if ds_state["exited"] else None
+                ds_proc.wait.return_value = ds_rc
+
+                def fake_send(_env, _wid, _key, **_kwargs):
+                    ds_state["exited"] = True
+                    return True, ""
+
+                def fake_popen(cmd, **_kwargs):
+                    if "dd.exe" in cmd[1]:
+                        (unit_dir / "client-ready.txt").write_text("41234\n", encoding="utf-8")
+                        if arm_marker:
+                            if trigger == "alt_f4":
+                                (unit_dir / "close-armed.txt").write_text(title + "\n", encoding="utf-8")
+                            else:
+                                (unit_dir / "self-quit-armed.txt").write_text("run-uc-515\n", encoding="utf-8")
+                        (unit_dir / f"{stem}.log").write_text(done_text, encoding="utf-8")
+                        return dd_proc
+                    ds_log.write_text(ds_log_text, encoding="utf-8")
+                    return ds_proc
+
+                def fake_query(_env, _title, owner_pids=None, exclude_wids=None):
+                    return ([], "") if ds_state["exited"] else (["1001"], "")
+
+                with (
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_popen),
+                    patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
+                    patch.object(
+                        wc,
+                        "_dreamseeker_process_pids",
+                        side_effect=lambda *_a, **_k: set() if ds_state["exited"] else {202},
+                    ),
+                    patch.object(wc, "_query_matching_x11_windows", side_effect=fake_query),
+                    patch.object(wc, "_send_x11_key", side_effect=fake_send),
+                ):
+                    return wc.run_dd_and_client(
+                        stem,
+                        unit_dir,
+                        "/usr/bin/wine",
+                        "/byond/dd.exe",
+                        "/byond/dreamseeker.exe",
+                        {},
+                        {},
+                        ":99",
+                        "verbose=1",
+                        dd_stdout,
+                        ds_log,
+                        cap_png,
+                        None,
+                        2,
+                        5,
+                        41234,
+                        isolated_unit=unit,
+                        user_close_supervisor=sup,
+                    )
+
+            # Confirmed Alt+F4 and self_quit positive Win32 exit codes with clean ds_stdout pass.
+            self.assertEqual(_run_uc("alt_f4", 144, clean_wine_log, arm_marker=True)[0], "")
+            for rc in (144, 16):
+                self.assertEqual(_run_uc("self_quit", rc, clean_wine_log, arm_marker=True)[0], "")
+
+            # Signal kill (-11) still rejected for both Alt+F4 and self_quit.
+            self.assertIn("terminated by signal 11 after Alt+F4", _run_uc("alt_f4", -11, clean_wine_log, arm_marker=True)[0])
+            self.assertIn("terminated by signal 11 during self-quit", _run_uc("self_quit", -11, clean_wine_log, arm_marker=True)[0])
+
+            # Wine crash diagnostics in ds_stdout still rejected even with positive code 144.
+            for crash_line in crash_wine_lines:
+                self.assertIn("crashed (code 144) after Alt+F4", _run_uc("alt_f4", 144, clean_wine_log + crash_line, arm_marker=True)[0])
+                self.assertIn("crashed (code 144) during self-quit", _run_uc("self_quit", 144, clean_wine_log + crash_line, arm_marker=True)[0])
+
+            # Premature exit 144 before close-armed.txt or self-quit-armed.txt still rejected.
+            self.assertIn("before close-armed.txt", _run_uc("alt_f4", 144, clean_wine_log, arm_marker=False)[0])
+            self.assertIn("before run-bound self-quit marker", _run_uc("self_quit", 144, clean_wine_log, arm_marker=False)[0])
 
 
 if __name__ == "__main__":

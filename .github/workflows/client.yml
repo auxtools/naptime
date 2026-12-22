@@ -18,6 +18,10 @@ on:
         description: Automated client suite name (optional)
         type: string
         default: ''
+      isolated_suite:
+        description: Isolated client unit stem (optional)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -25,6 +29,9 @@ permissions:
 env:
   RANGE_FLAG: ${{ inputs.full && '--full' || '' }}
   CLIENT_SUITE: ${{ inputs.suite }}
+  ISOLATED_SUITE: ${{ inputs.isolated_suite }}
+  ISOLATED_SCOPED_BUILDS: '516.1673,516.1674'
+  ISOLATED_SCOPED_UNIT: 'client_key_disconnect_proc'
 
 jobs:
   test:
@@ -203,3 +210,190 @@ jobs:
       - name: Test CI tools
         if: always()
         run: python3 -m unittest discover -s ci
+
+  test-isolated:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.full && '[0,1,2,3]' || '[0,1]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PART: ${{ matrix.part }}
+      PARTS: ${{ inputs.full && 4 || 2 }}
+      CACHE_RANGE: ${{ inputs.full && format('isolated-full-{0}', matrix.part) || format('isolated-key-{0}', matrix.part) }}
+      NAPTIME_CLIENT_ARTIFACTS: ${{ github.workspace }}/results/client-isolated/artifacts
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate isolated inputs
+        shell: bash
+        run: |
+          if [[ -n "$ISOLATED_SUITE" ]]; then
+            if [[ ! "$ISOLATED_SUITE" =~ ^[a-z0-9_]+$ ]]; then
+              echo "Invalid isolated client unit name: $ISOLATED_SUITE" >&2
+              exit 2
+            fi
+          fi
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/archives
+          key: byond-client-wine-${{ env.CACHE_RANGE }}-${{ hashFiles('ci/archives.sha256') }}
+          restore-keys: |
+            byond-client-wine-${{ env.CACHE_RANGE }}-
+            byond-client-wine-key-
+            byond-wine-${{ env.CACHE_RANGE }}-
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/vcredist
+          key: client-vcredist-x86-v1
+      - name: Install Wine and client tools
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            wine wine32:i386 libgl1:i386 libglx-mesa0:i386 libgl1-mesa-dri:i386 \
+            libasound2t64:i386 libasound2-plugins:i386 \
+            xvfb xauth xdotool imagemagick cabextract openssl ca-certificates
+      - name: Prepare Wine DLL runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WINEARCH=win32 WINEDEBUG=-all WINEPREFIX="$RUNNER_TEMP/wine-base"
+          export NAPTIME_WINE_TMPDIR="$RUNNER_TEMP/client-tmp"
+          dll_dir="$RUNNER_TEMP/client-dlls"
+          mkdir -p "$RUNNER_TEMP/vcredist" "$NAPTIME_WINE_TMPDIR" "$dll_dir"
+          redist="$RUNNER_TEMP/vcredist/vc_redist.x86.exe"
+          if [[ ! -s "$redist" ]]; then
+            curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+              --output "$redist" "https://aka.ms/vs/17/release/vc_redist.x86.exe"
+          fi
+          python3 -m ci.verify_vcredist "$redist" --ca-file ci/microsoft-authenticode-roots.pem
+          WINEDLLOVERRIDES="mscoree=d;mshtml=d" wineboot --init
+          wineserver -w
+          install_status=0
+          xvfb-run -a -s "-screen 0 1024x768x24" env WINEDLLOVERRIDES="mscoree=d;mshtml=d" \
+            wine "$redist" /install /quiet /norestart || install_status=$?
+          if [[ "$install_status" != 0 && "$install_status" != 194 ]]; then
+            echo "VC++ redistributable install exited $install_status" >&2
+            exit 1
+          fi
+          wineserver -w
+          sys32="$WINEPREFIX/drive_c/windows/system32"
+          python3 -m ci.matrix prepare-d3dx9 --dest "$dll_dir"
+          for dll in mfc140u.dll msvcp140.dll vcruntime140.dll; do
+            found="$(find "$sys32" -maxdepth 1 -iname "$dll" -size +0c | head -1)"
+            if [[ -z "$found" ]]; then
+              echo "Missing required 32-bit VC++ runtime DLL: $dll" >&2
+              exit 1
+            fi
+            cp -f "$found" "$dll_dir/$dll"
+          done
+          python3 - "$dll_dir" <<'PY'
+          import sys
+          from pathlib import Path
+          dll_dir = Path(sys.argv[1])
+          for name in ("mfc140u.dll", "msvcp140.dll", "vcruntime140.dll", "d3dx9_43.dll", "d3dcompiler_43.dll"):
+              path = dll_dir / name
+              data = path.read_bytes() if path.is_file() else b""
+              if len(data) < 4096 or not data.startswith(b"MZ"):
+                  raise SystemExit(f"Invalid or missing PE binary: {path}")
+              if b"Wine builtin DLL" in data or b"Wine placeholder DLL" in data:
+                  raise SystemExit(f"Staged DLL is a Wine stub, not the verified x86 runtime: {path}")
+          PY
+      - name: Run isolated client tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p results/client-isolated/wine results/client-isolated/artifacts results/client-isolated/scoped-2984321/wine
+          export WINEARCH=win32 WINEDEBUG=-all WINEPREFIX="$RUNNER_TEMP/wine-base"
+          export NAPTIME_WINE_TMPDIR="$RUNNER_TEMP/client-tmp"
+          export NAPTIME_WINE_DLL_DIR="$RUNNER_TEMP/client-dlls"
+          export NAPTIME_CLIENT_USE_EXISTING_DISPLAY=1
+          mkdir -p "$NAPTIME_WINE_TMPDIR"
+          args=(wine --client --client-isolated --part "$PART" --parts "$PARTS" --output-dir results/client-isolated/wine)
+          if [[ -n "$RANGE_FLAG" ]]; then
+            args+=("$RANGE_FLAG")
+          fi
+          if [[ -n "$ISOLATED_SUITE" ]]; then
+            args+=(--client-suite "$ISOLATED_SUITE")
+          fi
+          xvfb-run -a -s "-screen 0 1024x768x24" python3 -m ci.matrix "${args[@]}"
+          if [[ -z "$RANGE_FLAG" && "$PART" == 0 && ( -z "$ISOLATED_SUITE" || "$ISOLATED_SUITE" == "$ISOLATED_SCOPED_UNIT" ) ]]; then
+            xvfb-run -a -s "-screen 0 1024x768x24" python3 -m ci.matrix wine --client --client-isolated \
+              --client-suite "$ISOLATED_SCOPED_UNIT" \
+              --builds "$ISOLATED_SCOPED_BUILDS" \
+              --output-dir results/client-isolated/scoped-2984321/wine
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: client-isolated-logs-${{ matrix.part }}
+          path: results/client-isolated
+          if-no-files-found: warn
+
+  report-isolated:
+    needs: test-isolated
+    if: always() && needs.test-isolated.result != 'skipped'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: client-isolated-logs-*
+          merge-multiple: true
+          path: results/client-isolated
+      - name: Combine isolated client results
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(report --client --client-isolated --output-dir results/client-isolated/wine --report-stem client-isolated)
+          if [[ -n "$RANGE_FLAG" ]]; then
+            args+=("$RANGE_FLAG")
+          fi
+          if [[ -n "$ISOLATED_SUITE" ]]; then
+            args+=(--client-suite "$ISOLATED_SUITE")
+          fi
+          python3 -m ci.matrix "${args[@]}"
+          if [[ -z "$RANGE_FLAG" && ( -z "$ISOLATED_SUITE" || "$ISOLATED_SUITE" == "$ISOLATED_SCOPED_UNIT" ) ]]; then
+            python3 -m ci.matrix report --client --client-isolated \
+              --client-suite "$ISOLATED_SCOPED_UNIT" \
+              --builds "$ISOLATED_SCOPED_BUILDS" \
+              --output-dir results/client-isolated/scoped-2984321/wine \
+              --report-stem client-isolated-2984321
+          fi
+      - name: Audit isolated client traces
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          logs=(results/client-isolated/wine/*.log)
+          if (( ! ${#logs[@]} )); then
+            echo "No isolated client logs available to audit" >&2
+            exit 1
+          fi
+          args=(--client --client-isolated)
+          if [[ -n "$ISOLATED_SUITE" ]]; then
+            args+=(--client-suite "$ISOLATED_SUITE")
+          fi
+          python3 -m ci.audit "${args[@]}" "${logs[@]}"
+          if [[ -z "$RANGE_FLAG" && ( -z "$ISOLATED_SUITE" || "$ISOLATED_SUITE" == "$ISOLATED_SCOPED_UNIT" ) ]]; then
+            scoped_logs=(results/client-isolated/scoped-2984321/wine/*.log)
+            if (( ! ${#scoped_logs[@]} )); then
+              echo "No scoped 2984321 isolated logs available to audit" >&2
+              exit 1
+            fi
+            python3 -m ci.audit --client --client-isolated --client-suite "$ISOLATED_SCOPED_UNIT" "${scoped_logs[@]}"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: client-isolated-report
+          path: |
+            naptime-client-isolated*.html
+            naptime-client-isolated*.json
+            changes-client-isolated*.tsv
+          if-no-files-found: warn

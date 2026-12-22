@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import select
 import shutil
 import signal
@@ -61,6 +62,26 @@ DEFAULT_SUITE_RUN_TIMEOUTS = {
     "sound_wave2": 180,
 }
 DEFAULT_RUN_TIMEOUT = 180
+
+ISOLATED_MODES = frozenset(
+    {
+        "standard",
+        "reconnect",
+        "reconnect_params",
+        "user_close",
+        "prompt",
+        "two_windows",
+    }
+)
+ISOLATED_ALLOWED_FAMILIES = frozenset(
+    {"session", "sound", "rendering", "skin", "input", "browser"}
+)
+ISOLATED_DRAFT_PREFIXES = ("client_occupied_logout", "client_verbs_mapless")
+ISOLATED_CLOSE_TRIGGERS = frozenset({"alt_f4", "self_quit"})
+ISOLATED_PROMPT_KEYS = frozenset({"Return", "Escape"})
+ISOLATED_RESERVED_PARAMS = frozenset({"run_id", "role", "expect_build"})
+ISOLATED_DEFAULT_SELF_QUIT_MARKER = "self-quit-armed.txt"
+ISOLATED_DEFAULT_MANIFEST = Path("client/isolated/manifest.json")
 
 ALSA_NULL_ASOUNDRC = (
     "pcm.!default {\n"
@@ -126,7 +147,40 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Compile and run a naptime client suite under Wine and Xvfb."
     )
-    parser.add_argument("--suite", required=True, help="Client suite name (client/<suite>.dme)")
+    parser.add_argument(
+        "--suite",
+        default="",
+        help="Client suite name (client/<suite>.dme, or isolated stem with --isolated)",
+    )
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        default=False,
+        help="Resolve --suite from client/isolated/manifest.json and run under isolated supervision",
+    )
+    parser.add_argument(
+        "--isolated-suite",
+        default="",
+        help="Shorthand for --isolated --suite STEM",
+    )
+    parser.add_argument(
+        "--isolated-manifest",
+        type=Path,
+        default=None,
+        help="Override path to isolated manifest JSON (default: <repo-root>/client/isolated/manifest.json)",
+    )
+    parser.add_argument(
+        "--raw-log-dir",
+        type=Path,
+        default=None,
+        help="Archive raw per-role transcripts for two_windows isolated units outside *.log globs",
+    )
+    parser.add_argument(
+        "--omit-role",
+        action="append",
+        default=[],
+        help="Negative-control option for two_windows: omit launching the named role (e.g. A)",
+    )
     parser.add_argument(
         "--repo-root",
         type=Path,
@@ -169,7 +223,7 @@ def parse_args(argv=None):
         "--alsa-null",
         action="store_true",
         default=False,
-        help="Configure per-run ALSA null PCM via XDG_CONFIG_HOME (auto-enabled for sound)",
+        help="Configure per-run ALSA null PCM via XDG_CONFIG_HOME (auto-enabled for sound, sound_wave2, and isolated sound units)",
     )
     parser.add_argument("--compile-timeout", type=int, default=60)
     parser.add_argument("--startup-timeout", type=int, default=30)
@@ -181,18 +235,32 @@ def parse_args(argv=None):
         choices=("on-failure", "always", "never"),
         default="on-failure",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.isolated_suite:
+        if args.suite and args.suite != args.isolated_suite:
+            parser.error(
+                f"Cannot combine --suite {args.suite} with --isolated-suite {args.isolated_suite}"
+            )
+        args.suite = args.isolated_suite
+        args.isolated = True
+    if not args.suite:
+        parser.error("one of --suite or --isolated-suite is required")
+    return args
 
 
 def is_interactive_mode(args):
-    return bool(args.interactive or args.suite == "interactive")
+    return bool((not getattr(args, "isolated", False)) and (args.interactive or args.suite == "interactive"))
 
 
-def effective_run_timeout(args):
+def effective_run_timeout(args, isolated_unit=None):
     if args.run_timeout is not None:
         return args.run_timeout
     if is_interactive_mode(args):
         return 3600
+    if isolated_unit is not None:
+        if isolated_unit["mode"] in ("two_windows", "prompt", "reconnect", "reconnect_params"):
+            return 180
+        return 120
     if args.suite in DEFAULT_SUITE_RUN_TIMEOUTS:
         return DEFAULT_SUITE_RUN_TIMEOUTS[args.suite]
     if (
@@ -2116,11 +2184,18 @@ def reconcile_interactive_outcomes(
     return code, ""
 
 
-def extract_filter_param(params):
-    for part in params.split("&"):
-        if part.startswith("filter=") and len(part) > 7:
-            return part.split("=", 1)[1]
+def extract_param_value(params, name):
+    prefix = f"{name}="
+    for part in (params or "").split("&"):
+        if part.startswith(prefix):
+            val = part.split("=", 1)[1]
+            if val:
+                return val
     return None
+
+
+def extract_filter_param(params):
+    return extract_param_value(params, "filter")
 
 
 def analyze_failure_context(params, output_text, exit_code, runner_reason):
@@ -2340,6 +2415,1674 @@ def build_params_string(
     return "&".join(parts)
 
 
+def _is_draft_isolated_name(name):
+    lowered = Path(name).stem.lower()
+    return any(lowered.startswith(prefix) for prefix in ISOLATED_DRAFT_PREFIXES)
+
+
+def _validate_single_filename(value, field_name, stem):
+    if (
+        not isinstance(value, str)
+        or not value
+        or "/" in value
+        or "\\" in value
+        or ".." in value
+        or value in (".", "..")
+        or any(ch.isspace() for ch in value)
+    ):
+        raise RuntimeError(f"Invalid {field_name} for isolated unit {stem}: {value!r}")
+    if not value.endswith(".txt"):
+        raise RuntimeError(f"Expected .txt filename for {field_name} in isolated unit {stem}: {value!r}")
+    return value
+
+
+def validate_isolated_caller_params(params):
+    """Reject caller-supplied launcher-managed params in isolated mode."""
+    for part in (params or "").split("&"):
+        if not part:
+            continue
+        key = part.split("=", 1)[0].strip()
+        if key in ISOLATED_RESERVED_PARAMS:
+            raise RuntimeError(
+                f"Caller-supplied parameter '{key}' is forbidden in isolated mode (launcher-managed)"
+            )
+
+
+def load_isolated_manifest(repo_root, manifest_path=None):
+    """Load and validate client/isolated/manifest.json into a stem -> unit dict."""
+    repo_root = Path(repo_root)
+    path = Path(manifest_path) if manifest_path is not None else (repo_root / ISOLATED_DEFAULT_MANIFEST)
+    if not path.is_file():
+        raise RuntimeError(f"Missing isolated manifest: {path}")
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Invalid isolated manifest JSON ({path}): {exc}") from exc
+
+    if isinstance(raw, dict):
+        schema_ver = raw.get("schema_version")
+        if schema_ver != 1:
+            raise RuntimeError(f"Unsupported isolated manifest schema_version: {schema_ver!r}")
+        entries = raw.get("units")
+    elif isinstance(raw, list):
+        entries = raw
+    else:
+        raise RuntimeError(f"Isolated manifest must be an object with 'units' or a list: {path}")
+
+    if not isinstance(entries, list) or not entries:
+        raise RuntimeError(f"Isolated manifest has no units: {path}")
+
+    required_keys = {"stem", "dme", "family", "mode"}
+    iso_dir = (repo_root / "client" / "isolated").resolve()
+    units = {}
+    seen_dmes = set()
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise RuntimeError(f"Isolated manifest entry #{idx} must be an object")
+        missing_keys = required_keys - set(entry.keys())
+        if missing_keys:
+            raise RuntimeError(
+                f"Isolated manifest entry #{idx} missing required keys: {sorted(missing_keys)}"
+            )
+        stem = entry.get("stem")
+        if not isinstance(stem, str) or not re.fullmatch(r"[A-Za-z0-9_]+", stem):
+            raise RuntimeError(f"Invalid isolated unit stem at entry #{idx}: {stem!r}")
+        if _is_draft_isolated_name(stem):
+            raise RuntimeError(f"Refusing draft isolated unit in manifest: {stem}")
+        if stem in units:
+            raise RuntimeError(f"Duplicate isolated unit stem in manifest: {stem}")
+
+        dme = entry.get("dme")
+        if not isinstance(dme, str) or not dme or "\\" in dme or dme.startswith("/"):
+            raise RuntimeError(f"Invalid isolated dme path for {stem}: {dme!r}")
+        dme_rel = Path(dme)
+        if ".." in dme_rel.parts or len(dme_rel.parts) != 3 or dme_rel.parts[:2] != ("client", "isolated"):
+            raise RuntimeError(
+                f"Isolated dme must be a direct child of client/isolated/ for {stem}: {dme!r}"
+            )
+        if dme_rel.suffix != ".dme" or dme_rel.stem != stem:
+            raise RuntimeError(f"Isolated dme filename must match stem {stem}: {dme!r}")
+        if _is_draft_isolated_name(dme_rel.name):
+            raise RuntimeError(f"Refusing draft isolated DME path in manifest: {dme}")
+        if iso_dir.is_dir():
+            resolved_dme = (repo_root / dme_rel).resolve()
+            if resolved_dme.parent != iso_dir:
+                raise RuntimeError(
+                    f"Isolated dme must resolve directly under client/isolated/ for {stem}: {dme!r}"
+                )
+        dme_key = dme_rel.as_posix().lower()
+        if dme_key in seen_dmes:
+            raise RuntimeError(f"Duplicate isolated DME path in manifest: {dme}")
+        seen_dmes.add(dme_key)
+
+        family = entry.get("family")
+        if family not in ISOLATED_ALLOWED_FAMILIES:
+            raise RuntimeError(f"Invalid family for isolated unit {stem}: {family!r}")
+
+        mode = entry.get("mode")
+        if mode not in ISOLATED_MODES:
+            raise RuntimeError(f"Invalid mode for isolated unit {stem}: {mode!r}")
+
+        if "sound_null" in entry:
+            sound_null = entry["sound_null"]
+        else:
+            sound_null = family == "sound"
+        if not isinstance(sound_null, bool):
+            raise RuntimeError(f"sound_null must be boolean for isolated unit {stem}: {sound_null!r}")
+
+        raw_disc = entry.get("intentional_disconnect", False)
+        if not isinstance(raw_disc, bool):
+            raise RuntimeError(
+                f"intentional_disconnect must be boolean for isolated unit {stem}: {raw_disc!r}"
+            )
+        intentional_disconnect = raw_disc
+
+        url_query = entry.get("url_query")
+        if mode == "reconnect_params":
+            if not isinstance(url_query, str) or not url_query.strip():
+                raise RuntimeError(f"reconnect_params unit {stem} requires non-empty url_query")
+            url_query = url_query.strip().lstrip("?")
+            if not url_query or any(ch.isspace() for ch in url_query):
+                raise RuntimeError(f"Invalid url_query for isolated unit {stem}: {url_query!r}")
+        elif url_query is not None:
+            if not isinstance(url_query, str) or any(ch.isspace() for ch in url_query):
+                raise RuntimeError(f"Invalid url_query for isolated unit {stem}: {url_query!r}")
+            url_query = url_query.strip().lstrip("?") or None
+
+        close_trigger = entry.get("close_trigger")
+        window_title = entry.get("window_title")
+        quit_marker = entry.get("quit_marker")
+        if mode == "user_close":
+            close_trigger = close_trigger or "alt_f4"
+            if close_trigger not in ISOLATED_CLOSE_TRIGGERS:
+                raise RuntimeError(f"Invalid close_trigger for {stem}: {close_trigger!r}")
+            if quit_marker is not None:
+                quit_marker = _validate_single_filename(quit_marker, "quit_marker", stem)
+            elif close_trigger == "self_quit":
+                quit_marker = ISOLATED_DEFAULT_SELF_QUIT_MARKER
+        elif quit_marker is not None:
+            quit_marker = _validate_single_filename(quit_marker, "quit_marker", stem)
+        if window_title is not None:
+            if not isinstance(window_title, str) or not window_title.strip():
+                raise RuntimeError(f"Invalid window_title for isolated unit {stem}: {window_title!r}")
+            window_title = window_title.strip()
+
+        raw_prompt_actions = entry.get("prompt_actions")
+        prompt_actions = []
+        if mode == "prompt":
+            if not isinstance(raw_prompt_actions, list) or not raw_prompt_actions:
+                raise RuntimeError(f"prompt unit {stem} requires non-empty prompt_actions")
+            seen_files = set()
+            for pa in raw_prompt_actions:
+                if not isinstance(pa, dict):
+                    raise RuntimeError(f"Invalid prompt_actions entry for {stem}")
+                marker_file = _validate_single_filename(pa.get("file"), "prompt_actions.file", stem)
+                if marker_file in seen_files:
+                    raise RuntimeError(f"Duplicate prompt_actions file {marker_file} for {stem}")
+                seen_files.add(marker_file)
+                title = pa.get("title")
+                if not isinstance(title, str) or not title.strip():
+                    raise RuntimeError(f"Missing prompt_actions title for {stem}/{marker_file}")
+                action = pa.get("action")
+                if action is None and pa.get("key"):
+                    action = "key"
+                if action == "witness":
+                    resp_file = _validate_single_filename(
+                        pa.get("response_file"), "prompt_actions.response_file", stem
+                    )
+                    prompt_actions.append(
+                        {
+                            "file": marker_file,
+                            "action": "witness",
+                            "response_file": resp_file,
+                            "title": title.strip(),
+                        }
+                    )
+                elif action in ("key", "return", "escape"):
+                    key = pa.get("key")
+                    if key is None and action in ("return", "escape"):
+                        key = "Return" if action == "return" else "Escape"
+                    if key not in ISOLATED_PROMPT_KEYS:
+                        raise RuntimeError(
+                            f"Invalid prompt key {key!r} for {stem}/{marker_file} "
+                            f"(expected one of {sorted(ISOLATED_PROMPT_KEYS)})"
+                        )
+                    prompt_actions.append(
+                        {
+                            "file": marker_file,
+                            "action": "key",
+                            "key": key,
+                            "title": title.strip(),
+                        }
+                    )
+                else:
+                    raise RuntimeError(f"Invalid prompt action {action!r} for {stem}/{marker_file}")
+
+        raw_roles = entry.get("roles")
+        roles = []
+        expected_checks_per_role = entry.get("expected_checks_per_role")
+        if mode == "two_windows":
+            if raw_roles is None:
+                raw_roles = ["A", "B"]
+            if (
+                not isinstance(raw_roles, list)
+                or len(raw_roles) < 2
+                or any(not isinstance(r, str) or not re.fullmatch(r"[A-Za-z0-9_]+", r) for r in raw_roles)
+                or len(set(raw_roles)) != len(raw_roles)
+            ):
+                raise RuntimeError(f"Invalid roles for two_windows unit {stem}: {raw_roles!r}")
+            roles = list(raw_roles)
+            if expected_checks_per_role is None and stem == "sound_two_windows":
+                expected_checks_per_role = 7
+            if expected_checks_per_role is not None:
+                if (
+                    isinstance(expected_checks_per_role, bool)
+                    or not isinstance(expected_checks_per_role, int)
+                    or expected_checks_per_role <= 0
+                ):
+                    raise RuntimeError(
+                        f"expected_checks_per_role must be positive int for {stem}: {expected_checks_per_role!r}"
+                    )
+
+        units[stem] = {
+            "stem": stem,
+            "dme": dme,
+            "dme_rel": dme_rel,
+            "dmb_rel": dme_rel.with_suffix(".dmb"),
+            "family": family,
+            "mode": mode,
+            "sound_null": sound_null,
+            "intentional_disconnect": intentional_disconnect,
+            "url_query": url_query,
+            "close_trigger": close_trigger,
+            "window_title": window_title,
+            "quit_marker": quit_marker,
+            "prompt_actions": prompt_actions,
+            "roles": roles,
+            "expected_checks_per_role": expected_checks_per_role,
+        }
+    return units
+
+
+def resolve_isolated_unit(repo_root, stem, manifest_path=None):
+    """Resolve one validated isolated unit from the manifest and verify its DME exists."""
+    units = load_isolated_manifest(repo_root, manifest_path=manifest_path)
+    if stem not in units:
+        raise RuntimeError(f"Unknown isolated client suite: {stem} (not in isolated manifest)")
+    unit = units[stem]
+    dme_path = Path(repo_root) / unit["dme_rel"]
+    if not dme_path.is_file():
+        raise RuntimeError(f"Missing isolated DME file for {stem}: {unit['dme_rel']}")
+    return unit
+
+
+def generate_isolated_run_id():
+    return f"{os.getpid()}-{int(time.time() * 1000)}-{secrets.token_hex(4)}"
+
+
+def find_stale_isolated_markers(unit_dir):
+    """Return any pre-existing isolated marker/state files present before launch."""
+    unit_dir = Path(unit_dir)
+    if not unit_dir.is_dir():
+        return []
+    patterns = (
+        "client-ready.txt",
+        "client-ready-*.txt",
+        "close-armed.txt",
+        ISOLATED_DEFAULT_SELF_QUIT_MARKER,
+        "pre-prompt-armed.txt",
+        "pre-prompt-witnessed.txt",
+        "prompt-action.txt",
+        "prompt-action-*.txt",
+        "role_*_ready_*.txt",
+        "role_*_checked_*.txt",
+        "role_*_closed_*.txt",
+        "*_state_*.txt",
+    )
+    found = []
+    seen = set()
+    for pat in patterns:
+        for path in sorted(unit_dir.glob(pat)):
+            if path.is_file() and path.name not in seen:
+                seen.add(path.name)
+                found.append(path.name)
+    return found
+
+
+def read_isolated_unit_static_contract(dme_path):
+    """Extract the single registered case ID and owned assertion sites from an isolated DME."""
+    dme_path = Path(dme_path)
+    if not dme_path.is_file():
+        return None, ()
+    source = dme_path.read_text(encoding="utf-8", errors="replace")
+    regs = re.findall(r'\btest\("([^"]+)",\s*(/proc/\w+)', source)
+    if len(regs) != 1:
+        return None, ()
+    case_id, target_proc = regs[0]
+    sites = []
+    in_proc = False
+    for lineno, line in enumerate(source.splitlines(), 1):
+        if line.startswith("/"):
+            header = line.split("(")[0].strip()
+            in_proc = header == target_proc
+            continue
+        if in_proc and re.match(r"\s*CHECK_(EQ|VALUE|CALL)\(", line):
+            sites.append(f"{dme_path.name}:{lineno}")
+    return case_id, tuple(sites)
+
+
+def verify_guest_client_build(bin_dir, expected_build, dm_exe, dd_exe, ds_exe=None):
+    """Verify DM, DD, and Guest Dream Seeker binaries align with bin_dir and expected_build."""
+    if bin_dir is not None:
+        resolved_bin = Path(bin_dir).resolve()
+        exes = [("dm.exe", dm_exe), ("dd.exe", dd_exe)]
+        if ds_exe is not None:
+            exes.append(("dreamseeker.exe", ds_exe))
+        for label, exe_path in exes:
+            p = Path(exe_path).resolve()
+            if not p.is_file():
+                raise RuntimeError(f"Missing BYOND binary for {label}: {p}")
+            if p.parent != resolved_bin:
+                raise RuntimeError(
+                    f"BYOND binary {label} ({p}) is not in expected bin_dir ({resolved_bin})"
+                )
+        if expected_build:
+            detected = None
+            # Check bin_dir and up to 4 ancestor directories (covers <ver>/windows/byond/bin).
+            search_nodes = [resolved_bin]
+            cur = resolved_bin
+            for _ in range(4):
+                if cur.parent == cur:
+                    break
+                cur = cur.parent
+                search_nodes.append(cur)
+            for node in search_nodes:
+                m = re.search(r"(?:^|[^0-9])(\d+\.\d+)(?:$|[^0-9])", node.name)
+                if m:
+                    detected = m.group(1)
+                    break
+            if detected is None:
+                for node in search_nodes[:3]:
+                    ver_file = node / "version.txt"
+                    if ver_file.is_file():
+                        try:
+                            m = re.search(
+                                r"\b(\d+\.\d+)\b",
+                                ver_file.read_text(encoding="utf-8", errors="replace"),
+                            )
+                            if m:
+                                detected = m.group(1)
+                                break
+                        except OSError:
+                            pass
+            if detected is not None and detected != expected_build:
+                raise RuntimeError(
+                    f"Guest BYOND bin_dir build {detected} does not match expected --build {expected_build}"
+                )
+
+
+def build_byond_connect_url(port, url_query=None):
+    base = f"byond://127.0.0.1:{port}"
+    if url_query:
+        clean = str(url_query).strip().lstrip("?")
+        if clean:
+            return f"{base}?{clean}"
+    return base
+
+
+def _exe_basename_lower(token):
+    return re.split(r"[/\\]", token.strip())[-1].lower()
+
+
+def _is_dreamseeker_proc(entry):
+    """Return True only when /proc/<pid> is a verified dreamseeker.exe executable."""
+    try:
+        comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip().lower()
+    except OSError:
+        comm = ""
+    if comm in ("dreamseeker.exe", "dreamseeker"):
+        return True
+
+    try:
+        cmdline_bytes = (entry / "cmdline").read_bytes()
+    except OSError:
+        return False
+    argv = [
+        arg.decode("utf-8", errors="replace")
+        for arg in cmdline_bytes.split(b"\x00")
+        if arg
+    ]
+    if not argv:
+        return False
+    exe0 = _exe_basename_lower(argv[0])
+    if exe0 in ("dreamseeker.exe", "dreamseeker"):
+        return True
+    if exe0 in ("wine", "wine-preloader", "wine64", "wine64-preloader"):
+        for arg in argv[1:]:
+            if arg.startswith("-"):
+                continue
+            return _exe_basename_lower(arg) in ("dreamseeker.exe", "dreamseeker")
+    return False
+
+
+def _dreamseeker_process_pids(root_pid, prefix=None):
+    """Collect Linux PIDs of verified dreamseeker.exe processes (never dd.exe/wineserver)."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return {int(root_pid)} if root_pid is not None else set()
+
+    children = {}
+    prefix_resolved = str(Path(prefix).resolve()) if prefix is not None else None
+    prefix_raw = str(prefix) if prefix is not None else None
+    ds_candidates = set()
+    prefix_ds_matches = set()
+
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            rparen = stat.rfind(")")
+            if rparen != -1:
+                fields = stat[rparen + 2 :].split()
+                if len(fields) >= 2 and fields[1].isdigit():
+                    ppid = int(fields[1])
+                    children.setdefault(ppid, []).append(pid)
+        except OSError:
+            pass
+        if not _is_dreamseeker_proc(entry):
+            continue
+        ds_candidates.add(pid)
+        if prefix_raw:
+            try:
+                env_bytes = (entry / "environ").read_bytes()
+                for item in env_bytes.split(b"\x00"):
+                    if item.startswith(b"WINEPREFIX="):
+                        val = item[len(b"WINEPREFIX=") :].decode("utf-8", errors="replace")
+                        if val == prefix_raw or (prefix_resolved and val == prefix_resolved):
+                            prefix_ds_matches.add(pid)
+                        break
+            except OSError:
+                pass
+
+    tree_pids = set()
+    if root_pid is not None:
+        stack = [int(root_pid)]
+        while stack:
+            cur = stack.pop()
+            if cur in tree_pids:
+                continue
+            tree_pids.add(cur)
+            stack.extend(children.get(cur, ()))
+
+    # Keep only verified dreamseeker processes in root_pid's tree or sharing the prefix.
+    verified = (tree_pids & ds_candidates) | prefix_ds_matches
+    if not verified and root_pid is not None and int(root_pid) in ds_candidates:
+        verified.add(int(root_pid))
+    return verified
+
+
+def _x11_env(display, clear_xauthority=False):
+    env = dict(os.environ)
+    if display:
+        env["DISPLAY"] = display
+    if clear_xauthority:
+        env.pop("XAUTHORITY", None)
+    return env
+
+
+def _query_matching_x11_windows(env, exact_title, owner_pids=None, exclude_wids=None):
+    """Query visible X11 windows matching exact_title and verified owning PIDs.
+
+    Returns (matched_wids_list, error_string). Distinguishes xdotool / X11 lookup
+    errors (non-empty error_string, None wids) from confirmed empty-match absence ([], "").
+    """
+    xdotool = shutil.which("xdotool")
+    if not xdotool:
+        return None, "xdotool not found on PATH"
+    if not exact_title:
+        return None, "empty window title requested for X11 lookup"
+    exclude = set(exclude_wids or ())
+    pattern = f"^{re.escape(exact_title)}$"
+    try:
+        res = subprocess.run(
+            [xdotool, "search", "--onlyvisible", "--name", pattern],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"xdotool search failed: {exc}"
+
+    stderr_txt = (res.stderr or "").strip()
+    stdout_lines = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
+    if res.returncode == 1 and not stdout_lines and not stderr_txt:
+        return [], ""
+    if res.returncode != 0:
+        return None, f"xdotool search error (code {res.returncode}): {stderr_txt or 'no stderr'}"
+    if stderr_txt and not stdout_lines:
+        return None, f"xdotool search stderr error: {stderr_txt}"
+
+    matched = []
+    for wid in stdout_lines:
+        if not wid.isdigit():
+            return None, f"malformed xdotool search window ID: {wid!r}"
+        if wid in exclude:
+            continue
+        try:
+            name_res = subprocess.run(
+                [xdotool, "getwindowname", wid],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, f"xdotool getwindowname failed for {wid}: {exc}"
+        name_err = (name_res.stderr or "").strip()
+        if name_res.returncode != 0:
+            if "BadWindow" in name_err or "No such window" in name_err:
+                continue
+            return None, f"xdotool getwindowname error for {wid}: {name_err or name_res.returncode}"
+        if (name_res.stdout or "").strip() != exact_title:
+            continue
+        if owner_pids is not None:
+            if not owner_pids:
+                return (
+                    None,
+                    f"cannot verify owner PID for surviving window {wid} ('{exact_title}') without verified dreamseeker PIDs",
+                )
+            try:
+                pid_res = subprocess.run(
+                    [xdotool, "getwindowpid", wid],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=2,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return None, f"xdotool getwindowpid failed for {wid}: {exc}"
+            pid_err = (pid_res.stderr or "").strip()
+            if pid_res.returncode != 0:
+                if "BadWindow" in pid_err or "No such window" in pid_err:
+                    continue
+                return None, f"xdotool getwindowpid error for {wid}: {pid_err or pid_res.returncode}"
+            pid_txt = (pid_res.stdout or "").strip()
+            if not (pid_txt.isascii() and pid_txt.isdigit() and int(pid_txt) > 0):
+                return None, f"malformed xdotool getwindowpid output for {wid}: {pid_txt!r}"
+            if int(pid_txt) not in owner_pids:
+                continue
+        matched.append(wid)
+    return sorted(matched), ""
+
+
+def _find_matching_x11_windows(env, exact_title, owner_pids=None, exclude_wids=None):
+    """Wrapper returning matching X11 windows or raising RuntimeError on lookup failure."""
+    wids, err = _query_matching_x11_windows(
+        env, exact_title, owner_pids=owner_pids, exclude_wids=exclude_wids
+    )
+    if err:
+        raise RuntimeError(err)
+    return wids
+
+
+def _send_x11_key(env, wid, key_name, exact_title=None, owner_pids=None, exclude_wids=None):
+    """Focus an exact X11 window (bare-Xvfb safe windowfocus) and dispatch a key chord."""
+    xdotool = shutil.which("xdotool")
+    if not xdotool:
+        return False, "xdotool not found on PATH"
+    try:
+        focus_res = subprocess.run(
+            [xdotool, "windowfocus", str(wid)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        focus_err = (focus_res.stderr or "").strip()
+        if focus_res.returncode != 0 and "BadWindow" not in focus_err:
+            return False, f"xdotool windowfocus failed (code {focus_res.returncode}): {focus_err}"
+        time.sleep(0.12)
+        key_res = subprocess.run(
+            [xdotool, "key", "--window", str(wid), key_name],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"xdotool key dispatch failed: {exc}"
+
+    if key_res.returncode == 0:
+        return True, ""
+
+    # Under bare Xvfb, KeyPress (Return / Alt+F4) can destroy the target window before KeyRelease;
+    # accept delivery ONLY if a confirmed X11 lookup shows the exact target window closed.
+    if exact_title:
+        time.sleep(0.1)
+        still, q_err = _query_matching_x11_windows(
+            env, exact_title, owner_pids=owner_pids, exclude_wids=exclude_wids
+        )
+        if q_err:
+            return False, f"xdotool key failed and verification lookup errored: {q_err}"
+        if str(wid) not in still:
+            return True, ""
+    key_err = (key_res.stderr or "").strip()
+    return False, f"xdotool key {key_name} failed (code {key_res.returncode}): {key_err}"
+
+
+def _atomic_write_text(path, content):
+    path = Path(path)
+    tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp_path.write_text(content, encoding="utf-8")
+    tmp_path.replace(path)
+
+
+WINE_CRASH_DIAG_RE = re.compile(
+    r"(?:^|\b)(?:wine:\s+Unhandled\b|Unhandled\s+exception\b|[0-9a-fA-F]+:err:seh:|\berr:seh:|wine:\s+Assertion\s+failed\b)",
+    re.IGNORECASE,
+)
+
+
+def _detect_ds_crash_diagnostic(ds_log_path):
+    """Return the first Wine crash/SEH diagnostic line in ds_log_path, or ''."""
+    if ds_log_path is None:
+        return ""
+    path = Path(ds_log_path)
+    if not path.is_file():
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").splitlines():
+        if WINE_CRASH_DIAG_RE.search(line):
+            return line.strip()
+    return ""
+
+
+class IsolatedUserCloseSupervisor:
+    """Supervise intentional Dream Seeker closure (armed Alt+F4 or run-bound self-quit)."""
+
+    def __init__(
+        self,
+        unit_dir,
+        display,
+        clear_xauthority=False,
+        prefix=None,
+        close_trigger="alt_f4",
+        expected_title=None,
+        run_id=None,
+        quit_marker=ISOLATED_DEFAULT_SELF_QUIT_MARKER,
+        window_timeout=5.0,
+        close_timeout=8.0,
+        ds_log_path=None,
+    ):
+        self.unit_dir = Path(unit_dir)
+        self.env = _x11_env(display, clear_xauthority=clear_xauthority)
+        self.prefix = prefix
+        self.close_trigger = close_trigger
+        self.expected_title = expected_title
+        self.run_id = run_id
+        self.quit_marker = quit_marker or ISOLATED_DEFAULT_SELF_QUIT_MARKER
+        self.window_timeout = window_timeout
+        self.close_timeout = close_timeout
+        self.ds_log_path = Path(ds_log_path) if ds_log_path is not None else None
+        self.armed_title = expected_title
+        self.self_quit_armed = False
+        self.close_dispatched = False
+        self.closed_cleanly = False
+        self.error = ""
+
+    def _validate_ds_close_exit(self, ds_proc, context_label):
+        """Validate Dream Seeker exit after a confirmed close trigger.
+
+        Wine/BYOND 515.1637 can return a positive Win32 exit code (e.g. 16, 144, 240)
+        on clean Alt+F4 or .quit window close. Always reject signal kills (< 0) and
+        any Wine crash/SEH/unhandled-exception diagnostics in ds_log_path.
+        """
+        if ds_proc is None or ds_proc.returncode is None:
+            return ""
+        if ds_proc.returncode < 0:
+            return f"dreamseeker.exe terminated by signal {-ds_proc.returncode} {context_label}"
+        crash_line = _detect_ds_crash_diagnostic(self.ds_log_path)
+        if crash_line:
+            return (
+                f"dreamseeker.exe crashed (code {ds_proc.returncode}) {context_label}: "
+                f"{crash_line}"
+            )
+        return ""
+
+    def _owner_pids(self, ds_proc):
+        if ds_proc is None:
+            return None
+        return _dreamseeker_process_pids(getattr(ds_proc, "pid", None), prefix=self.prefix)
+
+    def _check_self_quit_marker(self):
+        if self.self_quit_armed:
+            return True, ""
+        marker_path = self.unit_dir / self.quit_marker
+        if not marker_path.is_file():
+            return False, ""
+        try:
+            raw = marker_path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return False, ""
+        if not raw:
+            return False, ""
+        parts = raw.split("|", 1)
+        marker_run_id = parts[0].strip()
+        if self.run_id and marker_run_id != self.run_id:
+            return (
+                False,
+                f"Stale or mismatched run_id in {self.quit_marker}: "
+                f"got {marker_run_id!r}, expected {self.run_id!r}",
+            )
+        if len(parts) == 2 and self.expected_title and parts[1].strip() != self.expected_title:
+            return (
+                False,
+                f"Wrong window title in {self.quit_marker}: "
+                f"got {parts[1].strip()!r}, expected {self.expected_title!r}",
+            )
+        self.self_quit_armed = True
+        return True, ""
+
+    def _verify_no_window_open(self, ds_proc, context_label):
+        if not self.armed_title:
+            return ""
+        # Check without restricting to dead PIDs (in case DS respawned a new PID in the prefix!).
+        owner_pids = self._owner_pids(ds_proc)
+        wids, q_err = _query_matching_x11_windows(
+            self.env, self.armed_title, owner_pids=owner_pids if owner_pids else None
+        )
+        if q_err:
+            return f"X11 lookup error verifying no reopened window ({context_label}): {q_err}"
+        if wids:
+            return f"Dream Seeker window '{self.armed_title}' {context_label}"
+        return ""
+
+    def poll(self, ds_proc):
+        if self.error:
+            return self.error
+        if self.close_trigger == "self_quit":
+            armed, marker_err = self._check_self_quit_marker()
+            if marker_err:
+                self.error = marker_err
+                return self.error
+            if ds_proc is not None and ds_proc.poll() is not None:
+                if not armed:
+                    armed, marker_err = self._check_self_quit_marker()
+                    if marker_err:
+                        self.error = marker_err
+                        return self.error
+                if not armed:
+                    self.error = (
+                        f"dreamseeker.exe exited prematurely (code {ds_proc.returncode}) "
+                        f"before run-bound self-quit marker ({self.quit_marker})"
+                    )
+                    return self.error
+                exit_err = self._validate_ds_close_exit(ds_proc, "during self-quit")
+                if exit_err:
+                    self.error = exit_err
+                    return self.error
+                self.closed_cleanly = True
+                reopen_err = self._verify_no_window_open(ds_proc, "remained open or reopened after self-quit")
+                if reopen_err:
+                    self.error = reopen_err
+                    return self.error
+            return ""
+
+        armed_path = self.unit_dir / "close-armed.txt"
+        if not self.close_dispatched:
+            if ds_proc is not None and ds_proc.poll() is not None:
+                self.error = (
+                    f"dreamseeker.exe exited prematurely (code {ds_proc.returncode}) "
+                    "before close-armed.txt"
+                )
+                return self.error
+            if not armed_path.is_file():
+                return ""
+            try:
+                title = armed_path.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                return ""
+            if not title:
+                return ""
+            if self.expected_title and title != self.expected_title:
+                self.error = (
+                    f"close-armed.txt window title {title!r} does not match expected {self.expected_title!r}"
+                )
+                return self.error
+            self.armed_title = title
+            owner_pids = self._owner_pids(ds_proc)
+            if not owner_pids:
+                self.error = f"No verified dreamseeker.exe process found for window '{title}'"
+                return self.error
+            deadline = time.monotonic() + self.window_timeout
+            wins = []
+            while time.monotonic() < deadline:
+                wins, q_err = _query_matching_x11_windows(self.env, title, owner_pids=owner_pids)
+                if q_err:
+                    self.error = f"X11 lookup error finding user-close target '{title}': {q_err}"
+                    return self.error
+                if len(wins) == 1:
+                    break
+                if len(wins) > 1:
+                    self.error = (
+                        f"Ambiguous user-close target: found {len(wins)} windows matching '{title}'"
+                    )
+                    return self.error
+                time.sleep(0.05)
+            if len(wins) != 1:
+                self.error = f"Could not find unique Dream Seeker window '{title}' for Alt+F4 close"
+                return self.error
+            sent_ok, send_err = _send_x11_key(
+                self.env,
+                wins[0],
+                "Alt+F4",
+                exact_title=title,
+                owner_pids=owner_pids,
+            )
+            if not sent_ok:
+                self.error = f"Failed to send Alt+F4 to window '{title}': {send_err}"
+                return self.error
+            self.close_dispatched = True
+            exit_deadline = time.monotonic() + self.close_timeout
+            while ds_proc is not None and ds_proc.poll() is None and time.monotonic() < exit_deadline:
+                time.sleep(0.05)
+            if ds_proc is not None and ds_proc.poll() is None:
+                self.error = f"dreamseeker.exe did not exit cleanly after Alt+F4 on '{title}'"
+                return self.error
+            exit_err = self._validate_ds_close_exit(ds_proc, "after Alt+F4")
+            if exit_err:
+                self.error = exit_err
+                return self.error
+            self.closed_cleanly = True
+            return ""
+
+        reopen_err = self._verify_no_window_open(ds_proc, "reopened after intentional close")
+        if reopen_err:
+            self.error = reopen_err
+            return self.error
+        return ""
+
+    def verify_post_dd(self, ds_proc):
+        if self.error:
+            return self.error
+        if self.close_trigger == "alt_f4":
+            if not self.close_dispatched:
+                self.error = "user_close unit completed without arming close-armed.txt"
+                return self.error
+            if not self.closed_cleanly:
+                self.error = "user_close unit did not witness clean Dream Seeker closure"
+                return self.error
+            exit_err = self._validate_ds_close_exit(ds_proc, "after Alt+F4")
+            if exit_err:
+                self.error = exit_err
+                return self.error
+        else:
+            armed, marker_err = self._check_self_quit_marker()
+            if marker_err:
+                self.error = marker_err
+                return self.error
+            if not armed:
+                self.error = (
+                    f"self_quit unit completed without run-bound self-quit marker ({self.quit_marker})"
+                )
+                return self.error
+            if ds_proc is not None and ds_proc.poll() is None:
+                try:
+                    ds_proc.wait(timeout=self.close_timeout)
+                except subprocess.TimeoutExpired:
+                    self.error = "dreamseeker.exe did not exit cleanly after self-quit"
+                    return self.error
+            exit_err = self._validate_ds_close_exit(ds_proc, "during self-quit")
+            if exit_err:
+                self.error = exit_err
+                return self.error
+            self.closed_cleanly = True
+        reopen_err = self._verify_no_window_open(ds_proc, "remained open or reopened at teardown")
+        if reopen_err:
+            self.error = reopen_err
+            return self.error
+        return ""
+
+
+class IsolatedPromptSupervisor:
+    """Supervise manifest-declared BYOND input() dialogs in strict declared order."""
+
+    def __init__(
+        self,
+        unit_dir,
+        run_id,
+        prompt_actions,
+        display,
+        clear_xauthority=False,
+        prefix=None,
+        witness_timeout=1.5,
+        action_timeout=5.0,
+        dismiss_timeout=3.0,
+    ):
+        self.unit_dir = Path(unit_dir)
+        self.run_id = run_id
+        self.actions = list(prompt_actions)
+        self.specs_by_file = {spec["file"]: spec for spec in self.actions}
+        self.next_index = 0
+        self.env = _x11_env(display, clear_xauthority=clear_xauthority)
+        self.prefix = prefix
+        self.witness_timeout = witness_timeout
+        self.action_timeout = action_timeout
+        self.dismiss_timeout = dismiss_timeout
+        self.handled_files = set()
+        self.witnessed_wids = set()
+        self.error = ""
+
+    def _owner_pids(self, ds_proc):
+        if ds_proc is None:
+            return None
+        return _dreamseeker_process_pids(getattr(ds_proc, "pid", None), prefix=self.prefix)
+
+    def _check_unexpected_or_out_of_order_markers(self):
+        for pat in ("prompt-action.txt", "prompt-action-*.txt", "pre-prompt-armed.txt"):
+            for path in sorted(self.unit_dir.glob(pat)):
+                if path.is_file() and path.name not in self.specs_by_file:
+                    return f"Unexpected undeclared prompt marker file: {path.name}"
+        if self.next_index < len(self.actions):
+            expected_file = self.actions[self.next_index]["file"]
+            for later in self.actions[self.next_index + 1 :]:
+                if (self.unit_dir / later["file"]).is_file():
+                    return (
+                        f"Out-of-order prompt marker: '{later['file']}' appeared before "
+                        f"required '{expected_file}'"
+                    )
+        return ""
+
+    def _handle_witness(self, spec, marker_text, ds_proc):
+        parts = marker_text.split("|", 1)
+        if len(parts) != 2:
+            return f"Malformed witness marker in {spec['file']}: {marker_text!r}"
+        marker_run_id, marker_title = parts[0].strip(), parts[1].strip()
+        if marker_run_id != self.run_id:
+            return (
+                f"Stale or mismatched run_id in {spec['file']}: "
+                f"got {marker_run_id!r}, expected {self.run_id!r}"
+            )
+        if marker_title != spec["title"]:
+            return (
+                f"Wrong dialog title in {spec['file']}: "
+                f"got {marker_title!r}, expected {spec['title']!r}"
+            )
+        owner_pids = self._owner_pids(ds_proc)
+        if not owner_pids:
+            return f"No verified dreamseeker.exe process found for witness dialog '{marker_title}'"
+        deadline = time.monotonic() + self.witness_timeout
+        wins = []
+        while time.monotonic() < deadline:
+            wins, q_err = _query_matching_x11_windows(self.env, marker_title, owner_pids=owner_pids)
+            if q_err:
+                return f"X11 lookup error witnessing dialog '{marker_title}': {q_err}"
+            if len(wins) > 1:
+                return f"Ambiguous prompt dialog: found {len(wins)} windows matching '{marker_title}'"
+            if len(wins) == 1:
+                break
+            time.sleep(0.05)
+        resp_path = self.unit_dir / spec["response_file"]
+        if len(wins) == 1:
+            self.witnessed_wids.add(wins[0])
+            _atomic_write_text(resp_path, f"ok|{self.run_id}\n")
+        else:
+            _atomic_write_text(resp_path, f"missing|{self.run_id}\n")
+        return ""
+
+    def _handle_key(self, spec, marker_text, ds_proc):
+        parts = marker_text.split("|", 1)
+        if len(parts) != 2:
+            return f"Malformed prompt marker in {spec['file']}: {marker_text!r}"
+        verb, marker_title = parts[0].strip().lower(), parts[1].strip()
+        if verb != spec["key"].lower():
+            return (
+                f"Unexpected prompt key in {spec['file']}: "
+                f"got {verb!r}, expected {spec['key']!r}"
+            )
+        if marker_title != spec["title"]:
+            return (
+                f"Wrong dialog title in {spec['file']}: "
+                f"got {marker_title!r}, expected {spec['title']!r}"
+            )
+        owner_pids = self._owner_pids(ds_proc)
+        if not owner_pids:
+            return f"No verified dreamseeker.exe process found for prompt dialog '{marker_title}'"
+        deadline = time.monotonic() + self.action_timeout
+        wins = []
+        while time.monotonic() < deadline:
+            wins, q_err = _query_matching_x11_windows(
+                self.env,
+                marker_title,
+                owner_pids=owner_pids,
+                exclude_wids=self.witnessed_wids,
+            )
+            if q_err:
+                return f"X11 lookup error finding prompt dialog '{marker_title}': {q_err}"
+            if len(wins) > 1:
+                return f"Ambiguous prompt dialog: found {len(wins)} windows matching '{marker_title}'"
+            if len(wins) == 1:
+                break
+            time.sleep(0.05)
+        if len(wins) != 1:
+            return f"Prompt dialog '{marker_title}' did not appear for owning Dream Seeker process"
+        wid = wins[0]
+        sent_ok, send_err = _send_x11_key(
+            self.env,
+            wid,
+            spec["key"],
+            exact_title=marker_title,
+            owner_pids=owner_pids,
+            exclude_wids=self.witnessed_wids,
+        )
+        if not sent_ok:
+            return f"Failed to send {spec['key']} to prompt dialog '{marker_title}': {send_err}"
+        dismiss_deadline = time.monotonic() + self.dismiss_timeout
+        while time.monotonic() < dismiss_deadline:
+            still, q_err = _query_matching_x11_windows(
+                self.env,
+                marker_title,
+                owner_pids=owner_pids,
+                exclude_wids=self.witnessed_wids,
+            )
+            if q_err:
+                return f"X11 lookup error verifying dismissal of '{marker_title}': {q_err}"
+            if wid not in still:
+                return ""
+            time.sleep(0.05)
+        return f"Prompt dialog '{marker_title}' did not close after sending {spec['key']}"
+
+    def poll(self, ds_proc):
+        if self.error:
+            return self.error
+        marker_err = self._check_unexpected_or_out_of_order_markers()
+        if marker_err:
+            self.error = marker_err
+            return self.error
+        while self.next_index < len(self.actions):
+            spec = self.actions[self.next_index]
+            fname = spec["file"]
+            path = self.unit_dir / fname
+            if not path.is_file():
+                break
+            try:
+                raw = path.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                break
+            if not raw:
+                break
+            if spec["action"] == "witness":
+                err = self._handle_witness(spec, raw, ds_proc)
+            else:
+                err = self._handle_key(spec, raw, ds_proc)
+            if err:
+                self.error = err
+                return self.error
+            self.handled_files.add(fname)
+            self.next_index += 1
+            # Re-check order invariant before processing next action.
+            marker_err = self._check_unexpected_or_out_of_order_markers()
+            if marker_err:
+                self.error = marker_err
+                return self.error
+        return ""
+
+    def verify_complete(self):
+        if self.error:
+            return self.error
+        if self.next_index < len(self.actions):
+            missing = [a["file"] for a in self.actions[self.next_index :]]
+            self.error = f"Missing required prompt action(s) before completion: {', '.join(missing)}"
+            return self.error
+        return ""
+
+
+ISOLATED_RESULT_DONE_RE = re.compile(r"(?:^|\n)RESULT (?:PASS|FAIL|ERROR|NEUTRAL)\nDONE\n")
+
+
+def _isolated_world_finished(
+    dd_log_path,
+    dd_stdout_path,
+    quit_requested_path=None,
+    extra_log_paths=(),
+):
+    """Return True only after quit_requested_path exists or DD wrote RESULT <verdict> + DONE."""
+    if quit_requested_path is not None and Path(quit_requested_path).is_file():
+        return True
+    for candidate in (dd_log_path, dd_stdout_path, *extra_log_paths):
+        if candidate is None:
+            continue
+        path = Path(candidate)
+        if not path.is_file():
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        if not raw:
+            continue
+        norm = raw.replace("\r\n", "\n").replace("\r", "\n")
+        if ISOLATED_RESULT_DONE_RE.search(norm):
+            return True
+    return False
+
+
+def collect_role_daemon_output(role_log_path, role_stdout_path):
+    """Collect a single two_windows role transcript without touching shared logs."""
+    candidates = []
+    for path in (role_log_path, role_stdout_path):
+        if path is not None and Path(path).is_file():
+            text = normalize_output(Path(path).read_text(encoding="utf-8", errors="replace"))
+            if text.strip():
+                candidates.append(text)
+    for text in candidates:
+        if HEADER_RE.search(text) and "DONE\n" in text:
+            return text
+    for text in candidates:
+        if HEADER_RE.search(text):
+            return text
+    return candidates[0] if candidates else ""
+
+
+def archive_raw_role_transcripts(role_outputs, stem, dest_dir):
+    """Archive raw per-role transcripts using .raw.txt so ordinary *.log globs exclude them."""
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    written = {}
+    for role in sorted(role_outputs):
+        out_path = dest_dir / f"{stem}-role-{role}.raw.txt"
+        out_path.write_text(role_outputs[role], encoding="utf-8")
+        written[role] = out_path
+    return written
+
+
+def _parse_validated_single_case_transcript(trimmed):
+    """Extract structured sections from a transcript already validated by evaluate_output()."""
+    lines = trimmed.splitlines()
+    header = lines[0]
+    verdict = RESULT_RE.fullmatch(lines[-2]).group(1)
+    body = lines[1:-2]
+    sum_idx = None
+    sum_match = None
+    for idx, line in enumerate(body):
+        m = FULL_SUMMARY_RE.fullmatch(line)
+        if m:
+            sum_idx = idx
+            sum_match = m
+            break
+    checks_match = None
+    if sum_idx is not None and sum_idx + 1 < len(body):
+        checks_match = CHECKS_SUMMARY_RE.fullmatch(body[sum_idx + 1])
+
+    check_rows = []
+    case_rows = []
+    detail_lines = []
+    for line in body[:sum_idx] if sum_idx is not None else body:
+        if line.startswith("CHECK "):
+            check_rows.append(line)
+        elif line.startswith("  "):
+            detail_lines.append(line)
+        else:
+            sm = STATUS_ROW_RE.fullmatch(line)
+            if sm:
+                case_rows.append((sm.group(1), sm.group(2), sm.group(3) or ""))
+
+    counts = (
+        dict(
+            zip(
+                ("PASS", "FAIL", "ERROR", "XFAIL", "XPASS", "SKIP", "UNSUPPORTED", "UNAVAILABLE"),
+                map(int, sum_match.groups()),
+            )
+        )
+        if sum_match
+        else {}
+    )
+    check_totals = tuple(map(int, checks_match.groups())) if checks_match else None
+    return {
+        "header": header,
+        "verdict": verdict,
+        "check_rows": check_rows,
+        "case_rows": case_rows,
+        "detail_lines": detail_lines,
+        "counts": counts,
+        "check_totals": check_totals,
+    }
+
+
+def _normalize_check_site(site):
+    """Normalize a CHECK site path to bare filename:line for owned-site matching."""
+    if ":" not in site:
+        return site
+    path_part, line_part = site.rsplit(":", 1)
+    return f"{Path(path_part).name}:{line_part}"
+
+
+def aggregate_two_windows_transcripts(
+    role_outputs,
+    roles,
+    expected_build,
+    verbose=False,
+    trace=False,
+    expected_checks_per_role=None,
+    expected_case_id=None,
+    expected_owned_sites=None,
+):
+    """Validate every role transcript individually (always requiring verbose+trace) and aggregate.
+
+    Raw per-role transcripts may contain BYOND login preambles; evaluate_output() trims
+    preambles during validation without mutating the archived raw texts. The emitted logical
+    aggregate honors the caller's requested verbose/trace flags.
+    """
+    missing = [r for r in roles if r not in role_outputs or not str(role_outputs[r]).strip()]
+    if missing:
+        return 2, None, f"missing two_windows role transcript(s): {', '.join(missing)}"
+
+    unexpected_roles = sorted(set(role_outputs.keys()) - set(roles))
+    if unexpected_roles:
+        return 2, None, f"unexpected two_windows role(s): {', '.join(unexpected_roles)}"
+
+    expected_site_norm = (
+        [_normalize_check_site(s) for s in expected_owned_sites]
+        if expected_owned_sites
+        else None
+    )
+    if expected_site_norm is not None and len(set(expected_site_norm)) != len(expected_site_norm):
+        return 2, None, "duplicate entries in expected_owned_sites configuration"
+
+    parsed_roles = []
+    headers = set()
+    case_ids = set()
+    for role in roles:
+        # Always require full verbose + trace per role before accepting the aggregate.
+        code, trimmed, err = evaluate_output(
+            role_outputs[role],
+            expected_build,
+            list_only=False,
+            verbose=True,
+            trace=True,
+        )
+        if err or trimmed is None:
+            return 2, None, f"role {role} transcript invalid: {err or 'empty transcript'}"
+        parsed = _parse_validated_single_case_transcript(trimmed)
+        parsed["role"] = role
+        parsed["exit_code"] = code
+        headers.add(parsed["header"])
+        if len(headers) != 1:
+            return 2, None, f"two_windows role {role} header does not match peer roles"
+        if len(parsed["case_rows"]) != 1:
+            return (
+                2,
+                None,
+                f"role {role} must emit exactly 1 case row (got {len(parsed['case_rows'])})",
+            )
+        role_case_id = parsed["case_rows"][0][1]
+        if expected_case_id and role_case_id != expected_case_id:
+            return (
+                2,
+                None,
+                f"role {role} emitted case {role_case_id!r} (expected {expected_case_id!r})",
+            )
+        case_ids.add(role_case_id)
+
+        if parsed["check_totals"] is None:
+            return 2, None, f"role {role} missing check totals line"
+
+        # Validate per-role CHECK rows: exact case ownership and one occurrence per owned site.
+        role_sites = []
+        for crow in parsed["check_rows"]:
+            cm = CHECK_ROW_RE.fullmatch(crow)
+            if not cm:
+                return 2, None, f"role {role} malformed CHECK row: {crow}"
+            cid, site, _cstate = cm.groups()
+            if cid != role_case_id:
+                return 2, None, f"role {role} CHECK row case {cid!r} does not match {role_case_id!r}"
+            role_sites.append(_normalize_check_site(site))
+
+        if len(set(role_sites)) != len(role_sites):
+            seen = set()
+            dups = sorted({s for s in role_sites if s in seen or seen.add(s)})
+            return (
+                2,
+                None,
+                f"role {role} emitted duplicate assertion site(s): {', '.join(dups)}",
+            )
+
+        if expected_site_norm is not None:
+            expected_set = set(expected_site_norm)
+            actual_set = set(role_sites)
+            if actual_set != expected_set:
+                missing_sites = sorted(expected_set - actual_set)
+                extra_sites = sorted(actual_set - expected_set)
+                parts = []
+                if missing_sites:
+                    parts.append(f"missing {missing_sites}")
+                if extra_sites:
+                    parts.append(f"unexpected {extra_sites}")
+                return 2, None, f"role {role} assertion sites mismatch: {'; '.join(parts)}"
+
+        if expected_checks_per_role is not None:
+            if parsed["check_totals"][0] != expected_checks_per_role:
+                return (
+                    2,
+                    None,
+                    f"role {role} reported {parsed['check_totals'][0]} checks "
+                    f"(expected {expected_checks_per_role})",
+                )
+            if len(parsed["check_rows"]) != expected_checks_per_role:
+                return (
+                    2,
+                    None,
+                    f"role {role} emitted {len(parsed['check_rows'])} CHECK rows "
+                    f"(expected {expected_checks_per_role})",
+                )
+        parsed_roles.append(parsed)
+
+    if len(case_ids) != 1:
+        return 2, None, f"two_windows roles disagreed on case ID: {sorted(case_ids)}"
+
+    shared_header = next(iter(headers))
+    case_id = next(iter(case_ids))
+
+    # Determine logical combined status across roles (worst status wins).
+    status_priority = (
+        "ERROR",
+        "FAIL",
+        "XPASS",
+        "SKIP",
+        "UNSUPPORTED",
+        "UNAVAILABLE",
+        "XFAIL",
+        "PASS",
+    )
+    role_statuses = [p["case_rows"][0][0] for p in parsed_roles]
+    combined_status = next(st for st in status_priority if st in role_statuses)
+    if combined_status == "ERROR":
+        combined_verdict = "ERROR"
+    elif combined_status == "FAIL":
+        combined_verdict = "FAIL"
+    elif combined_status in ("XPASS", "SKIP", "UNSUPPORTED", "UNAVAILABLE"):
+        combined_verdict = "NEUTRAL"
+    else:
+        combined_verdict = "PASS"
+
+    combined_lines = [shared_header]
+    if trace:
+        for p in parsed_roles:
+            combined_lines.extend(p["check_rows"])
+
+    all_details = []
+    for p in parsed_roles:
+        all_details.extend(p["detail_lines"])
+
+    # Honor caller's requested verbosity in the emitted logical transcript.
+    emit_totals = bool(verbose or trace)
+    if emit_totals or combined_status not in ("PASS", "XFAIL"):
+        notes = []
+        for p in parsed_roles:
+            if p["case_rows"] and p["case_rows"][0][2]:
+                notes.append(f"role {p['role']}: {p['case_rows'][0][2]}")
+        if notes:
+            combined_lines.append(f"{combined_status} {case_id}  {'; '.join(notes)}")
+        else:
+            combined_lines.append(f"{combined_status} {case_id}")
+        combined_lines.extend(all_details)
+
+    summary_counts = {st: 0 for st in status_priority}
+    summary_counts[combined_status] = 1
+    combined_lines.append(
+        f"{summary_counts['PASS']} passed  {summary_counts['FAIL']} failed  "
+        f"{summary_counts['ERROR']} errors  {summary_counts['XFAIL']} known  "
+        f"{summary_counts['XPASS']} unexpected passes  {summary_counts['SKIP']} skipped  "
+        f"{summary_counts['UNSUPPORTED']} unsupported  {summary_counts['UNAVAILABLE']} unavailable"
+    )
+    if emit_totals:
+        total_checks = sum(p["check_totals"][0] for p in parsed_roles)
+        total_mismatches = sum(p["check_totals"][1] for p in parsed_roles)
+        total_exceptions = sum(p["check_totals"][2] for p in parsed_roles)
+        combined_lines.append(
+            f"{total_checks} checks  {total_mismatches} mismatches  {total_exceptions} exceptions"
+        )
+    combined_lines.append(f"RESULT {combined_verdict}")
+    combined_lines.append("DONE")
+    combined_text = "\n".join(combined_lines) + "\n"
+
+    final_code, validated, val_err = evaluate_output(
+        combined_text,
+        expected_build,
+        list_only=False,
+        verbose=verbose,
+        trace=trace,
+    )
+    if val_err or validated is None:
+        return 2, None, f"aggregated two_windows transcript invalid: {val_err}"
+    return final_code, validated, ""
+
+
+def run_two_windows_isolated(
+    stem,
+    dmb_name,
+    unit_dir,
+    roles,
+    omitted_roles,
+    run_id,
+    wine_path,
+    dd_exe,
+    ds_exe,
+    wine_env,
+    display,
+    base_params,
+    client_timeout,
+    expected_build,
+    tmp_path,
+    x11_capture_png,
+    startup_timeout,
+    run_timeout,
+    clear_xauthority=False,
+    use_alsa_null=False,
+):
+    """Run concurrent two_windows isolated worlds sharing unit_dir and Wine prefix."""
+    omitted = set(omitted_roles or ())
+    active_roles = [r for r in roles if r not in omitted]
+    dd_procs = {}
+    ds_procs = {}
+    role_ports = {}
+    role_log_paths = {}
+    role_stdout_paths = {}
+    role_ds_log_paths = {}
+    ds_out_files = {}
+    open_files = []
+    failure_reason = ""
+    role_outputs = {}
+
+    # Allocate distinct ephemeral ports for each active role.
+    used_ports = set()
+    for role in active_roles:
+        port = allocate_ephemeral_port()
+        while port in used_ports:
+            port = allocate_ephemeral_port()
+        used_ports.add(port)
+        role_ports[role] = port
+
+    try:
+        for role in active_roles:
+            ready_path = unit_dir / f"client-ready-{role}.txt"
+            if ready_path.exists():
+                ready_path.unlink()
+            role_log = unit_dir / f"{stem}-role-{role}.log"
+            if role_log.exists():
+                role_log.unlink()
+            role_stdout = tmp_path / f"dd-role-{role}.stdout.log"
+            role_ds_log = tmp_path / f"dreamseeker-role-{role}.log"
+            role_log_paths[role] = role_log
+            role_stdout_paths[role] = role_stdout
+            role_ds_log_paths[role] = role_ds_log
+
+            # Always collect verbose traces internally for every two_windows role.
+            role_extra = {
+                "role": role,
+                "run_id": run_id,
+                "verbose": "1",
+                "trace": "1",
+            }
+            if use_alsa_null:
+                role_extra["alsa_null"] = "1"
+            role_params = build_params_string(
+                base_params,
+                client_timeout,
+                expected_build,
+                list_only=False,
+                extra_params=role_extra,
+            )
+            dd_cmd = [
+                wine_path,
+                dd_exe,
+                dmb_name,
+                str(role_ports[role]),
+                "-close",
+                "-invisible",
+                "-quiet",
+                "-safe",
+                "-ip",
+                "127.0.0.1",
+                "-log",
+                role_log.name,
+                "-params",
+                role_params,
+            ]
+            dd_out = open(role_stdout, "wb")
+            ds_out = open(role_ds_log, "wb")
+            ds_out_files[role] = ds_out
+            open_files.extend([dd_out, ds_out])
+            dd_procs[role] = subprocess.Popen(
+                dd_cmd,
+                cwd=unit_dir,
+                env=wine_env,
+                stdout=dd_out,
+                stderr=subprocess.STDOUT,
+            )
+
+        # Wait for every active role to publish its exact requested port before attaching.
+        startup_deadline = time.monotonic() + startup_timeout
+        ready_ports = {}
+        while time.monotonic() < startup_deadline and len(ready_ports) < len(active_roles):
+            for role in active_roles:
+                if role in ready_ports:
+                    continue
+                rport = read_ready_port(unit_dir / f"client-ready-{role}.txt")
+                if rport is not None:
+                    if rport != role_ports[role]:
+                        failure_reason = (
+                            f"role {role} client-ready-{role}.txt port {rport} "
+                            f"does not match requested {role_ports[role]}"
+                        )
+                        return {}, failure_reason, False
+                    ready_ports[role] = rport
+                elif dd_procs[role].poll() is not None:
+                    diag = collect_role_daemon_output(role_log_paths[role], role_stdout_paths[role])
+                    if PORT_COLLISION_RE.search(diag):
+                        return {}, f"role {role} port bind collision", True
+                    failure_reason = (
+                        f"role {role} dd.exe exited early during startup (code {dd_procs[role].returncode})"
+                    )
+                    return {}, failure_reason, False
+            time.sleep(0.05)
+
+        if len(ready_ports) < len(active_roles):
+            missing_ready = [r for r in active_roles if r not in ready_ports]
+            failure_reason = (
+                f"two_windows dd.exe did not write client-ready marker for role(s) "
+                f"{', '.join(missing_ready)} within {startup_timeout}s"
+            )
+            return {}, failure_reason, False
+
+        # Launch concurrent Dream Seeker windows sharing the disposable Wine prefix.
+        for role in active_roles:
+            ds_cmd = [wine_path, ds_exe, build_byond_connect_url(ready_ports[role])]
+            ds_procs[role] = subprocess.Popen(
+                ds_cmd,
+                cwd=unit_dir,
+                env=wine_env,
+                stdout=ds_out_files[role],
+                stderr=subprocess.STDOUT,
+            )
+
+        run_deadline = time.monotonic() + run_timeout
+        while time.monotonic() < run_deadline:
+            if all(p.poll() is not None for p in dd_procs.values()):
+                break
+            for role, dsp in ds_procs.items():
+                if dsp.poll() is not None and dsp.returncode < 0:
+                    failure_reason = (
+                        f"role {role} dreamseeker.exe terminated by signal {-dsp.returncode}"
+                    )
+                    break
+            if failure_reason:
+                break
+            time.sleep(0.1)
+
+        if any(p.poll() is None for p in dd_procs.values()):
+            if not failure_reason:
+                still = [r for r, p in dd_procs.items() if p.poll() is None]
+                failure_reason = (
+                    f"two_windows timed out after {run_timeout}s (running roles: {', '.join(still)})"
+                )
+            capture_x11_window(
+                display,
+                x11_capture_png,
+                clear_xauthority=clear_xauthority,
+            )
+            for p in list(ds_procs.values()) + list(dd_procs.values()):
+                terminate_process(p)
+        else:
+            # Verify clean closure of every Dream Seeker process after DD completes.
+            for role, dsp in ds_procs.items():
+                if dsp.poll() is None:
+                    try:
+                        dsp.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        capture_x11_window(
+                            display,
+                            x11_capture_png,
+                            clear_xauthority=clear_xauthority,
+                        )
+                        terminate_process(dsp)
+                        if not failure_reason:
+                            failure_reason = (
+                                f"role {role} dreamseeker.exe required forced teardown after shutdown"
+                            )
+            if not failure_reason:
+                for role, ddp in dd_procs.items():
+                    if ddp.returncode != 0:
+                        failure_reason = f"role {role} dd.exe exited with code {ddp.returncode}"
+                        break
+            if not failure_reason:
+                for fh in open_files:
+                    try:
+                        fh.flush()
+                    except OSError:
+                        pass
+                for role, dsp in ds_procs.items():
+                    if dsp.returncode is None:
+                        continue
+                    if dsp.returncode < 0:
+                        failure_reason = (
+                            f"role {role} dreamseeker.exe terminated by signal {-dsp.returncode}"
+                        )
+                        break
+                    role_crash = _detect_ds_crash_diagnostic(role_ds_log_paths[role])
+                    if role_crash:
+                        failure_reason = (
+                            f"role {role} dreamseeker.exe crashed (code {dsp.returncode}): "
+                            f"{role_crash}"
+                        )
+                        break
+                    if dsp.returncode == 0:
+                        continue
+                    if not _isolated_world_finished(
+                        role_log_paths[role],
+                        role_stdout_paths[role],
+                    ):
+                        failure_reason = (
+                            f"role {role} dreamseeker.exe exited abnormally (code {dsp.returncode})"
+                        )
+                        break
+
+        for fh in open_files:
+            try:
+                fh.flush()
+            except OSError:
+                pass
+        for role in active_roles:
+            role_outputs[role] = collect_role_daemon_output(
+                role_log_paths[role], role_stdout_paths[role]
+            )
+        return role_outputs, failure_reason, False
+    finally:
+        for p in list(ds_procs.values()) + list(dd_procs.values()):
+            terminate_process(p)
+        for fh in open_files:
+            try:
+                fh.close()
+            except OSError:
+                pass
+
+
 def run_dd_and_client(
     suite,
     suite_dir,
@@ -2362,6 +4105,10 @@ def run_dd_and_client(
     interactive=False,
     title_hint=None,
     outcomes_syncer=None,
+    url_query=None,
+    isolated_unit=None,
+    user_close_supervisor=None,
+    prompt_supervisor=None,
 ):
     """Run one DD + Dream Seeker attempt. Returns (failure_reason, port_collision)."""
     dd_proc = None
@@ -2449,7 +4196,7 @@ def run_dd_and_client(
                 terminate_process(dd_proc)
                 return failure_reason, False
 
-            ds_cmd = [wine_path, ds_exe, f"byond://127.0.0.1:{ready_port}"]
+            ds_cmd = [wine_path, ds_exe, build_byond_connect_url(ready_port, url_query=url_query)]
             ds_proc = subprocess.Popen(
                 ds_cmd,
                 cwd=suite_dir,
@@ -2457,13 +4204,26 @@ def run_dd_and_client(
                 stdout=ds_out,
                 stderr=subprocess.STDOUT,
             )
+            dd_log_path = suite_dir / f"{suite}.log"
+            extra_dd_logs = (suite_dir / "naptime.log", suite_dir.parent / "naptime.log")
             run_deadline = time.monotonic() + run_timeout
             ds_exited_at = None
             ds_exited_before_quit = None
+            ds_exited_after_done = False
             ds_grace = 10.0 if interactive else 5.0
             while time.monotonic() < run_deadline:
                 if outcomes_syncer is not None:
                     outcomes_syncer.flush(final=False)
+                if user_close_supervisor is not None:
+                    uc_err = user_close_supervisor.poll(ds_proc)
+                    if uc_err:
+                        failure_reason = uc_err
+                        break
+                if prompt_supervisor is not None:
+                    pr_err = prompt_supervisor.poll(ds_proc)
+                    if pr_err:
+                        failure_reason = pr_err
+                        break
                 if (
                     x11_failure_png is not None
                     and failure_skin_path.is_file()
@@ -2494,16 +4254,53 @@ def run_dd_and_client(
                 if dd_proc.poll() is not None:
                     break
                 if ds_proc.poll() is not None:
-                    if ds_exited_at is None:
-                        ds_exited_at = time.monotonic()
-                        if (not interactive) and (not quit_requested_path.is_file()):
-                            ds_exited_before_quit = ds_proc.returncode
-                    elif time.monotonic() - ds_exited_at >= ds_grace:
-                        failure_reason = (
-                            f"dreamseeker.exe exited early (code {ds_proc.returncode}) "
-                            "before dd.exe completed"
-                        )
-                        break
+                    if isolated_unit is not None:
+                        if user_close_supervisor is None:
+                            if ds_proc.returncode < 0:
+                                failure_reason = (
+                                    f"dreamseeker.exe terminated by signal {-ds_proc.returncode}"
+                                )
+                                break
+                            ds_crash_line = _detect_ds_crash_diagnostic(ds_log_path)
+                            if ds_crash_line:
+                                failure_reason = (
+                                    f"dreamseeker.exe crashed (code {ds_proc.returncode}): "
+                                    f"{ds_crash_line}"
+                                )
+                                break
+                            world_finished = ds_exited_after_done or _isolated_world_finished(
+                                dd_log_path,
+                                dd_stdout_path,
+                                quit_requested_path,
+                                extra_log_paths=extra_dd_logs,
+                            )
+                            if world_finished:
+                                ds_exited_after_done = True
+                            elif ds_proc.returncode != 0:
+                                failure_reason = (
+                                    f"dreamseeker.exe exited abnormally (code {ds_proc.returncode}) "
+                                    "before dd.exe completed"
+                                )
+                                break
+                            if ds_exited_at is None:
+                                ds_exited_at = time.monotonic()
+                            elif time.monotonic() - ds_exited_at >= ds_grace:
+                                failure_reason = (
+                                    f"dreamseeker.exe exited early (code {ds_proc.returncode}) "
+                                    "before dd.exe completed"
+                                )
+                                break
+                    else:
+                        if ds_exited_at is None:
+                            ds_exited_at = time.monotonic()
+                            if (not interactive) and (not quit_requested_path.is_file()):
+                                ds_exited_before_quit = ds_proc.returncode
+                        elif time.monotonic() - ds_exited_at >= ds_grace:
+                            failure_reason = (
+                                f"dreamseeker.exe exited early (code {ds_proc.returncode}) "
+                                "before dd.exe completed"
+                            )
+                            break
                 time.sleep(0.1)
 
             if dd_proc.poll() is None:
@@ -2519,21 +4316,51 @@ def run_dd_and_client(
                 terminate_process(ds_proc)
                 terminate_process(dd_proc)
             else:
+                if user_close_supervisor is not None and not failure_reason:
+                    uc_post = user_close_supervisor.verify_post_dd(ds_proc)
+                    if uc_post:
+                        failure_reason = uc_post
+                if prompt_supervisor is not None and not failure_reason:
+                    pr_post = prompt_supervisor.verify_complete()
+                    if pr_post:
+                        failure_reason = pr_post
+                launcher_cleaned_ds = False
                 if ds_proc is not None and ds_proc.poll() is None:
-                    try:
-                        ds_proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        capture_x11_window(
-                            display,
-                            x11_capture_png,
-                            clear_xauthority=clear_xauthority,
-                            title_hint=title_hint,
-                            allow_generic_fallback=not interactive,
-                        )
-                        terminate_process(ds_proc)
-                        failure_reason = (
-                            "dreamseeker.exe required forced teardown after shutdown"
-                        )
+                    allow_disconnect_cleanup = False
+                    if (
+                        isolated_unit is not None
+                        and isolated_unit.get("intentional_disconnect")
+                        and not failure_reason
+                        and dd_proc.returncode == 0
+                    ):
+                        diag_out = collect_daemon_output(suite_dir, suite, dd_stdout_path)
+                        if (
+                            "RESULT PASS\nDONE\n" in diag_out
+                            or "RESULT FAIL\nDONE\n" in diag_out
+                        ):
+                            allow_disconnect_cleanup = True
+                    if allow_disconnect_cleanup:
+                        try:
+                            ds_proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            terminate_process(ds_proc)
+                            launcher_cleaned_ds = True
+                    else:
+                        try:
+                            ds_proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            capture_x11_window(
+                                display,
+                                x11_capture_png,
+                                clear_xauthority=clear_xauthority,
+                                title_hint=title_hint,
+                                allow_generic_fallback=not interactive,
+                            )
+                            terminate_process(ds_proc)
+                            if not failure_reason:
+                                failure_reason = (
+                                    "dreamseeker.exe required forced teardown after shutdown"
+                                )
                 if not failure_reason:
                     for label, bproc in watched_bridges:
                         if bproc is not None and bproc.poll() is not None:
@@ -2544,6 +4371,41 @@ def run_dd_and_client(
                 if not failure_reason:
                     if dd_proc.returncode != 0:
                         failure_reason = f"dd.exe exited with code {dd_proc.returncode}"
+                    elif isolated_unit is not None:
+                        if (
+                            not launcher_cleaned_ds
+                            and ds_proc is not None
+                            and ds_proc.returncode is not None
+                        ):
+                            ds_crash_line = _detect_ds_crash_diagnostic(ds_log_path)
+                            if ds_crash_line:
+                                failure_reason = (
+                                    f"dreamseeker.exe crashed (code {ds_proc.returncode}): "
+                                    f"{ds_crash_line}"
+                                )
+                            elif ds_proc.returncode != 0:
+                                allow_verified_user_close_rc = (
+                                    user_close_supervisor is not None
+                                    and user_close_supervisor.closed_cleanly
+                                    and ds_proc.returncode > 0
+                                )
+                                allow_post_done_quit_rc = (
+                                    user_close_supervisor is None
+                                    and ds_proc.returncode > 0
+                                    and (
+                                        ds_exited_after_done
+                                        or _isolated_world_finished(
+                                            dd_log_path,
+                                            dd_stdout_path,
+                                            quit_requested_path,
+                                            extra_log_paths=extra_dd_logs,
+                                        )
+                                    )
+                                )
+                                if not (allow_verified_user_close_rc or allow_post_done_quit_rc):
+                                    failure_reason = (
+                                        f"dreamseeker.exe exited abnormally (code {ds_proc.returncode})"
+                                    )
                     elif not interactive:
                         if quit_failed_path.is_file():
                             failure_reason = "failed to send .quit command to dreamseeker.exe"
@@ -2558,7 +4420,13 @@ def run_dd_and_client(
                             diag_out = collect_daemon_output(suite_dir, suite, dd_stdout_path)
                             if "RESULT ERROR\nDONE\n" not in diag_out:
                                 failure_reason = "dreamseeker.exe exited without requested shutdown"
-                    if not failure_reason and ds_proc is not None and ds_proc.returncode is not None and ds_proc.returncode < 0:
+                    if (
+                        not failure_reason
+                        and not launcher_cleaned_ds
+                        and ds_proc is not None
+                        and ds_proc.returncode is not None
+                        and ds_proc.returncode < 0
+                    ):
                         failure_reason = (
                             f"dreamseeker.exe terminated by signal {-ds_proc.returncode}"
                         )
@@ -2570,19 +4438,42 @@ def run_dd_and_client(
 
 def main(argv=None):
     args = parse_args(argv)
-    if not re.fullmatch(r"[a-z0-9_]+", args.suite):
+    if args.isolated and args.interactive:
+        print("Cannot combine --isolated with --interactive", file=sys.stderr)
+        return 2
+    if not re.fullmatch(r"[A-Za-z0-9_]+", args.suite):
         print(f"Invalid client suite name: {args.suite}", file=sys.stderr)
         return 2
 
     repo_root = args.repo_root.resolve()
     bin_dir = args.bin_dir.resolve() if args.bin_dir is not None else None
-    dme_rel = Path("client") / f"{args.suite}.dme"
-    if not (repo_root / dme_rel).is_file():
-        print(f"Unknown client suite: {args.suite} (missing {dme_rel})", file=sys.stderr)
-        return 2
+    isolated_unit = None
+    if args.isolated:
+        try:
+            validate_isolated_caller_params(args.params)
+            isolated_unit = resolve_isolated_unit(
+                repo_root, args.suite, manifest_path=args.isolated_manifest
+            )
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        dme_rel = isolated_unit["dme_rel"]
+    else:
+        if not re.fullmatch(r"[a-z0-9_]+", args.suite):
+            print(f"Invalid client suite name: {args.suite}", file=sys.stderr)
+            return 2
+        dme_rel = Path("client") / f"{args.suite}.dme"
+        if not (repo_root / dme_rel).is_file():
+            print(f"Unknown client suite: {args.suite} (missing {dme_rel})", file=sys.stderr)
+            return 2
 
     interactive = is_interactive_mode(args)
-    if args.alsa_null and args.suite not in ALSA_NULL_SUITES:
+    alsa_eligible = (
+        isolated_unit["sound_null"]
+        if isolated_unit is not None
+        else (args.suite in ALSA_NULL_SUITES)
+    )
+    if args.alsa_null and not alsa_eligible:
         print(
             f"--alsa-null is only supported for sound suites (got --suite {args.suite})",
             file=sys.stderr,
@@ -2595,19 +4486,19 @@ def main(argv=None):
             print(str(exc), file=sys.stderr)
             return 2
 
-    run_timeout = effective_run_timeout(args)
+    run_timeout = effective_run_timeout(args, isolated_unit=isolated_unit)
     client_timeout = effective_client_timeout(args)
     use_capture_bridge = (not args.list_only) and (
-        args.capture_bridge or args.suite in CAPTURE_BRIDGE_SUITES
+        args.capture_bridge or ((isolated_unit is None) and args.suite in CAPTURE_BRIDGE_SUITES)
     )
     use_input_bridge = (not args.list_only) and (
-        args.input_bridge or args.suite in INPUT_BRIDGE_SUITES
+        args.input_bridge or ((isolated_unit is None) and args.suite in INPUT_BRIDGE_SUITES)
     )
     use_alsa_null = (
         (not args.list_only)
         and (not interactive)
         and os.environ.get("NAPTIME_WINE_ALSA_NULL") != "0"
-        and (args.suite in ALSA_NULL_SUITES)
+        and alsa_eligible
     )
 
     artifacts_root = resolve_artifacts_dir(args.artifacts_dir, repo_root)
@@ -2631,7 +4522,8 @@ def main(argv=None):
             tmp_path = Path(tmp)
             workdir = tmp_path / "work"
             workdir.mkdir()
-            suite_dir = workdir / "client"
+            suite_dir = (workdir / dme_rel).parent
+            roles_artifact_dir = tmp_path / "roles"
             prefix = tmp_path / "wineprefix"
             wineboot_log_path = tmp_path / "wineboot.log"
             build_log_path = tmp_path / "build.log"
@@ -2661,6 +4553,7 @@ def main(argv=None):
             exit_code = 2
             failure_reason = ""
             output_text = ""
+            two_windows_outputs = None
 
             try:
                 wine_path = find_wine()
@@ -2668,8 +4561,15 @@ def main(argv=None):
                 dm_exe = byond_exe(bin_dir, "dm.exe")
                 dd_exe = byond_exe(bin_dir, "dd.exe")
                 ds_exe = None if args.list_only else byond_exe(bin_dir, "dreamseeker.exe")
+                verify_guest_client_build(bin_dir, args.build, dm_exe, dd_exe, ds_exe)
 
                 copy_workspace(repo_root, workdir)
+                if isolated_unit is not None and not args.list_only:
+                    stale_markers = find_stale_isolated_markers(suite_dir)
+                    if stale_markers:
+                        raise RuntimeError(
+                            f"Stale isolated marker file(s) present before launch: {', '.join(stale_markers)}"
+                        )
                 own_xvfb = False
                 if should_use_existing_display(interactive=interactive and not args.list_only):
                     display = os.environ["DISPLAY"]
@@ -2747,11 +4647,19 @@ def main(argv=None):
                         print(failure_reason, file=sys.stderr)
                         return 2
 
-                dmb_path = suite_dir / f"{args.suite}.dmb"
+                dmb_path = (
+                    workdir / isolated_unit["dmb_rel"]
+                    if isolated_unit is not None
+                    else (suite_dir / f"{args.suite}.dmb")
+                )
                 if comp.returncode != 0 or not dmb_path.is_file() or dmb_path.stat().st_size == 0:
                     failure_reason = f"dm.exe failed (exit {comp.returncode})"
                     sys.stderr.write(build_log_path.read_text(encoding="utf-8", errors="replace"))
                     return 2
+
+                isolated_run_id = None
+                if isolated_unit is not None and not args.list_only:
+                    isolated_run_id = generate_isolated_run_id()
 
                 if args.list_only:
                     wait_wineserver(wineserver_path, wine_env)
@@ -2764,7 +4672,7 @@ def main(argv=None):
                                 [
                                     wine_path,
                                     dd_exe,
-                                    f"{args.suite}.dmb",
+                                    dmb_path.name,
                                     "-close",
                                     "-invisible",
                                     "-quiet",
@@ -2787,6 +4695,42 @@ def main(argv=None):
                             return 2
                     if run.returncode != 0:
                         failure_reason = f"dd.exe --list exited {run.returncode}"
+                elif isolated_unit is not None and isolated_unit["mode"] == "two_windows":
+                    max_attempts = 3
+                    for attempt in range(max_attempts):
+                        two_windows_outputs, failure_reason, collision = run_two_windows_isolated(
+                            stem=isolated_unit["stem"],
+                            dmb_name=dmb_path.name,
+                            unit_dir=suite_dir,
+                            roles=isolated_unit["roles"],
+                            omitted_roles=args.omit_role,
+                            run_id=isolated_run_id,
+                            wine_path=wine_path,
+                            dd_exe=dd_exe,
+                            ds_exe=ds_exe,
+                            wine_env=wine_env,
+                            display=display,
+                            base_params=args.params,
+                            client_timeout=client_timeout,
+                            expected_build=args.build,
+                            tmp_path=tmp_path,
+                            x11_capture_png=x11_capture_png,
+                            startup_timeout=args.startup_timeout,
+                            run_timeout=run_timeout,
+                            clear_xauthority=own_xvfb,
+                            use_alsa_null=use_alsa_null,
+                        )
+                        if not collision or attempt + 1 == max_attempts:
+                            break
+                        isolated_run_id = generate_isolated_run_id()
+                    if two_windows_outputs:
+                        archive_raw_role_transcripts(
+                            two_windows_outputs, isolated_unit["stem"], roles_artifact_dir
+                        )
+                        if args.raw_log_dir is not None:
+                            archive_raw_role_transcripts(
+                                two_windows_outputs, isolated_unit["stem"], args.raw_log_dir
+                            )
                 else:
                     watched_bridges = []
                     if use_capture_bridge:
@@ -2842,6 +4786,10 @@ def main(argv=None):
                                 extra_params["manual_run"] = interactive_run_env
                             if fixture_rev:
                                 extra_params["fixture_rev"] = fixture_rev
+                        if isolated_unit is not None and isolated_run_id:
+                            extra_params["run_id"] = isolated_run_id
+                            if isolated_unit.get("window_title"):
+                                title_hint = title_hint or isolated_unit["window_title"]
 
                         full_params = build_params_string(
                             args.params,
@@ -2849,6 +4797,33 @@ def main(argv=None):
                             args.build,
                             list_only=False,
                             extra_params=extra_params,
+                        )
+                        user_close_sup = (
+                            IsolatedUserCloseSupervisor(
+                                unit_dir=suite_dir,
+                                display=display,
+                                clear_xauthority=own_xvfb,
+                                prefix=prefix,
+                                close_trigger=isolated_unit["close_trigger"],
+                                expected_title=isolated_unit["window_title"],
+                                run_id=isolated_run_id,
+                                quit_marker=isolated_unit.get("quit_marker"),
+                                ds_log_path=ds_log_path,
+                            )
+                            if isolated_unit is not None and isolated_unit["mode"] == "user_close"
+                            else None
+                        )
+                        prompt_sup = (
+                            IsolatedPromptSupervisor(
+                                unit_dir=suite_dir,
+                                run_id=isolated_run_id,
+                                prompt_actions=isolated_unit["prompt_actions"],
+                                display=display,
+                                clear_xauthority=own_xvfb,
+                                prefix=prefix,
+                            )
+                            if isolated_unit is not None and isolated_unit["mode"] == "prompt"
+                            else None
                         )
                         failure_reason, collision = run_dd_and_client(
                             args.suite,
@@ -2872,6 +4847,10 @@ def main(argv=None):
                             interactive=interactive,
                             title_hint=title_hint,
                             outcomes_syncer=outcomes_syncer,
+                            url_query=isolated_unit["url_query"] if isolated_unit is not None else None,
+                            isolated_unit=isolated_unit,
+                            user_close_supervisor=user_close_sup,
+                            prompt_supervisor=prompt_sup,
                         )
                         if not collision or attempt + 1 == max_attempts:
                             break
@@ -2912,14 +4891,43 @@ def main(argv=None):
                 if outcomes_syncer is not None:
                     outcomes_syncer.flush(final=True)
 
-                output_text = collect_daemon_output(suite_dir, args.suite, dd_stdout_path)
-                output_path.write_text(output_text, encoding="utf-8")
+                is_two_windows_run = (
+                    not args.list_only
+                    and isolated_unit is not None
+                    and isolated_unit["mode"] == "two_windows"
+                )
+                if not is_two_windows_run:
+                    output_text = collect_daemon_output(suite_dir, args.suite, dd_stdout_path)
+                    output_path.write_text(output_text, encoding="utf-8")
 
                 if failure_reason:
                     exit_code = 2
                     if output_text.strip():
                         sys.stderr.write(output_text)
                     print(failure_reason, file=sys.stderr)
+                elif is_two_windows_run:
+                    exp_case_id, exp_owned_sites = read_isolated_unit_static_contract(
+                        repo_root / isolated_unit["dme_rel"]
+                    )
+                    exit_code, trimmed_output, eval_err = aggregate_two_windows_transcripts(
+                        two_windows_outputs or {},
+                        isolated_unit["roles"],
+                        args.build,
+                        verbose=parse_param_flag(args.params, "verbose"),
+                        trace=parse_param_flag(args.params, "trace"),
+                        expected_checks_per_role=isolated_unit.get("expected_checks_per_role"),
+                        expected_case_id=exp_case_id,
+                        expected_owned_sites=exp_owned_sites or None,
+                    )
+                    if trimmed_output is not None:
+                        output_text = trimmed_output
+                        output_path.write_text(output_text, encoding="utf-8")
+                    if eval_err:
+                        failure_reason = eval_err
+                        print(f"Invalid client run: {eval_err}", file=sys.stderr)
+                    elif trimmed_output is not None:
+                        sys.stdout.write(trimmed_output)
+                        sys.stdout.flush()
                 else:
                     exit_code, trimmed_output, eval_err = evaluate_output(
                         output_text,
@@ -3016,6 +5024,8 @@ def main(argv=None):
                             bridge_dirs["capture"] = capture_artifact_dir
                         if use_input_bridge:
                             bridge_dirs["input"] = input_artifact_dir
+                        if roles_artifact_dir.is_dir():
+                            bridge_dirs["roles"] = roles_artifact_dir
                         saved = save_failure_artifacts(
                             artifacts_root,
                             args.suite,
