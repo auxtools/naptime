@@ -1102,6 +1102,173 @@ class InputBridgeTests(unittest.TestCase):
         self.assertEqual(ack_sib["submenu_wid"], "1003")
         self.assertEqual(ack_sib["closed"], 1)
 
+    def test_select_popup_item_fails_without_click_when_submenu_vanishes_during_move(self) -> None:
+        # Fake-clock control + regression: if submenu 1003 vanishes during mousemove 299 118
+        # before the first item click, select_popup_item must fail with ZERO item clicks dispatched.
+        def run_case(mode: str, timeout_s: str = "0.1"):
+            clock = {"now": 500.0}
+            state = {
+                "wids": ["1001", "1002"],
+                "clicks": [],
+                "ptr": (0, 0),
+                "sub_moves": 0,
+            }
+
+            def fake_sleep(dur: float) -> None:
+                clock["now"] += dur
+
+            def fake_run(*args, **_kw):
+                if args[:2] == ("search", "--onlyvisible"):
+                    if "--pid" in args:
+                        return cp(0, "\n".join(state["wids"]) + "\n")
+                    return cp(0, "1001\n")
+                if args[:1] == ("getwindowname",):
+                    return cp(0, "Naptime Input\n")
+                if args[:1] == ("getwindowgeometry",):
+                    w = args[2]
+                    if w == "1001":
+                        return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                    if w == "1002":
+                        return cp(0, "WINDOW=1002\nX=151\nY=88\nWIDTH=120\nHEIGHT=26\n")
+                    if w == "1003":
+                        return cp(0, "WINDOW=1003\nX=269\nY=88\nWIDTH=124\nHEIGHT=40\n")
+                if args[:1] == ("getwindowpid",):
+                    return cp(0, "4242\n")
+                if args[:1] == ("getwindowfocus",):
+                    return cp(0, "1001\n")
+                if args[:1] == ("mousemove",):
+                    mx, my = int(args[1]), int(args[2])
+                    state["ptr"] = (mx, my)
+                    if (mx, my) == (299, 118):
+                        state["sub_moves"] += 1
+                        if mode == "vanish_before_first_click" and state["sub_moves"] == 1:
+                            state["wids"] = ["1001"]
+                        elif mode == "close_during_retry_move" and state["sub_moves"] == 2:
+                            state["wids"] = ["1001"]
+                    return cp(0)
+                if args[:1] == ("getmouselocation",):
+                    return cp(0, f"X={state['ptr'][0]}\nY={state['ptr'][1]}\n")
+                if args[:1] == ("click",):
+                    state["clicks"].append(state["ptr"])
+                    if len(state["clicks"]) == 1:
+                        state["wids"] = ["1001", "1002", "1003"]
+                    elif len(state["clicks"]) == 2 and mode == "control":
+                        state["wids"] = ["1001"]
+                    elif len(state["clicks"]) == 2 and mode == "close_during_retry_move":
+                        state["ptr"] = (10, 10)
+                    return cp(0)
+                return cp(0)
+
+            bridge = self._make_bridge(fake_run)
+            with (
+                mock.patch.object(ib.time, "monotonic", side_effect=lambda: clock["now"]),
+                mock.patch.object(ib.time, "sleep", side_effect=fake_sleep),
+            ):
+                ack = bridge.handle_request(
+                    {
+                        "seq": "1",
+                        "gen": "1",
+                        "title": "Naptime Input",
+                        "action": "select_popup_item",
+                        "popup_wid": "1002",
+                        "subrow": "2",
+                        "subcount": "2",
+                        "timeout": timeout_s,
+                    }
+                )
+            return ack, state, clock["now"] - 500.0
+
+        # Control succeeds at 60 ms with parent click + single item click
+        ack_ok, st_ok, elapsed_ok = run_case("control")
+        self.assertEqual(ack_ok["status"], "ok", ack_ok)
+        self.assertEqual(ack_ok["closed"], 1)
+        self.assertEqual(st_ok["clicks"], [(181, 101), (299, 118)])
+        self.assertAlmostEqual(elapsed_ok, 0.06, places=6)
+
+        # Submenu vanishes during mousemove 299 118 before first item click -> MUST fail with ZERO item clicks
+        ack_vanish, st_vanish, _ = run_case("vanish_before_first_click")
+        self.assertEqual(ack_vanish["status"], "error", ack_vanish)
+        self.assertIn("popup_submenu_closed_without_item_click", str(ack_vanish["detail"]))
+        self.assertEqual(st_vanish["clicks"], [(181, 101)])
+
+        # After a first item click already fired, submenu finishing closure during retry move is accepted cleanly
+        ack_retry, st_retry, _ = run_case("close_during_retry_move", timeout_s="1.0")
+        self.assertEqual(ack_retry["status"], "ok", ack_retry)
+        self.assertEqual(ack_retry["closed"], 1)
+        self.assertEqual(st_retry["clicks"], [(181, 101), (299, 118)])
+
+    def test_select_popup_item_caps_final_focus_timeout_and_enforces_deadline(self) -> None:
+        # With 100 ms budget and 60 ms elapsed before final getwindowfocus, getwindowfocus must be
+        # capped to <= 40 ms remaining (never 5.0 s) and exceeding the deadline must return error.
+        for focus_mode in ("slow_return", "timeout_expired"):
+            with self.subTest(focus_mode=focus_mode):
+                clock = {"now": 600.0}
+                state = {"wids": ["1001", "1002"], "clicks": [], "ptr": (0, 0)}
+                focus_timeouts: list[float] = []
+
+                def fake_sleep(dur: float, _clk=clock) -> None:
+                    _clk["now"] += dur
+
+                def fake_run(*args, _mode=focus_mode, _clk=clock, _st=state, _ft=focus_timeouts, **kw):
+                    if args[:2] == ("search", "--onlyvisible"):
+                        if "--pid" in args:
+                            return cp(0, "\n".join(_st["wids"]) + "\n")
+                        return cp(0, "1001\n")
+                    if args[:1] == ("getwindowname",):
+                        return cp(0, "Naptime Input\n")
+                    if args[:1] == ("getwindowgeometry",):
+                        w = args[2]
+                        if w == "1001":
+                            return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                        if w == "1002":
+                            return cp(0, "WINDOW=1002\nX=151\nY=88\nWIDTH=120\nHEIGHT=26\n")
+                        if w == "1003":
+                            return cp(0, "WINDOW=1003\nX=269\nY=88\nWIDTH=124\nHEIGHT=40\n")
+                    if args[:1] == ("getwindowpid",):
+                        return cp(0, "4242\n")
+                    if args[:1] == ("getwindowfocus",):
+                        _ft.append(float(kw["timeout"]))
+                        if _mode == "timeout_expired":
+                            raise subprocess.TimeoutExpired(cmd=["xdotool", "getwindowfocus"], timeout=kw["timeout"])
+                        _clk["now"] += 0.15
+                        return cp(0, "1001\n")
+                    if args[:1] == ("mousemove",):
+                        _st["ptr"] = (int(args[1]), int(args[2]))
+                        return cp(0)
+                    if args[:1] == ("getmouselocation",):
+                        return cp(0, f"X={_st['ptr'][0]}\nY={_st['ptr'][1]}\n")
+                    if args[:1] == ("click",):
+                        _st["clicks"].append(_st["ptr"])
+                        if len(_st["clicks"]) == 1:
+                            _st["wids"] = ["1001", "1002", "1003"]
+                        elif len(_st["clicks"]) == 2:
+                            _st["wids"] = ["1001"]
+                        return cp(0)
+                    return cp(0)
+
+                bridge = self._make_bridge(fake_run)
+                with (
+                    mock.patch.object(ib.time, "monotonic", side_effect=lambda _c=clock: _c["now"]),
+                    mock.patch.object(ib.time, "sleep", side_effect=fake_sleep),
+                ):
+                    ack = bridge.handle_request(
+                        {
+                            "seq": "1",
+                            "gen": "1",
+                            "title": "Naptime Input",
+                            "action": "select_popup_item",
+                            "popup_wid": "1002",
+                            "subrow": "2",
+                            "subcount": "2",
+                            "timeout": "0.1",
+                        }
+                    )
+                self.assertEqual(ack["status"], "error", ack)
+                self.assertIn("popup_select_timeout:final_focus", str(ack["detail"]))
+                self.assertEqual(len(focus_timeouts), 1)
+                self.assertAlmostEqual(focus_timeouts[0], 0.04, places=6)
+                self.assertLessEqual(focus_timeouts[0], 0.04 + 1e-6)
+
     def test_dismiss_popup_propagates_move_failure_checks_focus_and_rejects_stuck(self) -> None:
         # (b1) Stuck {1001,1002} + mousemove failure -> MUST NOT click stale pointer, MUST return error
         st = {"clicks": 0, "escapes": 0, "focus": "1001", "move_fails": True}

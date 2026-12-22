@@ -999,6 +999,22 @@ class InputBridge:
                             )
                     rem_move = _rem("select_item_move")
                     self._move_pointer(sub_x, sub_y, timeout=min(0.5, rem_move))
+                    live_before_click = _query_wids("submenu_before_click")
+                    if wid not in live_before_click:
+                        raise RuntimeError(f"popup_select_main_window_missing:wid={wid}")
+                    if submenu_wid not in live_before_click:
+                        if not item_clicked:
+                            raise RuntimeError(
+                                f"popup_submenu_closed_without_item_click:submenu_wid={submenu_wid}"
+                            )
+                        if popup_wid not in live_before_click and not [
+                            w for w in live_before_click if w not in non_popup_baseline
+                        ]:
+                            closed = True
+                            break
+                        raise RuntimeError(
+                            f"popup_select_unexpected_windows:wids={','.join(live_before_click)}"
+                        )
                     rem_click = _rem("select_item_click")
                     c_res = self._run_xdo("click", "1", timeout=min(4.0, rem_click), check=False)
                     if time.monotonic() > sel_deadline:
@@ -1028,6 +1044,17 @@ class InputBridge:
                         f"popup_select_not_closed:popup_wid={popup_wid},"
                         f"submenu_wid={submenu_wid},item_clicked={int(item_clicked)}"
                     )
+                focus_rem = _rem("final_focus")
+                try:
+                    f_res = self._run_xdo(
+                        "getwindowfocus", timeout=min(5.0, focus_rem), check=False
+                    )
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("popup_select_timeout:final_focus")
+                if time.monotonic() > sel_deadline:
+                    raise RuntimeError("popup_select_timeout:final_focus")
+                f_out = f_res.stdout.strip()
+                final_focus = f_out if f_res.returncode == 0 and _is_positive_ascii_int(f_out) else ""
                 return {
                     **base,
                     "status": "ok",
@@ -1036,7 +1063,7 @@ class InputBridge:
                     "closed": 1,
                     "ptr_x": sub_x,
                     "ptr_y": sub_y,
-                    "focus_wid": self.get_focus(),
+                    "focus_wid": final_focus,
                 }
 
             if action == "dismiss_popup":
