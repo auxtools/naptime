@@ -21,6 +21,7 @@ Uses Python standard library only (no Pillow dependency).
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import re
 import shutil
@@ -147,6 +148,22 @@ def write_ack(world_dir: Path, seq: str, fields: dict[str, object]) -> None:
     os.replace(tmp_path, final_path)
 
 
+def _is_positive_ascii_int(value: str) -> bool:
+    return bool(value) and value.isascii() and value.isdigit() and int(value) > 0
+
+
+def _parse_bounded_float(
+    raw: str, name: str, lo: float, hi: float, *, allow_zero: bool = True
+) -> float:
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid_{name}:{raw!r}") from exc
+    if not math.isfinite(val) or val > hi or (val < lo if allow_zero else val <= lo):
+        raise ValueError(f"invalid_{name}:{val}")
+    return val
+
+
 def safe_scratch_path(world_dir: Path, name: str) -> Path | None:
     if not name or not SAFE_NAME_RE.match(name) or ".." in name:
         return None
@@ -216,17 +233,18 @@ class InputBridge:
     def get_focus(self, timeout: float = 5.0) -> str:
         try:
             res = self._run_xdo("getwindowfocus", timeout=timeout, check=False)
-            return res.stdout.strip() if res.returncode == 0 else ""
+            out = res.stdout.strip()
+            return out if res.returncode == 0 and _is_positive_ascii_int(out) else ""
         except Exception:
             return ""
 
-    def get_window_pid(self, wid: str) -> str:
-        if not wid or not wid.isdigit():
+    def get_window_pid(self, wid: str, timeout: float = 5.0) -> str:
+        if not _is_positive_ascii_int(wid):
             return ""
         try:
-            res = self._run_xdo("getwindowpid", wid, timeout=5.0, check=False)
+            res = self._run_xdo("getwindowpid", wid, timeout=timeout, check=False)
             out = res.stdout.strip()
-            return out if res.returncode == 0 and out.isdigit() else ""
+            return out if res.returncode == 0 and _is_positive_ascii_int(out) else ""
         except Exception:
             return ""
 
@@ -244,16 +262,35 @@ class InputBridge:
             f"got_focus={focus_wid}(pid={focus_pid})"
         )
 
-    def list_pid_windows(self, pid: str) -> list[str]:
-        if not pid or not pid.isdigit():
+    def list_pid_windows_strict(self, pid: str, timeout: float = 4.0) -> list[str]:
+        if not _is_positive_ascii_int(pid):
+            raise RuntimeError(f"invalid_pid:{pid!r}")
+        res = self._run_xdo("search", "--onlyvisible", "--pid", pid, timeout=timeout, check=False)
+        stderr = (res.stderr or "").strip()
+        stdout = (res.stdout or "").strip()
+        if res.returncode == 1 and not stdout and not stderr:
             return []
+        if res.returncode != 0 or stderr:
+            raise RuntimeError(
+                f"pid_windows_query_failed:pid={pid},rc={res.returncode},stderr={stderr or 'none'}"
+            )
+        out: list[str] = []
+        for raw_line in res.stdout.splitlines():
+            ln = raw_line.strip()
+            if not ln:
+                continue
+            if not _is_positive_ascii_int(ln):
+                raise RuntimeError(f"invalid_pid_window_id:{ln!r}")
+            out.append(ln)
+        return out
+
+    def list_pid_windows(self, pid: str, timeout: float = 4.0) -> list[str]:
         try:
-            res = self._run_xdo("search", "--onlyvisible", "--pid", pid, timeout=4.0, check=False)
-            return [ln.strip() for ln in res.stdout.splitlines() if ln.strip().isdigit()]
+            return self.list_pid_windows_strict(pid, timeout=timeout)
         except Exception:
             return []
 
-    def sample_root_patch(self, rx: int, ry: int, w: int = 9, h: int = 9) -> bytes:
+    def sample_root_patch(self, rx: int, ry: int, w: int = 9, h: int = 9, timeout: float = 5.0) -> bytes:
         if not self.import_bin:
             return b""
         cx = max(0, min(self.screen_w - w, rx))
@@ -262,7 +299,7 @@ class InputBridge:
             [self.import_bin, "-window", "root", "-crop", f"{w}x{h}+{cx}+{cy}", "-depth", "8", "ppm:-"],
             env=self.env,
             capture_output=True,
-            timeout=5.0,
+            timeout=timeout,
             check=False,
         )
         if res.returncode != 0:
@@ -288,7 +325,7 @@ class InputBridge:
         out: list[tuple[str, str]] = []
         for line in res.stdout.splitlines():
             wid = line.strip()
-            if not wid.isdigit():
+            if not _is_positive_ascii_int(wid):
                 continue
             nm_res = self._run_xdo("getwindowname", wid, timeout=5.0, check=False)
             nm_err = (nm_res.stderr or "").strip()
@@ -310,7 +347,7 @@ class InputBridge:
             exact: list[tuple[str, str]] = []
             for line in res.stdout.splitlines():
                 wid = line.strip()
-                if not wid.isdigit():
+                if not _is_positive_ascii_int(wid):
                     continue
                 nm = self._run_xdo("getwindowname", wid, timeout=5.0, check=False).stdout.strip()
                 if nm == title:
@@ -684,6 +721,12 @@ class InputBridge:
             if action == "open_popup":
                 btn = self._validate_button(req.get("button", "3"))
                 allow_no_popup = req.get("allow_no_popup") == "1"
+                timeout_s = _parse_bounded_float(
+                    req.get("timeout", "2.0"), "timeout", 0.0, 30.0, allow_zero=False
+                )
+                settle_s = _parse_bounded_float(
+                    req.get("settle", "0.08"), "settle", 0.0, 0.5, allow_zero=True
+                )
                 focus_wid = self.verify_nofocus_target(wid) if nofocus else self.ensure_focused(wid)
                 rx, ry = self.resolve_coords(req, geom)
                 px, py = self.move_and_verify(rx, ry)
@@ -703,10 +746,7 @@ class InputBridge:
                 click_res = self._run_xdo("click", str(btn))
                 if click_res.returncode != 0:
                     raise RuntimeError(f"popup_click_failed:rc={click_res.returncode}")
-                deadline = time.monotonic() + float(req.get("timeout", "2.0"))
-                settle_s = float(req.get("settle", "0.08"))
-                if settle_s < 0.0 or settle_s > 0.5:
-                    raise ValueError(f"invalid_settle:{settle_s}")
+                deadline = time.monotonic() + timeout_s
                 new_wids: list[str] = []
                 patch_changed = False
                 after_wids = set(before_wids)
@@ -714,17 +754,22 @@ class InputBridge:
                 saw_after_patch = False
                 first_detected_at: float | None = None
                 both_ready_at: float | None = None
+                settled = False
                 while time.monotonic() < deadline:
                     cur_new_wids: list[str] = []
                     cur_patch_changed = False
                     if target_pid:
-                        cur_wids = self.list_pid_windows(target_pid)
+                        rem = max(0.01, deadline - time.monotonic())
+                        cur_wids = self.list_pid_windows(target_pid, timeout=min(4.0, rem))
                         if cur_wids:
                             saw_after_wids = True
                             after_wids = set(cur_wids)
                             cur_new_wids = sorted(after_wids - before_wids)
                     if before_patch:
-                        after_patch = self.sample_root_patch(sample_x, sample_y, 9, 9)
+                        rem_p = max(0.01, deadline - time.monotonic())
+                        after_patch = self.sample_root_patch(
+                            sample_x, sample_y, 9, 9, timeout=min(5.0, rem_p)
+                        )
                         if after_patch:
                             saw_after_patch = True
                             cur_patch_changed = after_patch != before_patch
@@ -740,10 +785,13 @@ class InputBridge:
                         if both_ready and both_ready_at is None:
                             both_ready_at = now
                         settle_anchor = both_ready_at if both_ready_at is not None else first_detected_at
-                        if (now - settle_anchor) >= settle_s:
+                        if now <= deadline and (now - settle_anchor) >= settle_s:
+                            settled = True
                             break
                         rem_settle = settle_s - (now - settle_anchor)
-                        rem_deadline = max(0.0, deadline - now)
+                        rem_deadline = deadline - now
+                        if rem_deadline <= 0.0:
+                            break
                         sleep_s = min(0.03, rem_settle, rem_deadline)
                         if sleep_s <= 0.0:
                             break
@@ -754,19 +802,26 @@ class InputBridge:
                     both_ready_at = None
                     new_wids = []
                     patch_changed = False
-                    time.sleep(0.03)
+                    rem_deadline = deadline - time.monotonic()
+                    if rem_deadline <= 0.0:
+                        break
+                    time.sleep(min(0.03, rem_deadline))
                 if target_pid and not saw_after_wids:
                     cur_wids = self.list_pid_windows(target_pid)
                     if cur_wids:
                         saw_after_wids = True
                         after_wids = set(cur_wids)
                         new_wids = sorted(after_wids - before_wids)
+                        if new_wids and settle_s == 0.0 and time.monotonic() <= deadline:
+                            settled = True
                 if before_patch and not saw_after_patch:
                     after_patch = self.sample_root_patch(sample_x, sample_y, 9, 9)
                     if after_patch:
                         saw_after_patch = True
                         if after_patch != before_patch:
                             patch_changed = True
+                            if settle_s == 0.0 and time.monotonic() <= deadline:
+                                settled = True
                 obs_valid = (not target_pid or saw_after_wids) and (not before_patch or saw_after_patch)
                 if not obs_valid:
                     raise RuntimeError(
@@ -794,6 +849,11 @@ class InputBridge:
                         f"popup_not_opened:before_wids={len(before_wids)},"
                         f"after_wids={len(after_wids)},patch_changed=0"
                     )
+                if not settled:
+                    raise RuntimeError(
+                        f"popup_not_settled:new_wids={len(new_wids)},"
+                        f"patch_changed={int(patch_changed)},settle={settle_s}"
+                    )
                 return {
                     **base,
                     "status": "ok",
@@ -810,28 +870,37 @@ class InputBridge:
 
             if action == "select_popup_item":
                 popup_wid = req.get("popup_wid", "").strip()
+                if popup_wid and (not _is_positive_ascii_int(popup_wid) or popup_wid == wid):
+                    raise ValueError(f"invalid_popup_wid:{popup_wid!r}")
                 subrow = int(req.get("subrow", "1"))
                 subcount = int(req.get("subcount", "2"))
                 if subrow < 1 or subcount < 1 or subrow > subcount:
                     raise ValueError(f"invalid_popup_subrow:{subrow}/{subcount}")
-                timeout_s = float(req.get("timeout", "2.5"))
-                if timeout_s <= 0.0 or timeout_s > 10.0:
-                    raise ValueError(f"invalid_timeout:{timeout_s}")
-                target_pid = self.get_window_pid(wid)
-                if not target_pid:
-                    raise RuntimeError(f"popup_select_no_pid:wid={wid}")
-                extra_wids = [w for w in self.list_pid_windows(target_pid) if w != wid]
-                if not popup_wid:
-                    if not extra_wids:
-                        raise RuntimeError("popup_select_no_popup_window")
-                    popup_wid = extra_wids[0]
-                elif popup_wid not in extra_wids:
-                    raise RuntimeError(
-                        f"popup_select_missing_window:popup_wid={popup_wid},extra={','.join(extra_wids)}"
-                    )
+                timeout_s = _parse_bounded_float(
+                    req.get("timeout", "2.5"), "timeout", 0.0, 10.0, allow_zero=False
+                )
+                sel_deadline = time.monotonic() + timeout_s
 
-                def _win_geom(target_w: str) -> dict[str, int]:
-                    g_res = self._run_xdo("getwindowgeometry", "--shell", target_w, timeout=5.0, check=False)
+                def _rem(phase: str) -> float:
+                    rem = sel_deadline - time.monotonic()
+                    if rem <= 0.0:
+                        raise RuntimeError(f"popup_select_timeout:{phase}")
+                    return rem
+
+                def _query_wids(phase: str) -> list[str]:
+                    rem = _rem(phase)
+                    wids = self.list_pid_windows_strict(target_pid, timeout=min(4.0, rem))
+                    if time.monotonic() > sel_deadline:
+                        raise RuntimeError(f"popup_select_timeout:{phase}")
+                    return wids
+
+                def _win_geom(target_w: str, phase: str) -> dict[str, int]:
+                    rem = _rem(phase)
+                    g_res = self._run_xdo(
+                        "getwindowgeometry", "--shell", target_w, timeout=min(5.0, rem), check=False
+                    )
+                    if time.monotonic() > sel_deadline:
+                        raise RuntimeError(f"popup_select_timeout:{phase}")
                     if g_res.returncode != 0:
                         raise RuntimeError(f"popup_geom_failed:wid={target_w},rc={g_res.returncode}")
                     g: dict[str, int] = {}
@@ -844,62 +913,120 @@ class InputBridge:
                         raise RuntimeError(f"popup_geom_invalid:wid={target_w}")
                     return g
 
-                sel_deadline = time.monotonic() + timeout_s
-                g1 = _win_geom(popup_wid)
+                target_pid = self.get_window_pid(wid, timeout=min(5.0, _rem("pid")))
+                if time.monotonic() > sel_deadline:
+                    raise RuntimeError("popup_select_timeout:pid")
+                if not target_pid:
+                    raise RuntimeError(f"popup_select_no_pid:wid={wid}")
+                initial_wids = _query_wids("baseline")
+                if wid not in initial_wids:
+                    raise RuntimeError(f"popup_select_main_window_missing:wid={wid}")
+                extra_wids = [w for w in initial_wids if w != wid]
+                if not popup_wid:
+                    if not extra_wids:
+                        raise RuntimeError("popup_select_no_popup_window")
+                    popup_wid = extra_wids[0]
+                elif popup_wid not in extra_wids:
+                    raise RuntimeError(
+                        f"popup_select_missing_window:popup_wid={popup_wid},extra={','.join(extra_wids)}"
+                    )
+
+                # Exclude ALL pre-existing same-PID windows (main, popup, and any siblings)
+                # from submenu discovery so only a newly opened submenu qualifies.
+                preexisting_wids = set(initial_wids)
+                non_popup_baseline = preexisting_wids - {popup_wid}
+
+                g1 = _win_geom(popup_wid, "parent_geom")
                 row1_x = g1["X"] + max(4, min(30, g1["WIDTH"] // 2))
                 row1_y = g1["Y"] + max(4, g1["HEIGHT"] // 2)
-                base_wids = {wid, popup_wid}
                 submenu_wid = ""
                 for _attempt in range(5):
-                    if time.monotonic() >= sel_deadline:
-                        break
-                    cur_extra = [w for w in self.list_pid_windows(target_pid) if w not in base_wids]
-                    if cur_extra:
-                        submenu_wid = cur_extra[0]
-                        break
-                    self.move_and_verify(row1_x, row1_y)
-                    self._run_xdo("click", "1")
+                    rem_move = _rem("open_submenu_move")
+                    self._move_pointer(row1_x, row1_y, timeout=min(0.5, rem_move))
+                    rem_click = _rem("open_submenu_click")
+                    c_res = self._run_xdo("click", "1", timeout=min(4.0, rem_click), check=False)
+                    if time.monotonic() > sel_deadline:
+                        raise RuntimeError("popup_select_timeout:open_submenu_click")
+                    if c_res.returncode != 0:
+                        raise RuntimeError(f"popup_parent_click_failed:rc={c_res.returncode}")
                     step_end = min(sel_deadline, time.monotonic() + 0.35)
                     while time.monotonic() < step_end:
-                        cur_extra = [w for w in self.list_pid_windows(target_pid) if w not in base_wids]
-                        if cur_extra:
-                            submenu_wid = cur_extra[0]
+                        cur_wids = _query_wids("wait_submenu")
+                        new_sub = [w for w in cur_wids if w not in preexisting_wids]
+                        if new_sub:
+                            submenu_wid = new_sub[0]
                             break
-                        time.sleep(0.02)
+                        if popup_wid not in cur_wids:
+                            raise RuntimeError(f"popup_closed_before_submenu:popup_wid={popup_wid}")
+                        sleep_s = min(0.02, max(0.0, step_end - time.monotonic()))
+                        if sleep_s <= 0.0:
+                            break
+                        time.sleep(sleep_s)
                     if submenu_wid:
                         break
                 if not submenu_wid:
                     raise RuntimeError(f"popup_submenu_not_opened:popup_wid={popup_wid}")
 
-                # Allow Wine submenu paint/layout to settle before clicking target item.
-                time.sleep(min(0.06, max(0.0, sel_deadline - time.monotonic())))
-                g2 = _win_geom(submenu_wid)
+                # Allow Wine submenu paint/layout to settle before verifying and clicking target item.
+                settle_sleep = min(0.06, max(0.0, sel_deadline - time.monotonic()))
+                if settle_sleep > 0.0:
+                    time.sleep(settle_sleep)
+                live_wids = _query_wids("submenu_live")
+                if submenu_wid not in live_wids:
+                    raise RuntimeError(f"popup_submenu_closed_without_item_click:submenu_wid={submenu_wid}")
+                g2 = _win_geom(submenu_wid, "submenu_geom")
                 sub_x = g2["X"] + max(4, min(30, g2["WIDTH"] // 2))
                 sub_y = g2["Y"] + ((2 * subrow - 1) * g2["HEIGHT"]) // (2 * subcount)
                 sub_y = max(g2["Y"] + 2, min(g2["Y"] + g2["HEIGHT"] - 3, sub_y))
 
+                item_clicked = False
                 closed = False
-                for _attempt in range(5):
-                    if time.monotonic() >= sel_deadline:
-                        break
-                    cur_extra = [w for w in self.list_pid_windows(target_pid) if w != wid]
-                    if not cur_extra:
-                        closed = True
-                        break
-                    self.move_and_verify(sub_x, sub_y)
-                    self._run_xdo("click", "1")
+                for attempt in range(5):
+                    if attempt > 0:
+                        pre_wids = _query_wids("submenu_pre_click")
+                        if submenu_wid not in pre_wids:
+                            if not item_clicked:
+                                raise RuntimeError(
+                                    f"popup_submenu_closed_without_item_click:submenu_wid={submenu_wid}"
+                                )
+                            if wid in pre_wids and popup_wid not in pre_wids and not [
+                                w for w in pre_wids if w not in non_popup_baseline
+                            ]:
+                                closed = True
+                                break
+                            raise RuntimeError(
+                                f"popup_select_unexpected_windows:wids={','.join(pre_wids)}"
+                            )
+                    rem_move = _rem("select_item_move")
+                    self._move_pointer(sub_x, sub_y, timeout=min(0.5, rem_move))
+                    rem_click = _rem("select_item_click")
+                    c_res = self._run_xdo("click", "1", timeout=min(4.0, rem_click), check=False)
+                    if time.monotonic() > sel_deadline:
+                        raise RuntimeError("popup_select_timeout:select_item_click")
+                    if c_res.returncode != 0:
+                        raise RuntimeError(f"popup_item_click_failed:rc={c_res.returncode}")
+                    item_clicked = True
                     step_end = min(sel_deadline, time.monotonic() + 0.35)
                     while time.monotonic() < step_end:
-                        cur_extra = [w for w in self.list_pid_windows(target_pid) if w != wid]
-                        if not cur_extra:
+                        post_wids = _query_wids("wait_close")
+                        if (
+                            wid in post_wids
+                            and popup_wid not in post_wids
+                            and submenu_wid not in post_wids
+                            and not [w for w in post_wids if w not in non_popup_baseline]
+                        ):
                             closed = True
                             break
-                        time.sleep(0.02)
+                        sleep_s = min(0.02, max(0.0, step_end - time.monotonic()))
+                        if sleep_s <= 0.0:
+                            break
+                        time.sleep(sleep_s)
                     if closed:
                         break
-                if not closed:
+                if not item_clicked or not closed:
                     raise RuntimeError(
-                        f"popup_select_not_closed:popup_wid={popup_wid},submenu_wid={submenu_wid}"
+                        f"popup_select_not_closed:popup_wid={popup_wid},"
+                        f"submenu_wid={submenu_wid},item_clicked={int(item_clicked)}"
                     )
                 return {
                     **base,
@@ -918,49 +1045,68 @@ class InputBridge:
                 if not (1 <= max_attempts <= 8):
                     raise ValueError(f"invalid_dismiss_attempts:{max_attempts}")
                 target_pid = self.get_window_pid(wid)
-                extra_wids = (
-                    [w for w in self.list_pid_windows(target_pid) if w != wid]
-                    if target_pid
-                    else []
-                )
+                if not target_pid:
+                    raise RuntimeError(f"dismiss_popup_no_pid:wid={wid}")
+
+                def _query_extra_wids() -> list[str]:
+                    cur = self.list_pid_windows_strict(target_pid)
+                    if wid not in cur:
+                        raise RuntimeError(f"dismiss_popup_main_window_missing:wid={wid}")
+                    return [w for w in cur if w != wid]
+
+                def _ensure_dismiss_focus() -> str:
+                    try:
+                        return self.verify_nofocus_target(wid)
+                    except RuntimeError:
+                        return self.ensure_focused(wid)
+
+                extra_wids = _query_extra_wids()
                 dismissed = 0
                 if extra_wids or force:
                     min_escapes = 2 if force else 1
                     for attempt in range(max_attempts):
                         if attempt >= min_escapes and not extra_wids:
                             break
-                        self._run_xdo("key", "Escape", check=False)
+                        _ensure_dismiss_focus()
+                        esc_res = self._run_xdo("key", "Escape", check=False)
+                        if esc_res.returncode != 0:
+                            raise RuntimeError(f"dismiss_popup_escape_failed:rc={esc_res.returncode}")
                         dismissed += 1
                         time.sleep(0.05)
-                        if target_pid:
-                            extra_wids = [w for w in self.list_pid_windows(target_pid) if w != wid]
+                        extra_wids = _query_extra_wids()
                         if not extra_wids and dismissed >= min_escapes:
                             break
                     if extra_wids:
-                        try:
-                            rx, ry = self.resolve_coords(
-                                {"coord": "outside", "side": "right", "margin": "40"}, geom
-                            )
-                            self.move_and_verify(rx, ry)
-                        except Exception:
-                            pass
-                        self._run_xdo("click", "1", check=False)
+                        rx, ry = self.resolve_coords(
+                            {"coord": "outside", "side": "right", "margin": "40"}, geom
+                        )
+                        self.move_and_verify(rx, ry)
+                        clk_res = self._run_xdo("click", "1", check=False)
+                        if clk_res.returncode != 0:
+                            raise RuntimeError(f"dismiss_popup_click_failed:rc={clk_res.returncode}")
                         time.sleep(0.05)
-                        self._run_xdo("key", "Escape", check=False)
+                        _ensure_dismiss_focus()
+                        esc_res = self._run_xdo("key", "Escape", check=False)
+                        if esc_res.returncode != 0:
+                            raise RuntimeError(f"dismiss_popup_escape_failed:rc={esc_res.returncode}")
                         dismissed += 1
                         time.sleep(0.05)
-                        if target_pid:
-                            extra_wids = [w for w in self.list_pid_windows(target_pid) if w != wid]
+                        extra_wids = _query_extra_wids()
+                if extra_wids:
+                    raise RuntimeError(f"dismiss_popup_stuck:remaining={','.join(extra_wids)}")
                 return {
                     **base,
                     "status": "ok",
                     "dismissed": dismissed,
-                    "remaining_wids": len(extra_wids),
+                    "remaining_wids": 0,
                     "focus_wid": self.get_focus(),
                 }
 
             if action == "wait_popup":
                 # Deprecated fallback: requires explicit before_wids baseline; prefer atomic open_popup.
+                timeout_s = _parse_bounded_float(
+                    req.get("timeout", "2.0"), "timeout", 0.0, 30.0, allow_zero=False
+                )
                 rx, ry = self.resolve_coords(req, geom)
                 sample_x = max(0, min(self.screen_w - 9, rx + 6))
                 sample_y = max(0, min(self.screen_h - 9, ry + 6))
@@ -968,8 +1114,8 @@ class InputBridge:
                 raw_bw = req.get("before_wids", "")
                 if not raw_bw:
                     raise ValueError("wait_popup_requires_before_wids_use_open_popup")
-                before_wids = {w.strip() for w in raw_bw.split(",") if w.strip().isdigit()}
-                deadline = time.monotonic() + float(req.get("timeout", "2.0"))
+                before_wids = {w.strip() for w in raw_bw.split(",") if _is_positive_ascii_int(w.strip())}
+                deadline = time.monotonic() + timeout_s
                 new_wids = []
                 after_wids = set(before_wids)
                 while time.monotonic() < deadline:
@@ -1069,31 +1215,44 @@ class InputBridge:
 
             if action == "key":
                 key = self._validate_key(req.get("key", ""))
-                post_delay = float(req.get("post_delay", "0"))
-                if post_delay < 0.0 or post_delay > 1.0:
-                    raise ValueError(f"invalid_post_delay:{post_delay}")
+                post_delay = _parse_bounded_float(
+                    req.get("post_delay", "0"), "post_delay", 0.0, 1.0, allow_zero=True
+                )
                 wait_windows = req.get("wait_windows", "")
                 if wait_windows not in ("", "more", "less"):
                     raise ValueError(f"invalid_wait_windows:{wait_windows}")
-                wait_timeout = float(req.get("wait_timeout", "0.35"))
-                if wait_timeout < 0.0 or wait_timeout > 2.0:
-                    raise ValueError(f"invalid_wait_timeout:{wait_timeout}")
+                wait_timeout = _parse_bounded_float(
+                    req.get("wait_timeout", "0.35"), "wait_timeout", 0.0, 2.0, allow_zero=True
+                )
                 focus_wid = self.verify_nofocus_target(wid) if nofocus else self.ensure_focused(wid)
-                target_pid = self.get_window_pid(wid) if wait_windows else ""
-                before_wids = set(self.list_pid_windows(target_pid)) if target_pid else set()
+                target_pid = ""
+                before_wids: set[str] = set()
+                if wait_windows:
+                    target_pid = self.get_window_pid(wid)
+                    if not target_pid:
+                        raise RuntimeError(f"key_wait_windows_no_pid:wid={wid}")
+                    before_wids = set(self.list_pid_windows_strict(target_pid))
+                    if wid not in before_wids:
+                        raise RuntimeError(f"key_wait_windows_baseline_incomplete:wid={wid}")
                 self._run_xdo("key", key)
                 window_changed = False
-                if wait_windows and target_pid:
+                if wait_windows:
                     w_deadline = time.monotonic() + wait_timeout
                     while time.monotonic() < w_deadline:
-                        cur_wids = set(self.list_pid_windows(target_pid))
+                        rem = w_deadline - time.monotonic()
+                        if rem <= 0.0:
+                            break
+                        cur_wids = set(self.list_pid_windows_strict(target_pid, timeout=min(4.0, rem)))
                         if wait_windows == "more" and len(cur_wids - before_wids) > 0:
                             window_changed = True
                             break
-                        if wait_windows == "less" and len(cur_wids) < len(before_wids):
+                        if wait_windows == "less" and wid in cur_wids and len(cur_wids) < len(before_wids):
                             window_changed = True
                             break
-                        time.sleep(0.02)
+                        sleep_s = min(0.02, max(0.0, w_deadline - time.monotonic()))
+                        if sleep_s <= 0.0:
+                            break
+                        time.sleep(sleep_s)
                 if post_delay > 0.0:
                     time.sleep(post_delay)
                 px, py = self.get_pointer()

@@ -937,6 +937,472 @@ class InputBridgeTests(unittest.TestCase):
         self.assertEqual(state["clicks"][:2], [(181, 101), (181, 101)])
         self.assertEqual(state["clicks"][2:], [(299, 118), (299, 118)])
 
+    def test_select_popup_item_requires_verified_submenu_click_and_excludes_siblings(self) -> None:
+        # (a1) {1001,1002} x2 -> {1001,1002,1003} -> {1001} without submenu click -> MUST fail
+        # (a2) Replacing the last query with exit 2 empty stdout -> MUST fail
+        for final_resp in (cp(0, "1001\n"), cp(2, "")):
+            with self.subTest(final_rc=final_resp.returncode):
+                seq = [cp(0, "1001\n1002\n"), cp(0, "1001\n1002\n"), cp(0, "1001\n1002\n1003\n"), final_resp]
+                state = {"idx": 0, "ptr": (0, 0), "clicks": []}
+
+                def fake_run(*args, _seq=seq, _st=state, **_kw):
+                    if args[:2] == ("search", "--onlyvisible"):
+                        if "--pid" in args:
+                            i = min(_st["idx"], len(_seq) - 1)
+                            _st["idx"] += 1
+                            return _seq[i]
+                        return cp(0, "1001\n")
+                    if args[:1] == ("getwindowname",):
+                        return cp(0, "Naptime Input\n")
+                    if args[:1] == ("getwindowgeometry",):
+                        w = args[2]
+                        if w == "1001":
+                            return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                        if w == "1002":
+                            return cp(0, "WINDOW=1002\nX=151\nY=88\nWIDTH=120\nHEIGHT=26\n")
+                        if w == "1003":
+                            return cp(0, "WINDOW=1003\nX=269\nY=88\nWIDTH=124\nHEIGHT=40\n")
+                    if args[:1] == ("getwindowpid",):
+                        return cp(0, "4242\n")
+                    if args[:1] == ("getwindowfocus",):
+                        return cp(0, "1001\n")
+                    if args[:1] == ("mousemove",):
+                        _st["ptr"] = (int(args[1]), int(args[2]))
+                        return cp(0)
+                    if args[:1] == ("getmouselocation",):
+                        return cp(0, f"X={_st['ptr'][0]}\nY={_st['ptr'][1]}\n")
+                    if args[:1] == ("click",):
+                        _st["clicks"].append(_st["ptr"])
+                        return cp(0)
+                    return cp(0)
+
+                bridge = self._make_bridge(fake_run)
+                ack = bridge.handle_request(
+                    {
+                        "seq": "1",
+                        "gen": "1",
+                        "title": "Naptime Input",
+                        "action": "select_popup_item",
+                        "popup_wid": "1002",
+                        "subrow": "2",
+                        "subcount": "2",
+                        "timeout": "1.0",
+                    }
+                )
+                self.assertEqual(ack["status"], "error", ack)
+                # Must never click on submenu coords (299, 118) or report closed=1
+                self.assertNotIn((299, 118), state["clicks"])
+
+        # (a3) Post-item-click query fails (exit 2 empty stdout) -> MUST fail (not ok, closed=1)
+        st_post = {"wids": ["1001", "1002"], "ptr": (0, 0), "clicks": 0, "fail_next": False}
+
+        def fake_run_post_err(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    if st_post["fail_next"]:
+                        return cp(2, "")
+                    return cp(0, "\n".join(st_post["wids"]) + "\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                w = args[2]
+                if w == "1001":
+                    return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if w == "1002":
+                    return cp(0, "WINDOW=1002\nX=151\nY=88\nWIDTH=120\nHEIGHT=26\n")
+                if w == "1003":
+                    return cp(0, "WINDOW=1003\nX=269\nY=88\nWIDTH=124\nHEIGHT=40\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                st_post["ptr"] = (int(args[1]), int(args[2]))
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, f"X={st_post['ptr'][0]}\nY={st_post['ptr'][1]}\n")
+            if args[:1] == ("click",):
+                st_post["clicks"] += 1
+                if st_post["clicks"] == 1:
+                    st_post["wids"] = ["1001", "1002", "1003"]
+                elif st_post["clicks"] == 2:
+                    st_post["fail_next"] = True
+                return cp(0)
+            return cp(0)
+
+        bridge_post = self._make_bridge(fake_run_post_err)
+        ack_post = bridge_post.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "select_popup_item",
+                "popup_wid": "1002",
+                "subrow": "2",
+                "subcount": "2",
+                "timeout": "1.0",
+            }
+        )
+        self.assertEqual(ack_post["status"], "error", ack_post)
+        self.assertIn("pid_windows_query_failed", str(ack_post["detail"]))
+
+        # (a4) Pre-existing same-PID sibling 1004 is excluded from submenu discovery
+        st_sib = {"wids": ["1001", "1002", "1004"], "ptr": (0, 0), "clicks": []}
+
+        def fake_run_sib(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    return cp(0, "\n".join(st_sib["wids"]) + "\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                w = args[2]
+                if w == "1001":
+                    return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if w == "1002":
+                    return cp(0, "WINDOW=1002\nX=151\nY=88\nWIDTH=120\nHEIGHT=26\n")
+                if w == "1003":
+                    return cp(0, "WINDOW=1003\nX=269\nY=88\nWIDTH=124\nHEIGHT=40\n")
+                if w == "1004":
+                    raise AssertionError("pre-existing sibling 1004 must never be queried as submenu")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("mousemove",):
+                st_sib["ptr"] = (int(args[1]), int(args[2]))
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, f"X={st_sib['ptr'][0]}\nY={st_sib['ptr'][1]}\n")
+            if args[:1] == ("click",):
+                st_sib["clicks"].append(st_sib["ptr"])
+                if len(st_sib["clicks"]) == 1:
+                    st_sib["wids"] = ["1001", "1002", "1004", "1003"]
+                elif len(st_sib["clicks"]) == 2:
+                    st_sib["wids"] = ["1001", "1004"]
+                return cp(0)
+            return cp(0)
+
+        bridge_sib = self._make_bridge(fake_run_sib)
+        ack_sib = bridge_sib.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "select_popup_item",
+                "popup_wid": "1002",
+                "subrow": "2",
+                "subcount": "2",
+                "timeout": "1.0",
+            }
+        )
+        self.assertEqual(ack_sib["status"], "ok", ack_sib)
+        self.assertEqual(ack_sib["submenu_wid"], "1003")
+        self.assertEqual(ack_sib["closed"], 1)
+
+    def test_dismiss_popup_propagates_move_failure_checks_focus_and_rejects_stuck(self) -> None:
+        # (b1) Stuck {1001,1002} + mousemove failure -> MUST NOT click stale pointer, MUST return error
+        st = {"clicks": 0, "escapes": 0, "focus": "1001", "move_fails": True}
+
+        def fake_run(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    return cp(0, "1001\n1002\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n" if args[1] in ("1001", "1002") else "9999\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, f"{st['focus']}\n")
+            if args[:1] == ("windowfocus",):
+                return cp(0)
+            if args[:1] == ("mousemove",):
+                if st["move_fails"]:
+                    raise RuntimeError("mousemove_boom")
+                return cp(0)
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=10\nY=10\n" if st["move_fails"] else "X=320\nY=160\n")
+            if args[:1] == ("key",):
+                st["escapes"] += 1
+                return cp(0)
+            if args[:1] == ("click",):
+                st["clicks"] += 1
+                return cp(0)
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run)
+        ack_mv = bridge.handle_request(
+            {"seq": "1", "gen": "1", "title": "Naptime Input", "action": "dismiss_popup", "attempts": "2"}
+        )
+        self.assertEqual(ack_mv["status"], "error", ack_mv)
+        self.assertIn("mousemove_boom", str(ack_mv["detail"]))
+        self.assertEqual(st["clicks"], 0)
+
+        # (b2) Even when mousemove + outside click succeed, stuck {1001,1002} MUST fail (not ok, remaining_wids=1)
+        st["move_fails"] = False
+        st["clicks"] = 0
+        ack_stuck = bridge.handle_request(
+            {"seq": "2", "gen": "1", "title": "Naptime Input", "action": "dismiss_popup", "attempts": "2"}
+        )
+        self.assertEqual(ack_stuck["status"], "error", ack_stuck)
+        self.assertIn("dismiss_popup_stuck", str(ack_stuck["detail"]))
+        self.assertEqual(st["clicks"], 1)
+
+        # (b3) Foreign window keeps focus -> MUST fail BEFORE sending Escape
+        st["focus"] = "9999"
+        st["escapes"] = 0
+        ack_focus = bridge.handle_request(
+            {"seq": "3", "gen": "1", "title": "Naptime Input", "action": "dismiss_popup", "attempts": "2"}
+        )
+        self.assertEqual(ack_focus["status"], "error", ack_focus)
+        self.assertIn("focus_mismatch", str(ack_focus["detail"]))
+        self.assertEqual(st["escapes"], 0)
+
+    def test_key_wait_windows_rejects_query_error_and_non_ascii_zero_ids(self) -> None:
+        # (c1) key=Return, wait_windows=less: {1001,1002} -> exit 2 empty stdout MUST fail (not window_changed=1)
+        st = {"sent_key": False}
+
+        def fake_run_err(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    return cp(2, "") if st["sent_key"] else cp(0, "1001\n1002\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("key",):
+                st["sent_key"] = True
+                return cp(0)
+            return cp(0)
+
+        bridge_err = self._make_bridge(fake_run_err)
+        ack_err = bridge_err.handle_request(
+            {
+                "seq": "1",
+                "gen": "1",
+                "title": "Naptime Input",
+                "action": "key",
+                "key": "Return",
+                "nofocus": "1",
+                "wait_windows": "less",
+                "wait_timeout": "0.15",
+            }
+        )
+        self.assertEqual(ack_err["status"], "error", ack_err)
+        self.assertIn("pid_windows_query_failed", str(ack_err["detail"]))
+
+        # (c2) Non-ASCII / zero IDs (PID '０', popup '0', submenu '٣') MUST be rejected before dispatch
+        for label, pid_out, wids_seq, popup_req in (
+            ("fullwidth_zero_pid", "０\n", ["1001\n1002\n"], "1002"),
+            ("zero_popup_wid", "4242\n", ["1001\n0\n"], "0"),
+            ("arabic_submenu_wid", "4242\n", ["1001\n1002\n", "1001\n1002\n٣\n"], "1002"),
+        ):
+            with self.subTest(case=label):
+                s = {"idx": 0, "clicks": 0, "ptr": (0, 0)}
+
+                def fake_run_bad(*args, _pid=pid_out, _wseq=wids_seq, _s=s, **_kw):
+                    if args[:2] == ("search", "--onlyvisible"):
+                        if "--pid" in args:
+                            i = min(_s["idx"], len(_wseq) - 1)
+                            _s["idx"] += 1
+                            return cp(0, _wseq[i])
+                        return cp(0, "1001\n")
+                    if args[:1] == ("getwindowname",):
+                        return cp(0, "Naptime Input\n")
+                    if args[:1] == ("getwindowgeometry",):
+                        return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                    if args[:1] == ("getwindowpid",):
+                        return cp(0, _pid)
+                    if args[:1] == ("getwindowfocus",):
+                        return cp(0, "1001\n")
+                    if args[:1] == ("mousemove",):
+                        _s["ptr"] = (int(args[1]), int(args[2]))
+                        return cp(0)
+                    if args[:1] == ("getmouselocation",):
+                        return cp(0, f"X={_s['ptr'][0]}\nY={_s['ptr'][1]}\n")
+                    if args[:1] == ("click",):
+                        _s["clicks"] += 1
+                        return cp(0)
+                    return cp(0)
+
+                b = self._make_bridge(fake_run_bad)
+                ack_bad = b.handle_request(
+                    {
+                        "seq": "1",
+                        "gen": "1",
+                        "title": "Naptime Input",
+                        "action": "select_popup_item",
+                        "popup_wid": popup_req,
+                        "subrow": "1",
+                        "subcount": "2",
+                        "timeout": "0.5",
+                    }
+                )
+                self.assertEqual(ack_bad["status"], "error", ack_bad)
+                if label in ("fullwidth_zero_pid", "zero_popup_wid"):
+                    self.assertEqual(s["clicks"], 0)
+
+        # (c3) Unused nt_in_popup_key helper is removed while active popup helpers remain
+        helper_src = (Path(ib.__file__).resolve().parent / "input_helper.dm").read_text(encoding="utf-8")
+        self.assertNotIn("/proc/nt_in_popup_key(", helper_src)
+        self.assertIn("/proc/nt_in_select_popup_item(", helper_src)
+        self.assertIn("/proc/nt_in_dismiss_popup(", helper_src)
+
+    def test_open_popup_requires_completed_settle_and_select_popup_enforces_deadline(self) -> None:
+        # (d1) Fake clock: open_popup patch changes at 1.98s on 2.0s timeout (80ms settle) -> MUST fail
+        clk = {"t": 100.0}
+
+        def fake_mono() -> float:
+            return clk["t"]
+
+        def fake_sleep(dt: float) -> None:
+            clk["t"] += max(0.0, dt)
+
+        def fake_run_open(*args, **_kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowpid",):
+                return cp(0, "4242\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("getmouselocation",):
+                return cp(0, "X=87\nY=88\n")
+            if args[:1] == ("click",):
+                clk["t"] = 100.0
+                return cp(0)
+            return cp(0)
+
+        bridge = self._make_bridge(fake_run_open)
+        patch_calls = {"n": 0}
+
+        def late_patch(*_a, **_k):
+            patch_calls["n"] += 1
+            if patch_calls["n"] == 1:
+                return b"\x20\xe0\xc0" * 81
+            # Change root patch only at/after 1.98s (only 20ms left before 2.0s deadline, < 80ms settle)
+            if clk["t"] >= 101.97:
+                return b"\xe0\xe0\xe0" * 81
+            return b"\x20\xe0\xc0" * 81
+
+        bridge.sample_root_patch = late_patch  # type: ignore[method-assign]
+        with mock.patch.object(ib.time, "monotonic", side_effect=fake_mono), mock.patch.object(
+            ib.time, "sleep", side_effect=fake_sleep
+        ):
+            ack_unsettle = bridge.handle_request(
+                {
+                    "seq": "1",
+                    "gen": "1",
+                    "title": "Naptime Input",
+                    "action": "open_popup",
+                    "coord": "dm",
+                    "x": "48",
+                    "y": "112",
+                    "map_x": "0",
+                    "map_y": "0",
+                    "map_w": "160",
+                    "map_h": "160",
+                    "inner_w": "240",
+                    "inner_h": "240",
+                    "timeout": "2.0",
+                    "settle": "0.08",
+                }
+            )
+        self.assertEqual(ack_unsettle["status"], "error", ack_unsettle)
+        self.assertIn("popup_not_settled", str(ack_unsettle["detail"]))
+
+        # (d2) Non-finite durations rejected BEFORE clicking
+        clk_clicks = {"n": 0}
+
+        def fake_run_nan(*args, **_kw):
+            if args[:1] == ("click",):
+                clk_clicks["n"] += 1
+            return fake_run_open(*args, **_kw)
+
+        bridge_nan = self._make_bridge(fake_run_nan)
+        for bad_field, bad_val in (("timeout", "nan"), ("timeout", "inf"), ("settle", "nan")):
+            ack_nan = bridge_nan.handle_request(
+                {
+                    "seq": "1",
+                    "gen": "1",
+                    "title": "Naptime Input",
+                    "action": "open_popup",
+                    "coord": "dm",
+                    "x": "48",
+                    "y": "112",
+                    "map_x": "0",
+                    "map_y": "0",
+                    "map_w": "160",
+                    "map_h": "160",
+                    "inner_w": "240",
+                    "inner_h": "240",
+                    bad_field: bad_val,
+                }
+            )
+            self.assertEqual(ack_nan["status"], "error", ack_nan)
+            self.assertIn("invalid_", str(ack_nan["detail"]))
+        self.assertEqual(clk_clicks["n"], 0)
+
+        # (d3) select_popup_item with 100ms timeout and 110ms delayed PID search -> MUST fail with ZERO clicks
+        clk2 = {"t": 200.0}
+        sel_state = {"pid_searches": 0, "clicks": 0, "timeouts": []}
+
+        def fake_run_sel(*args, **kw):
+            if args[:2] == ("search", "--onlyvisible"):
+                if "--pid" in args:
+                    sel_state["pid_searches"] += 1
+                    sel_state["timeouts"].append(kw.get("timeout"))
+                    clk2["t"] += 0.11
+                    return cp(0, "1001\n1002\n")
+                return cp(0, "1001\n")
+            if args[:1] == ("getwindowname",):
+                return cp(0, "Naptime Input\n")
+            if args[:1] == ("getwindowgeometry",):
+                return cp(0, "WINDOW=1001\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+            if args[:1] == ("getwindowpid",):
+                sel_state["timeouts"].append(kw.get("timeout"))
+                return cp(0, "4242\n")
+            if args[:1] == ("getwindowfocus",):
+                return cp(0, "1001\n")
+            if args[:1] == ("click",):
+                sel_state["clicks"] += 1
+                return cp(0)
+            return cp(0)
+
+        bridge_sel = self._make_bridge(fake_run_sel)
+        with mock.patch.object(ib.time, "monotonic", side_effect=lambda: clk2["t"]), mock.patch.object(
+            ib.time, "sleep", side_effect=lambda dt: clk2.__setitem__("t", clk2["t"] + max(0.0, dt))
+        ):
+            ack_sel = bridge_sel.handle_request(
+                {
+                    "seq": "1",
+                    "gen": "1",
+                    "title": "Naptime Input",
+                    "action": "select_popup_item",
+                    "popup_wid": "1002",
+                    "subrow": "2",
+                    "subcount": "2",
+                    "timeout": "0.1",
+                }
+            )
+        self.assertEqual(ack_sel["status"], "error", ack_sel)
+        self.assertIn("popup_select_timeout", str(ack_sel["detail"]))
+        self.assertEqual(sel_state["clicks"], 0)
+        self.assertTrue(all(t is not None and t <= 0.1 + 1e-6 for t in sel_state["timeouts"]))
+
     def test_list_windows_clean_nomatch_and_match(self) -> None:
         # Clean no-match: xdotool search returns rc=1 with empty stdout and empty stderr.
         def fake_nomatch(*args, **_kw):
