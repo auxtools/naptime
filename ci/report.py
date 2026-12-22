@@ -601,6 +601,207 @@ def select_client_suites(filter_prefix="", exact=False, root=None):
     return sorted(matched)
 
 
+def interactive_catalog(root=None):
+    base = ROOT if root is None else Path(root)
+    assets = ASSETS if root is None else base / "report"
+    reports_map = lookup("reports.tsv") if root is None else _read_tsv(assets / "reports.tsv")
+    path = base / "client" / "interactive.dme"
+    if not path.is_file():
+        return {}
+    source = path.read_text(encoding="utf-8")
+    lines = {line.split("(")[0]: i for i, line in enumerate(source.splitlines(), 1) if line.startswith("/proc/")}
+    rel = path.relative_to(base).as_posix()
+    cases = {}
+    for name, proc, args in registrations(source, path):
+        if proc not in lines:
+            raise ValueError(f"Missing test target {proc} for {name} in {path}")
+        if name in cases:
+            raise ValueError(f"Duplicate test {name}")
+        cases[name] = dict(
+            id=name,
+            suite="interactive",
+            file=f"{rel}#L{lines[proc]}",
+            refs=[],
+            bugs=list(dm_reports(args, path)),
+        )
+    _mark_exact(cases)
+    missing = {n for case in cases.values() for n in case["bugs"]} - reports_map.keys()
+    if missing:
+        raise ValueError(f"Missing report titles: {sorted(missing)}")
+    return cases
+
+
+# Explicitly reviewed client safety skips permitted to remain neutral on their
+# specific affected build range. All other client SKIP outcomes fail the gate.
+REVIEWED_CLIENT_SAFETY_SKIPS = {
+    "client/browser/lifecycle/remove_focused": lambda v: v[0] == 516 and v[1] < 1683,
+    "client/input/macro/click_missing_args": lambda v: v[0] == 515 and v[1] <= 1645,
+}
+
+
+def is_reviewed_client_skip(case_id, version, reason):
+    if not reason or not str(reason).strip():
+        return False
+    pred = REVIEWED_CLIENT_SAFETY_SKIPS.get(case_id)
+    if pred is None or not version:
+        return False
+    parts = str(version).split(".")
+    if len(parts) != 2:
+        return False
+    try:
+        parsed = (int(parts[0]), int(parts[1]))
+    except ValueError:
+        return False
+    return bool(pred(parsed))
+
+
+def summarize_manual_outcomes(
+    path,
+    expected_cases=None,
+    *,
+    expected_build=None,
+    expected_environment=None,
+    registered_cases=None,
+):
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise ValueError(f"Missing manual outcomes log: {file_path}")
+    records = []
+    required_keys = ("run", "build", "environment", "fixture_rev", "case_id", "trial_token", "attempt", "action")
+    for lineno, line in enumerate(file_path.read_text(encoding="utf-8").splitlines(), 1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            rec = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Malformed JSON in manual outcomes at {file_path}:{lineno}: {exc}") from exc
+        if not isinstance(rec, dict):
+            raise ValueError(f"Malformed manual outcome record at {file_path}:{lineno}")
+        missing_keys = [
+            k for k in required_keys if k not in rec or rec[k] is None or (isinstance(rec[k], str) and not rec[k].strip())
+        ]
+        if missing_keys:
+            raise ValueError(f"Missing fields {missing_keys} at {file_path}:{lineno}")
+        attempt = rec["attempt"]
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+            raise ValueError(f"Invalid attempt {attempt!r} at {file_path}:{lineno}")
+        records.append(rec)
+    if not records:
+        raise ValueError(f"Manual outcomes log is empty: {file_path}")
+
+    allowed_registered = set(registered_cases) if registered_cases is not None else None
+    allowed_selected = set(expected_cases) if expected_cases is not None else None
+    seen_tokens = set()
+    case_state = {}
+    replays = 0
+    interruptions = 0
+    ever_failed = set()
+    run_id = None
+    build_id = None
+    env_name = None
+    fixture_rev = None
+    for rec in records:
+        cur_run = str(rec["run"]).strip()
+        cur_build = str(rec["build"]).strip()
+        cur_env = str(rec["environment"]).strip()
+        cur_rev = str(rec["fixture_rev"]).strip()
+        if run_id is None:
+            run_id = cur_run
+        elif cur_run != run_id:
+            raise ValueError(f"Mismatched manual run ID {cur_run!r} (expected {run_id!r})")
+        if build_id is None:
+            build_id = cur_build
+        elif cur_build != build_id:
+            raise ValueError(f"Mismatched manual build {cur_build!r} (expected {build_id!r})")
+        if env_name is None:
+            env_name = cur_env
+        elif cur_env != env_name:
+            raise ValueError(f"Mismatched manual environment {cur_env!r} (expected {env_name!r})")
+        if fixture_rev is None:
+            fixture_rev = cur_rev
+        elif cur_rev != fixture_rev:
+            raise ValueError(f"Mismatched manual fixture_rev {cur_rev!r} (expected {fixture_rev!r})")
+        if expected_build is not None and cur_build != str(expected_build):
+            raise ValueError(f"Unexpected manual build {cur_build!r} (expected {expected_build!r})")
+        if expected_environment is not None and cur_env != str(expected_environment):
+            raise ValueError(f"Unexpected manual environment {cur_env!r} (expected {expected_environment!r})")
+
+        cid = str(rec["case_id"]).strip()
+        if not cid.startswith("client/interactive/"):
+            raise ValueError(f"Unregistered manual case {cid!r}")
+        if allowed_registered is not None and cid not in allowed_registered:
+            raise ValueError(f"Unregistered manual case {cid!r}")
+        if allowed_selected is not None and cid not in allowed_selected:
+            raise ValueError(f"Unselected manual case {cid!r}")
+
+        tok = str(rec["trial_token"]).strip()
+        attempt = rec["attempt"]
+        action = str(rec["action"]).strip().lower()
+        if action not in ("pass", "fail", "skip", "replay", "interrupted", "interrupt"):
+            raise ValueError(f"Unknown manual action {rec['action']!r} for {cid}")
+        if tok in seen_tokens:
+            raise ValueError(f"Duplicate manual action for token {tok!r} on {cid}")
+        seen_tokens.add(tok)
+
+        info = case_state.setdefault(cid, {"last_attempt": 0, "final": None, "pending_replay": False})
+        if attempt != info["last_attempt"] + 1:
+            raise ValueError(f"Non-increasing attempt {attempt} after {info['last_attempt']} for {cid}")
+        if action == "replay":
+            if info["final"] is not None:
+                raise ValueError(f"Illegal Replay after terminal {info['final']!r} for {cid}")
+            replays += 1
+            info["last_attempt"] = attempt
+            info["pending_replay"] = True
+        elif action in ("interrupted", "interrupt"):
+            if info["final"] is not None:
+                raise ValueError(f"Illegal Interrupted after terminal {info['final']!r} for {cid}")
+            interruptions += 1
+            info["last_attempt"] = attempt
+            info["final"] = "interrupted"
+            info["pending_replay"] = False
+        else:
+            if info["final"] is not None:
+                raise ValueError(f"Duplicate terminal action {action!r} after {info['final']!r} for {cid}")
+            info["last_attempt"] = attempt
+            info["final"] = action
+            info["pending_replay"] = False
+            if action == "fail":
+                ever_failed.add(cid)
+
+    finals = {cid: st["final"] for cid, st in case_state.items() if st["final"] is not None}
+    incomplete_replays = sorted(cid for cid, st in case_state.items() if st["final"] is None)
+    missing_expected = sorted(allowed_selected - set(finals)) if allowed_selected is not None else []
+    counts = Counter(finals.values())
+    if incomplete_replays or (missing_expected and not interruptions):
+        verdict_name, code = "ERROR", 2
+    elif ever_failed or counts["fail"]:
+        verdict_name, code = "FAIL", 1
+    elif not finals or counts["skip"] or interruptions or missing_expected:
+        verdict_name, code = "NEUTRAL", 3
+    else:
+        verdict_name, code = "PASS", 0
+    return {
+        "run": run_id,
+        "build": build_id,
+        "environment": env_name,
+        "fixture_rev": fixture_rev,
+        "verdict": verdict_name,
+        "exit_code": code,
+        "final_outcomes": finals,
+        "incomplete_replays": incomplete_replays,
+        "missing_expected": missing_expected,
+        "counts": {
+            "pass": counts["pass"],
+            "fail": counts["fail"],
+            "skip": counts["skip"],
+            "replay": replays,
+            "interrupted": interruptions,
+        },
+        "total_records": len(records),
+    }
+
+
 def catalog(client=False):
     if client:
         return client_catalog()

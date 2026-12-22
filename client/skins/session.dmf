@@ -1,0 +1,30 @@
+macro "macro"
+
+window "default"
+	elem "default"
+		type = MAIN
+		pos = 40,40
+		size = 480x360
+		title = "Naptime Session"
+		is-default = true
+		is-visible = true
+		can-resize = true
+		can-minimize = true
+		is-maximized = false
+		is-minimized = false
+	elem "map"
+		type = MAP
+		pos = 0,0
+		size = 480x270
+		is-default = true
+	elem "session_input"
+		type = INPUT
+		pos = 0,270
+		size = 480x30
+		text = "session-sentinel"
+	elem "session_label"
+		type = LABEL
+		pos = 0,300
+		size = 480x60
+		text = "label-sentinel"
+		is-visible = true

@@ -29,8 +29,11 @@ CLIENT_DEFAULT_BUILDS = (
     "516.1667",
     "516.1677",
     "516.1678",
+    "516.1681",
+    "516.1682",
 )
-REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering"})
+REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering", "input", "sound", "session"})
+CLIENT_RUN_TIMEOUT = 600
 VERSIONS = (ROOT / "builds.txt").read_text().split()
 ARCHIVES = {name: digest for digest, name in (row.split() for row in (ROOT / "ci/archives.sha256").read_text().splitlines())}
 CASES = report.catalog()
@@ -234,20 +237,26 @@ def run_client(version, suite, folder, expected_cases):
         suite,
         folder / f"{version}-{suite}.log",
         expected_cases=expected_cases,
-        timeout=300,
+        timeout=CLIENT_RUN_TIMEOUT,
         require_daemon=True,
     )
     has_xpass = False
+    has_disallowed_skip = False
     for name, (state, message) in rows.items():
         if state in "efx":
             print(version, name, state, message)
         if state == "x":
             has_xpass = True
+        elif state == "s" and not report.is_reviewed_client_skip(name, version, message):
+            has_disallowed_skip = True
+            print(f"{version} {suite}: disallowed skip {name} ({message})")
     if suite in REQUIRED_CLIENT_SUITES and _is_suite_wholly_unavailable(rows):
         print(f"{version} {suite}: {suite} suite is wholly unavailable", flush=True)
         return False
     if has_xpass:
         print(f"{version} {suite}: unexpected pass requires review", flush=True)
+        return False
+    if has_disallowed_skip:
         return False
     return expected in (0, 3)
 
@@ -301,6 +310,8 @@ def combine(full, client=False, client_suite=None):
         logs = []
         incomplete = False
         required_unavailable = False
+        has_xpass = False
+        has_disallowed_skip = False
         for version in builds("wine", full, client=True):
             for suite in selected_suites:
                 path = Path("results") / "client" / "wine" / f"{version}-{suite}.log"
@@ -310,6 +321,13 @@ def combine(full, client=False, client_suite=None):
                     if suite in REQUIRED_CLIENT_SUITES and _is_suite_wholly_unavailable(rows):
                         required_unavailable = True
                         print(f"{path}: {suite} suite is wholly unavailable")
+                    for name, (state, message) in rows.items():
+                        if state == "x":
+                            has_xpass = True
+                            print(f"{path}: unexpected pass {name}")
+                        elif state == "s" and not report.is_reviewed_client_skip(name, version, message):
+                            has_disallowed_skip = True
+                            print(f"{path}: disallowed skip {name} ({message})")
                     logs.append(("wine", path, text))
                 except (OSError, ValueError) as exc:
                     incomplete = True
@@ -328,7 +346,7 @@ def combine(full, client=False, client_suite=None):
             )
         if incomplete:
             return 2
-        if required_unavailable:
+        if required_unavailable or has_xpass or has_disallowed_skip:
             return 1
         return status
     logs = []

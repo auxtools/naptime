@@ -12,7 +12,7 @@ Run naptime in a temporary directory.
                         Use diagnostics, progress, compiler_projects, or a .dme name in isolated/.
   --client              Run automated Dream Seeker client suites in client/ under Wine and Xvfb.
   --client-suite NAME   Run a single automated client suite (requires --client).
-  --interactive         Run the interactive Dream Seeker client suite (reserved).
+  --interactive         Run manual Dream Seeker trials in client/interactive.dme (requires --client).
   --build VERSION       Run a build listed in builds.txt using BYOND_ROOT.
   --filter PREFIX       Select cases equal to PREFIX or starting with PREFIX/.
   --exact               Match only the case named by --filter.
@@ -37,6 +37,7 @@ Examples
   ./run.sh --build 515.1637 --seed 42
   ./run.sh --suite strings --list
   ./run.sh --client --client-suite skin --verbose
+  ./run.sh --client --interactive --list
 HELP
 }
 
@@ -90,7 +91,8 @@ while (( $# )); do
     shift
 done
 if (( interactive_mode )); then
-    fail "Interactive client mode is not yet implemented."
+    [[ $client_mode == 1 ]] || fail "--interactive requires --client"
+    [[ -z $client_suite ]] || fail "Cannot combine --interactive with --client-suite"
 fi
 [[ -z $client_suite || $client_mode == 1 ]] || fail "--client-suite requires --client"
 [[ $client_mode == 0 || $world == naptime ]] || fail "Cannot combine --suite with --client"
@@ -114,6 +116,68 @@ if [[ -n $build ]]; then
     bin="$BYOND_ROOT/$build/$platform/byond/bin"
 fi
 if [[ -n $bin ]]; then bin=$(cd "$bin" && pwd) || exit 2; fi
+
+if (( interactive_mode )); then
+    [[ -f client/interactive.dme ]] || fail "Missing client/interactive.dme"
+    [[ -f client/wine_client.py ]] || fail "Missing client/wine_client.py"
+    python_bin=${PYTHON:-python3}
+    command -v "$python_bin" >/dev/null 2>&1 || fail "Missing Python interpreter $python_bin"
+    if [[ $params == *list=1* ]]; then
+        cmd=("$python_bin" client/wine_client.py --suite interactive --repo-root "$PWD" --params "${params}filter=$filter" --list)
+        [[ -n $bin ]] && cmd+=(--bin-dir "$bin")
+        [[ -n $build ]] && cmd+=(--build "$build")
+        status=0
+        "${cmd[@]}" || status=$?
+        case $status in
+            0|1|2|3) exit "$status" ;;
+            *) exit 2 ;;
+        esac
+    fi
+    if [[ ${GITHUB_ACTIONS:-} == true || ${CI:-} == true ]]; then
+        fail "Interactive manual trials cannot run in unattended CI."
+    fi
+    if [[ -z ${DISPLAY:-} ]]; then
+        fail "Interactive mode requires an operator-visible DISPLAY."
+    fi
+    artifacts_root=${NAPTIME_CLIENT_ARTIFACTS:-}
+    if [[ -z $artifacts_root ]]; then
+        if [[ -n ${NAPTIME_DEV:-} && -d $NAPTIME_DEV/local ]]; then
+            artifacts_root="$NAPTIME_DEV/local/client-artifacts"
+        elif [[ -d ../local ]]; then
+            artifacts_root="$(cd ../local && pwd)/client-artifacts"
+        else
+            artifacts_root="$PWD/local/client-artifacts"
+        fi
+    fi
+    mkdir -p "$artifacts_root"
+    if [[ ! -f $artifacts_root/CACHEDIR.TAG ]]; then
+        printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a directory cache tag created by naptime.\n' > "$artifacts_root/CACHEDIR.TAG"
+    fi
+    run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    manual_dir="$artifacts_root/manual/$run_id"
+    mkdir -p "$manual_dir"
+    manual_log="$manual_dir/outcomes.jsonl"
+    export NAPTIME_INTERACTIVE_LOG="$manual_log"
+    export NAPTIME_INTERACTIVE_RUN="$run_id"
+    export NAPTIME_CLIENT_USE_EXISTING_DISPLAY=1
+    cmd=(
+        "$python_bin" client/wine_client.py
+        --suite interactive
+        --repo-root "$PWD"
+        --params "${params}interactive=1&manual_run=${run_id}&filter=${filter}"
+        --artifacts-dir "$artifacts_root"
+        --save-artifacts always
+    )
+    [[ -n $bin ]] && cmd+=(--bin-dir "$bin")
+    [[ -n $build ]] && cmd+=(--build "$build")
+    status=0
+    "${cmd[@]}" || status=$?
+    echo "Manual interactive outcomes directory: $manual_dir" >&2
+    case $status in
+        0|1|2|3) exit "$status" ;;
+        *) exit 2 ;;
+    esac
+fi
 
 if (( client_mode )); then
     [[ -f client/wine_client.py ]] || fail "Missing client/wine_client.py"

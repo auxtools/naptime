@@ -1,0 +1,1354 @@
+#include "skins/input.dmf"
+#include "skins/input_dms.dms"
+#include "../framework/runner.dm"
+#include "../framework/client.dm"
+#include "proactive_input.dm"
+#include "input_helper.dm"
+
+/world
+	name = "naptime_input"
+	maxx = 7
+	maxy = 7
+	maxz = 2
+	view = 2
+	icon_size = 32
+	turf = /turf/nt_floor
+	mob = /mob/nt_tester
+
+/turf/nt_floor
+	name = "floor"
+	mouse_opacity = 2
+
+/turf/nt_floor/New()
+	..()
+	icon = nt_in_icon_solid("#202020")
+
+/turf/nt_vis_red
+	name = "vis_red"
+	mouse_opacity = 2
+
+/turf/nt_vis_red/New()
+	..()
+	icon = nt_in_icon_solid("#e02020")
+
+/mob/nt_tester
+	name = "tester"
+	mouse_opacity = 2
+
+/mob/nt_tester/New()
+	..()
+	icon = nt_in_icon_solid("#d0d0d0")
+
+/obj/nt_target_a
+	name = "target_a"
+	mouse_opacity = 2
+
+/obj/nt_target_a/New()
+	..()
+	icon = nt_in_icon_solid("#e02020")
+
+/obj/nt_target_b
+	name = "target_b"
+	mouse_opacity = 2
+
+/obj/nt_target_b/New()
+	..()
+	icon = nt_in_icon_solid("#2060e0")
+
+/obj/nt_hud_src
+	name = "hud_src"
+	screen_loc = "1,1"
+	mouse_opacity = 2
+
+/obj/nt_hud_src/New()
+	..()
+	icon = nt_in_icon_solid("#20c040")
+
+/obj/nt_hud_dst
+	name = "hud_dst"
+	screen_loc = "5,1"
+	mouse_opacity = 2
+
+/obj/nt_hud_dst/New()
+	..()
+	icon = nt_in_icon_solid("#e0c020")
+
+/obj/nt_lower_plane
+	name = "lower_plane"
+	plane = 1
+	layer = 4
+	mouse_opacity = 2
+
+/obj/nt_lower_plane/New()
+	..()
+	icon = nt_in_icon_solid("#20a0e0")
+
+/obj/nt_upper_half
+	name = "upper_half"
+	plane = 2
+	layer = 4
+	icon = 'fixtures/half_opaque.png'
+	mouse_opacity = 1
+
+/obj/nt_zero_opacity
+	name = "zero_opacity"
+	plane = 3
+	layer = 5
+	mouse_opacity = 0
+
+/obj/nt_zero_opacity/New()
+	..()
+	icon = nt_in_icon_solid("#c020c0")
+
+/obj/nt_alpha_holder
+	name = "alpha_holder"
+	icon = 'fixtures/blank32.png'
+	mouse_opacity = 1
+
+/obj/nt_vis_holder
+	name = "vis_holder"
+	mouse_opacity = 1
+
+/obj/nt_vis_upper
+	name = "vis_upper"
+	mouse_opacity = 2
+
+/obj/nt_vis_upper/New()
+	..()
+	icon = nt_in_icon_solid("#a040e0")
+
+/obj/nt_relay
+	name = "relay"
+	mouse_opacity = 2
+
+/obj/nt_asym
+	name = "asym_rot"
+	icon = 'fixtures/asym_patch.png'
+	mouse_opacity = 1
+
+/obj/nt_asym_ctrl
+	name = "asym_ctrl"
+	mouse_opacity = 1
+
+/obj/nt_asym_ctrl/New()
+	..()
+	icon = turn(icon('fixtures/asym_patch.png'), 90)
+
+/obj/nt_override_target
+	name = "hidden_target"
+	mouse_opacity = 2
+
+/obj/nt_override_target/New()
+	..()
+	icon = nt_in_icon_solid("#e08020")
+
+// Client callback recorder (single layer, delegates via ..())
+/client/Click(object, location, control, params)
+	nt_in_record(src, list("kind" = "click", "src" = object, "loc" = location, "ctrl" = control, "params" = params))
+	return ..()
+
+/client/DblClick(object, location, control, params)
+	nt_in_record(src, list("kind" = "dblclick", "src" = object, "loc" = location, "ctrl" = control, "params" = params))
+	return ..()
+
+/client/MouseDown(object, location, control, params)
+	nt_in_record(src, list("kind" = "mousedown", "src" = object, "loc" = location, "ctrl" = control, "params" = params))
+	return ..()
+
+/client/MouseUp(object, location, control, params)
+	nt_in_record(src, list("kind" = "mouseup", "src" = object, "loc" = location, "ctrl" = control, "params" = params))
+	return ..()
+
+/client/MouseDrag(src_object, over_object, src_location, over_location, src_control, over_control, params)
+	nt_in_record(src, list("kind" = "mousedrag", "src" = src_object, "over" = over_object, "loc" = src_location, "over_loc" = over_location, "ctrl" = src_control, "over_ctrl" = over_control, "params" = params))
+	return ..()
+
+/client/MouseDrop(src_object, over_object, src_location, over_location, src_control, over_control, params)
+	nt_in_record(src, list("kind" = "mousedrop", "src" = src_object, "over" = over_object, "loc" = src_location, "over_loc" = over_location, "ctrl" = src_control, "over_ctrl" = over_control, "params" = params))
+	return ..()
+
+/client/MouseEntered(object, location, control, params)
+	nt_in_record(src, list("kind" = "mouseenter", "src" = object, "loc" = location, "ctrl" = control, "params" = params))
+	return ..()
+
+/client/MouseWheel(object, delta_x, delta_y, location, control, params)
+	nt_in_record(src, list("kind" = "wheel", "src" = object, "dx" = delta_x, "dy" = delta_y, "loc" = location, "ctrl" = control, "params" = params))
+	return ..()
+
+/client/Move(NewLoc, Dir)
+	var/old_x = mob ? mob.x : 0
+	var/old_y = mob ? mob.y : 0
+	. = ..()
+	if(.)
+		nt_in_record(src, list("kind" = "move", "from_x" = old_x, "from_y" = old_y, "to_x" = mob.x, "to_y" = mob.y, "dir" = Dir))
+
+// Macro & input verbs
+/client/verb/nt_macro_down(k as text)
+	set name = "nt-macro-down"
+	set hidden = 1
+	nt_in_record(src, list("kind" = "macro_down", "key" = k))
+
+/client/verb/nt_macro_up(k as text)
+	set name = "nt-macro-up"
+	set hidden = 1
+	nt_in_record(src, list("kind" = "macro_up", "key" = k))
+
+/client/verb/nt_macro_rep(k as text)
+	set name = "nt-macro-rep"
+	set hidden = 1
+	nt_in_record(src, list("kind" = "macro_rep", "key" = k))
+
+/client/verb/nt_macro_alt(k as text)
+	set name = "nt-macro-alt"
+	set hidden = 1
+	nt_in_record(src, list("kind" = "macro_alt", "key" = k))
+
+/client/verb/nt_macro_end(tok as text)
+	set name = "nt-macro-end"
+	set hidden = 1
+	if(src == nt_in_client && nt_client_is_active(src))
+		if(tok == nt_in_expect_end_tok && length(nt_in_expect_end_tok))
+			nt_in_end_hits++
+		else
+			nt_in_stale_end_hits++
+
+/client/verb/nt_dms_macro()
+	set name = "nt-dms-macro"
+	set hidden = 1
+	nt_in_record(src, list("kind" = "dms_macro"))
+
+/client/verb/nt_input_submit(raw as command_text)
+	set name = "nt-input-submit"
+	set hidden = 1
+	nt_in_record(src, list("kind" = "input_submit", "text" = raw))
+
+/mob/nt_tester/verb/nt_rc_world(obj/nt_override_target/T in world)
+	set name = "NT World Target"
+	if(usr && usr.client)
+		nt_in_record(usr.client, list("kind" = "rc_world", "src" = T))
+
+/mob/nt_tester/verb/nt_rc_view(obj/nt_override_target/T in view(usr))
+	set name = "NT View Target"
+	if(usr && usr.client)
+		nt_in_record(usr.client, list("kind" = "rc_view", "src" = T))
+
+// Registration
+/proc/nt_client_register()
+	test("client/input/map/render_click", /proc/test_input_map_render_click)
+	test("client/input/map/buttons_modifiers", /proc/test_input_map_buttons_modifiers)
+	test("client/input/map/mouse_opacity_planes", /proc/test_input_map_mouse_opacity_planes)
+	test("client/input/map/zoom_offsets_resize", /proc/test_input_map_zoom_offsets_resize)
+	test("client/input/hud/click_and_drag", /proc/test_input_hud_click_and_drag, 2326765)
+	test("client/input/drag/map", /proc/test_input_drag_map)
+	test("client/input/drag/outside_window", /proc/test_input_drag_outside_window, list(2988158, 2934510, 83492))
+	test("client/input/macro/press_release_modifiers", /proc/test_input_macro_press_release)
+	test("client/input/macro/focus_and_repeat", /proc/test_input_macro_focus_and_repeat)
+	test("client/input/macro/dms_control_freak", /proc/test_input_macro_dms_control_freak, list(2980244, 2980391))
+	if(world.byond_version == 515 && world.byond_build <= 1645)
+		skip("client/input/macro/click_missing_args", "crashes Dream Seeker on 515.1645", 2950615)
+	else
+		test("client/input/macro/click_missing_args", /proc/test_input_macro_click_missing_args, 2950615)
+	test("client/input/hit/alpha_filter_y_offset", /proc/test_input_hit_alpha_filter_y_offset, 2949393)
+	test("client/input/hit/vis_contents_turf", /proc/test_input_hit_vis_contents_turf, 2951180)
+	test("client/input/hit/pass_mouse_render_source", /proc/test_input_hit_pass_mouse_render_source, 2951212)
+	test("client/input/mouse/multi_button_params", /proc/test_input_mouse_multi_button_params, 2790166)
+	test("client/input/hit/rotated_transform", /proc/test_input_hit_rotated_transform, 2686936)
+	test("client/input/menu/right_click_image_override", /proc/test_input_menu_right_click_image_override, 2983792)
+	nt_proactive_input_register()
+
+/proc/nt_client_reset_skin(client/C)
+	nt_pro_in_cmd_armed = 0
+	nt_in_disarm()
+	nt_in_cleanup_caps()
+	nt_in_reset_case_log()
+	var/list/rel = nt_in_release_all()
+	if(rel["status"] != "ok")
+		return 0
+	if(!nt_client_is_active(C))
+		return 0
+	C.show_popup_menus = 0
+	C.control_freak = 0
+	var/custom_title = world.params["win_title"]
+	nt_in_win_title = (istext(custom_title) && length(custom_title)) ? custom_title : "Naptime Input"
+	nt_in_active_macro = "macro_main"
+	winset(C, "default", list("title" = nt_in_win_title, "macro" = "macro_main", "size" = "240x240"))
+	winset(C, "map1", "pos=0,0;size=160x160;icon-size=32;zoom=1;focus=true")
+	winset(C, "input1", "is-visible=true;text=")
+	winset(C, "nondrop_label", "is-visible=true")
+	winset(C, "drop_label", "is-visible=true")
+	var/turf/t1 = locate(1, 1, 2)
+	if(t1 && t1.type != /turf/nt_floor)
+		new /turf/nt_floor(t1)
+	var/turf/t2 = locate(1, 2, 2)
+	if(t2 && t2.type != /turf/nt_floor)
+		new /turf/nt_floor(t2)
+	if(!nt_in_sync_geom(C, 1))
+		return 0
+	var/list/ack = nt_in_rpc(list("action" = "focus", "inner_w" = nt_in_inner_w, "inner_h" = nt_in_inner_h), 60)
+	return ack["status"] == "ok" && nt_client_is_active(C)
+
+/proc/known_failures(id)
+	// Populated strictly from verified build-boundary runs (see evidence.md).
+	// Each case ID appears once around its nested build branches for ci/audit.py uniqueness.
+	var/list/known = null
+	if(nt_client)
+		var/v = nt_client.byond_version
+		var/b = nt_client.byond_build
+		if(id == "client/input/hit/alpha_filter_y_offset")
+			if(v == 515 && (b in list(1637, 1638, 1644)))
+				known = list(
+					"ey1\[\"src\"] expected /obj/nt_alpha_holder got /turf/nt_floor(3,5,1)",
+					"eo1\[\"src\"] expected /obj/nt_alpha_holder got /turf/nt_floor(3,3,1)"
+				)
+		if(id == "client/input/hit/vis_contents_turf")
+			if(v == 515 && (b in list(1637, 1638, 1645)))
+				known = list("ev\[\"src\"] expected /turf/nt_vis_red(1,1,2) got /obj/nt_vis_holder")
+		if(id == "client/input/hit/pass_mouse_render_source")
+			if(v == 515 && (b in list(1637, 1638, 1645)))
+				known = list("ev\[\"src\"] expected /obj/nt_vis_upper got /turf/nt_floor(5,4,1)")
+		if(id == "client/input/macro/dms_control_freak")
+			if((v == 515 && (b in list(1637, 1638, 1645, 1646))) || (v == 516 && (b in list(1652, 1653, 1654, 1655, 1656, 1666, 1667))))
+				known = list(
+					"cf_macros_dms_hits expected 1 got 0",
+					"cf_all_dms_hits expected 1 got 0"
+				)
+			else if(v == 516 && b == 1668)
+				known = list(
+					"cf0_dmf_hits expected 1 got 0",
+					"cf_macros_dmf_hits expected 1 got 0",
+					"cf_all_dmf_hits expected 1 got 0"
+				)
+		if(id == "client/input/drag/outside_window")
+			if(v == 515 && (b in list(1637, 1638, 1640)))
+				known = list(
+					"reverted_to_press expected 0 got 1",
+					"outside_sloc_valid expected 1 got 0",
+					"outside_drop_hits expected 1 got 0",
+					"nondrop_drop_hits expected 1 got 0"
+				)
+			else if((v == 515 && (b in list(1641, 1645, 1646))) || (v == 516 && (b in list(1652, 1653, 1654, 1655, 1656, 1666, 1667, 1668, 1669, 1677, 1678, 1681))))
+				known = list(
+					"outside_drop_hits expected 1 got 0",
+					"nondrop_drop_hits expected 1 got 0"
+				)
+		if(id == "client/input/menu/right_click_image_override")
+			if((v == 515 && (b in list(1637, 1638, 1645, 1646))) || (v == 516 && (b in list(1652, 1653, 1654, 1655, 1656, 1666, 1667, 1668, 1669, 1677, 1678, 1681, 1682, 1685))))
+				known = list("rc_world_override_hits expected 1 got 0")
+		if(id == "client/input/macro/press_release_modifiers")
+			if(v == 516 && b == 1668)
+				known = list(
+					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
+					"!!md expected 1 got 0",
+					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
+					"!!mu expected 1 got 0",
+					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
+					"!!ce expected 1 got 0",
+					"nt_in_wait_event(C, \"macro_alt\", 1) expected 1 got 0",
+					"nt_in_wait_event(C, \"move\", 1) expected 1 got 0",
+					"!!mv1 expected 1 got 0",
+					"C.mob.x expected 5 got 4",
+					"nt_in_wait_event(C, \"move\", 2) expected 1 got 0",
+					"!!mv2 expected 1 got 0",
+					"C.mob.x expected 5 got 4",
+					"C.mob.y expected 5 got 4"
+				)
+		if(id == "client/input/macro/focus_and_repeat")
+			if(v == 516 && b == 1668)
+				known = list(
+					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
+					"nt_in_wait_event(C, \"macro_rep\", 1, 80) expected 1 got 0",
+					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
+					"nt_in_count(\"macro_up\") expected 1 got 0",
+					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
+					"nt_in_count(\"macro_down\") expected 1 got 0"
+				)
+		if(id == "client/input/macro/click_missing_args")
+			if(v == 516 && b == 1668)
+				known = list("prompt_seen expected 1 got 0")
+		if(id == "client/input/proactive/macros_movement_and_focus")
+			if(v == 516 && b == 1668)
+				known = list(
+					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
+					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
+					"md_f2 ? md_f2\[\"key\"] : null expected \"F2\" got null",
+					"mu_f2 ? mu_f2\[\"key\"] : null expected \"F2\" got null",
+					"nt_in_wait_event(C, \"macro_alt\", 1) expected 1 got 0",
+					"ma_f2 ? ma_f2\[\"key\"] : null expected \"F2\" got null",
+					"nt_in_wait_event(C, \"move\", 1) expected 1 got 0",
+					"nt_in_wait_event(C, \"move\", 2) expected 1 got 0",
+					"C.mob.x expected 5 got 4",
+					"C.mob.y expected 5 got 4",
+					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
+					"md_k ? md_k\[\"key\"] : null expected \"K\" got null"
+				)
+		if(id == "client/input/proactive/any_mouse_macros_and_command")
+			if(v == 516 && b == 1668)
+				known = list(
+					"nt_in_wait_event(C, \"pro_any_down\", 1) expected 1 got 0",
+					"nt_in_wait_event(C, \"pro_any_up\", 1) expected 1 got 0",
+					"nt_in_wait_event(C, \"pro_any_down\", 2) expected 1 got 0",
+					"nt_in_wait_event(C, \"pro_any_up\", 2) expected 1 got 0",
+					"ad1 ? ad1\[\"key\"] : null expected \"A\" got null",
+					"au1 ? au1\[\"key\"] : null expected \"A\" got null",
+					"ad2 ? ad2\[\"key\"] : null expected \"`\" got null",
+					"nt_in_wait_event(C, \"pro_mouse_macro\", 1) expected 1 got 0",
+					"nt_in_count(\"pro_mouse_macro\") >= 1 expected 1 got 0",
+					"nt_in_count(\"click\") expected 0 got 1"
+				)
+	// Flush failure diagnostics immediately before framework cleanup (covers final and exact filtered runs)
+	if(nt_failures && nt_failures.len && (!known || !nt_matches(known)))
+		nt_in_save_diag(id)
+	return known
+
+// 1. Combined render + click verification and negative neighbor control
+/proc/test_input_map_render_click()
+	var/client/C = nt_client
+	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
+	var/obj/nt_target_b/B = nt_track(new /obj/nt_target_b(nt_vp_turf(4, 4)))
+	nt_in_must_sync_geom(C, 1)
+
+	var/tx = nt_vp_x(2, 16)
+	var/ty = nt_vp_y(4, 16)
+	var/nx = nt_vp_x(2, 16)
+	var/ny = nt_vp_y(3, 16)
+
+	var/icon/I = nt_in_capture_map(C, "render_click")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(tx, ty)), "#e02020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nx, ny)), "#202020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(4, 16), nt_vp_y(4, 16))), "#2060e0")
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev = nt_in_find("click", 1)
+	CHECK_EQ(!!ev, 1)
+	if(ev)
+		CHECK_EQ(ev["src"], A)
+		CHECK_EQ(ev["loc"], nt_vp_turf(2, 4))
+		CHECK_EQ(ev["ctrl"], "default.map1")
+		var/list/p = params2list(ev["params"])
+		CHECK_EQ(p["left"], "1")
+		CHECK_EQ(p["icon-x"], "16")
+		CHECK_EQ(p["icon-y"], "16")
+		CHECK_EQ(p["screen-loc"], "2:16,4:16")
+	CHECK_EQ(nt_in_count("mousedown"), 1)
+	CHECK_EQ(nt_in_count("mouseup"), 1)
+	CHECK_EQ(nt_in_count("click"), 1)
+
+	// Neighbor tile click must hit backing turf, not target_a
+	nt_in_arm(C)
+	nt_in_click_dm(C, nx, ny, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/nev = nt_in_find("click", 1)
+	CHECK_EQ(!!nev, 1)
+	if(nev)
+		CHECK_EQ(nev["src"], nt_vp_turf(2, 3))
+		var/list/np = params2list(nev["params"])
+		CHECK_EQ(np["screen-loc"], "2:16,3:16")
+	CHECK_EQ(B.loc, nt_vp_turf(4, 4))
+
+// 2. Right/middle buttons, Shift/Ctrl/Alt modifiers, DblClick, MouseWheel
+/proc/test_input_map_buttons_modifiers()
+	var/client/C = nt_client
+	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
+	nt_in_must_sync_geom(C, 1)
+	var/tx = nt_vp_x(2, 16)
+	var/ty = nt_vp_y(4, 16)
+
+	// Right click (show_popup_menus=0)
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 3)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/rc = nt_in_find("click", 1)
+	CHECK_EQ(!!rc, 1)
+	if(rc)
+		var/list/rp = params2list(rc["params"])
+		CHECK_EQ(rc["src"], A)
+		CHECK_EQ(rp["right"], "1")
+		CHECK_EQ(rp["button"], "right")
+
+	// Middle click
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 2)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/mc = nt_in_find("click", 1)
+	CHECK_EQ(!!mc, 1)
+	if(mc)
+		var/list/mp = params2list(mc["params"])
+		CHECK_EQ(mp["middle"], "1")
+		CHECK_EQ(mp["button"], "middle")
+
+	// Shift + Ctrl + Alt modifiers
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 1, "Shift_L")
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/sc = nt_in_find("click", 1)
+	CHECK_EQ(!!sc, 1)
+	if(sc)
+		CHECK_EQ(params2list(sc["params"])["shift"], "1")
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 1, "Control_L")
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/cc = nt_in_find("click", 1)
+	CHECK_EQ(!!cc, 1)
+	if(cc)
+		CHECK_EQ(params2list(cc["params"])["ctrl"], "1")
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 1, "Alt_L")
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ac = nt_in_find("click", 1)
+	CHECK_EQ(!!ac, 1)
+	if(ac)
+		CHECK_EQ(params2list(ac["params"])["alt"], "1")
+
+	// Double-click
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 1, "", 2)
+	CHECK_EQ(nt_in_wait_event(C, "dblclick", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/dc = nt_in_find("dblclick", 1)
+	CHECK_EQ(!!dc, 1)
+	if(dc)
+		CHECK_EQ(dc["src"], A)
+
+	// MouseWheel up (4) and down (5) - assert direction sign
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 4)
+	CHECK_EQ(nt_in_wait_event(C, "wheel", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/wu = nt_in_find("wheel", 1)
+	CHECK_EQ(!!wu, 1)
+	if(wu)
+		CHECK_EQ(wu["src"], A)
+		CHECK_EQ(wu["dy"] > 0, 1)
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, tx, ty, 5)
+	CHECK_EQ(nt_in_wait_event(C, "wheel", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/wd = nt_in_find("wheel", 1)
+	CHECK_EQ(!!wd, 1)
+	if(wd)
+		CHECK_EQ(wd["src"], A)
+		CHECK_EQ(wd["dy"] < 0, 1)
+
+// 3. mouse_opacity (0, 1, 2) and overlapping planes with transparent cutouts
+/proc/test_input_map_mouse_opacity_planes()
+	var/client/C = nt_client
+	var/turf/T = nt_vp_turf(2, 4)
+	var/obj/nt_lower_plane/L = nt_track(new /obj/nt_lower_plane(T))
+	var/obj/nt_upper_half/U = nt_track(new /obj/nt_upper_half(T))
+	var/obj/nt_zero_opacity/Z = nt_track(new /obj/nt_zero_opacity(nt_vp_turf(4, 4)))
+	nt_in_must_sync_geom(C, 1)
+
+	// Verify rendered left-red / right-blue cutout on (2,4) and magenta on (4,4)
+	var/icon/I = nt_in_capture_map(C, "opacity_planes")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(2, 8), nt_vp_y(4, 16))), "#dc2828")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(2, 24), nt_vp_y(4, 16))), "#20a0e0")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(4, 16), nt_vp_y(4, 16))), "#c020c0")
+
+	// mouse_opacity=0 on plane 3 must click straight through to backing turf
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev0 = nt_in_find("click", 1)
+	CHECK_EQ(!!ev0, 1)
+	if(ev0)
+		CHECK_EQ(ev0["src"], nt_vp_turf(4, 4))
+
+	// mouse_opacity=1 on upper_half (plane 2) over lower_plane (plane 1)
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 8), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev1 = nt_in_find("click", 1)
+	CHECK_EQ(!!ev1, 1)
+	if(ev1)
+		CHECK_EQ(ev1["src"], U)
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 24), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev2 = nt_in_find("click", 1)
+	CHECK_EQ(!!ev2, 1)
+	if(ev2)
+		CHECK_EQ(ev2["src"], L)
+
+	// Switching U to mouse_opacity=2 makes transparent right half hittable on U
+	U.mouse_opacity = 2
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 24), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev3 = nt_in_find("click", 1)
+	CHECK_EQ(!!ev3, 1)
+	if(ev3)
+		CHECK_EQ(ev3["src"], U)
+	CHECK_EQ(Z.mouse_opacity, 0)
+
+// 4. Pixel offsets, map zoom, and map resize with hidden sibling controls + visual measurement
+/proc/test_input_map_zoom_offsets_resize()
+	var/client/C = nt_client
+	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
+	A.pixel_x = 16
+	A.pixel_y = -8
+	nt_in_must_sync_geom(C, 1)
+
+	// Clicking inside shifted footprint (col 3, local_x=8, row 4, local_y=12) hits A
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(3, 8), nt_vp_y(4, 12), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev1 = nt_in_find("click", 1)
+	CHECK_EQ(!!ev1, 1)
+	if(ev1)
+		CHECK_EQ(ev1["src"], A)
+
+	// Clicking vacated left edge of tile (2,4) (local_x=4, local_y=28) hits backing turf
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 4), nt_vp_y(4, 28), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev2 = nt_in_find("click", 1)
+	CHECK_EQ(!!ev2, 1)
+	if(ev2)
+		CHECK_EQ(ev2["src"], nt_vp_turf(2, 4))
+
+	// Hide sibling controls before resizing so map1 never overlaps them, resize to 320x320 at 64px/tile (zoom=2)
+	A.pixel_x = 0
+	A.pixel_y = 0
+	winset(C, "input1", "is-visible=false")
+	winset(C, "nondrop_label", "is-visible=false")
+	winset(C, "drop_label", "is-visible=false")
+	winset(C, "default", "size=340x340")
+	winset(C, "map1", "pos=0,0;size=320x320;icon-size=32;zoom=2;focus=true")
+	nt_in_must_sync_geom(C, 1)
+	CHECK_EQ(nt_in_map_w, 320)
+	CHECK_EQ(nt_in_map_h, 320)
+	CHECK_EQ(winget(C, "map1", "zoom"), "2")
+
+	// Measure rendered content at doubled 64px/tile: tile (2,4) center is (96,224), neighbor (2,3) center is (96,160)
+	var/icon/I = nt_in_capture_map(C, "resized_map")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(96, 224)), "#e02020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(96, 160)), "#202020")
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, 96, 224, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev3 = nt_in_find("click", 1)
+	CHECK_EQ(!!ev3, 1)
+	if(ev3)
+		CHECK_EQ(ev3["src"], A)
+		var/list/p = params2list(ev3["params"])
+		CHECK_EQ(p["icon-x"], "16")
+		CHECK_EQ(p["icon-y"], "16")
+
+// 5. HUD (client.screen) click and HUD-to-HUD drag-and-drop
+/proc/test_input_hud_click_and_drag()
+	var/client/C = nt_client
+	var/obj/nt_hud_src/S = nt_track(new /obj/nt_hud_src())
+	var/obj/nt_hud_dst/D = nt_track(new /obj/nt_hud_dst())
+	C.screen += S
+	C.screen += D
+	nt_in_must_sync_geom(C, 1)
+
+	var/sx = nt_vp_x(1, 16)
+	var/sy = nt_vp_y(1, 16)
+	var/mx = nt_vp_x(3, 16)
+	var/my = nt_vp_y(1, 16)
+	var/dx = nt_vp_x(5, 16)
+	var/dy = nt_vp_y(1, 16)
+
+	// Click HUD src
+	nt_in_arm(C)
+	nt_in_click_dm(C, sx, sy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/cev = nt_in_find("click", 1)
+	CHECK_EQ(!!cev, 1)
+	if(cev)
+		CHECK_EQ(cev["src"], S)
+		CHECK_EQ(cev["loc"], null)
+		CHECK_EQ(params2list(cev["params"])["screen-loc"], "1:16,1:16")
+
+	// Drag HUD src -> HUD dst (wait for MouseDown and MouseDrag before release)
+	nt_in_arm(C)
+	nt_in_mousedown_dm(C, sx, sy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
+	nt_in_move_dm(C, mx, my)
+	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
+	nt_in_move_dm(C, dx, dy)
+	nt_in_mouseup_dm(C, dx, dy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedrop", 1), 1)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("mouseup"), 1)
+	CHECK_EQ(nt_in_count("mousedrop"), 1)
+	var/list/dev = nt_in_find("mousedrop", 1)
+	CHECK_EQ(!!dev, 1)
+	if(dev)
+		CHECK_EQ(dev["src"], S)
+		CHECK_EQ(dev["over"], D)
+
+// 6. Atom-to-atom drag-and-drop on map + drag onto drop-zone label
+/proc/test_input_drag_map()
+	var/client/C = nt_client
+	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
+	var/obj/nt_target_b/B = nt_track(new /obj/nt_target_b(nt_vp_turf(4, 4)))
+	nt_in_must_sync_geom(C, 1)
+
+	nt_in_arm(C)
+	nt_in_mousedown_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
+	nt_in_move_dm(C, nt_vp_x(3, 16), nt_vp_y(4, 16))
+	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
+	nt_in_move_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16))
+	nt_in_mouseup_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedrop", 1), 1)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("mouseup"), 1)
+	CHECK_EQ(nt_in_count("mousedrop"), 1)
+	var/list/dev = nt_in_find("mousedrop", 1)
+	CHECK_EQ(!!dev, 1)
+	if(dev)
+		CHECK_EQ(dev["src"], A)
+		CHECK_EQ(dev["over"], B)
+		CHECK_EQ(dev["loc"], nt_vp_turf(2, 4))
+		CHECK_EQ(dev["over_loc"], nt_vp_turf(4, 4))
+
+	// Drag A onto drop_label (drop-zone=true)
+	nt_in_arm(C)
+	nt_in_mousedown_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
+	nt_in_move_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16))
+	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
+	var/dcx = nt_in_drop_x + round(nt_in_drop_w / 2)
+	var/dcy = nt_in_drop_y + round(nt_in_drop_h / 2)
+	nt_in_move_client(C, dcx, dcy)
+	nt_in_mouseup_client(C, dcx, dcy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedrop", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/lev = nt_in_find("mousedrop", 1)
+	CHECK_EQ(!!lev, 1)
+	if(lev)
+		CHECK_EQ(lev["src"], A)
+		CHECK_EQ(lev["over_ctrl"], "default.drop_label")
+
+// 7. Threads 2988158 (516.1681->1682), 2934510 (515.1640->1641 MouseDrag outside), 83492 (disabled drop-zone)
+/proc/test_input_drag_outside_window()
+	var/client/C = nt_client
+	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
+	nt_in_must_sync_geom(C, 1)
+
+	// Part A: drag inside map (witness populated screen-loc), cross outside window while held (2934510), then release (2988158)
+	nt_in_arm(C)
+	nt_in_mousedown_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
+	nt_in_move_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16))
+	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
+	var/list/in_drag = nt_in_last("mousedrag")
+	CHECK_EQ(!!in_drag, 1)
+	if(in_drag)
+		CHECK_EQ(params2list(in_drag["params"])["screen-loc"], "4:16,4:16")
+
+	var/drags_inside = nt_in_count("mousedrag")
+	nt_in_move_outside(C, "right", 40)
+	nt_in_move_outside(C, "right", 60)
+	CHECK_EQ(nt_in_wait_event(C, "mousedrag", drags_inside + 1), 1)
+	var/list/out_drag = nt_in_last("mousedrag")
+	CHECK_EQ(!!out_drag, 1)
+	if(out_drag)
+		// 2934510: outside-window MouseDrag must not revert screen-loc to original MouseDown coords ("2:16,4:16");
+		// allow blank or retained interior coordinate ("4:16,4:16") while rejecting reversion to press point.
+		var/list/odp = params2list(out_drag["params"])
+		CHECK_EQ(out_drag["over"], null)
+		CHECK_EQ(odp["icon-x"], null)
+		CHECK_EQ(odp["icon-y"], null)
+		var/reverted_to_press = (odp["screen-loc"] == "2:16,4:16")
+		var/outside_sloc_valid = (!odp["screen-loc"] || odp["screen-loc"] == "4:16,4:16")
+		CHECK_EQ(reverted_to_press, 0)
+		CHECK_EQ(outside_sloc_valid, 1)
+
+	nt_in_mouseup_outside(C, "right", 60, 1)
+	CHECK_EQ(nt_in_wait_event(C, "mouseup", 1), 1)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("mouseup"), 1)
+	var/outside_drop_hits = nt_in_count("mousedrop")
+	CHECK_EQ(outside_drop_hits, 1)
+	var/list/out_drop = nt_in_find("mousedrop", 1)
+	if(out_drop)
+		CHECK_EQ(out_drop["src"], A)
+
+	// Part B: drag onto non-drop-zone control (nondrop_label, drop-zone=false)
+	nt_in_arm(C)
+	nt_in_mousedown_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
+	nt_in_move_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16))
+	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
+	var/ncx = nt_in_nondrop_x + round(nt_in_nondrop_w / 2)
+	var/ncy = nt_in_nondrop_y + round(nt_in_nondrop_h / 2)
+	nt_in_move_client(C, ncx, ncy)
+	nt_in_mouseup_client(C, ncx, ncy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "mouseup", 1), 1)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("mouseup"), 1)
+	var/nondrop_drop_hits = nt_in_count("mousedrop")
+	CHECK_EQ(nondrop_drop_hits, 1)
+	var/list/nd_ev = nt_in_find("mousedrop", 1)
+	if(nd_ev)
+		CHECK_EQ(nd_ev["src"], A)
+		// 83492: disabled drop-zone must not be attributed as over/over_loc/over_control
+		CHECK_EQ(nd_ev["over"], null)
+		CHECK_EQ(nd_ev["over_loc"], null)
+		CHECK_EQ(!nd_ev["over_ctrl"], 1)
+
+// 8. Macros: press/release (+UP), Ctrl modifier macro, runtime macro set switch, WASD + arrow movement
+/proc/test_input_macro_press_release()
+	var/client/C = nt_client
+	nt_in_must_sync_geom(C, 1)
+
+	nt_in_arm(C)
+	nt_in_keydown(C, "F2")
+	CHECK_EQ(nt_in_wait_event(C, "macro_down", 1), 1)
+	var/list/md = nt_in_find("macro_down", 1)
+	CHECK_EQ(!!md, 1)
+	if(md)
+		CHECK_EQ(md["key"], "F2")
+	nt_in_keyup(C, "F2")
+	CHECK_EQ(nt_in_wait_event(C, "macro_up", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/mu = nt_in_find("macro_up", 1)
+	CHECK_EQ(!!mu, 1)
+	if(mu)
+		CHECK_EQ(mu["key"], "F2")
+
+	// CTRL+E modifier macro
+	nt_in_arm(C)
+	nt_in_key(C, "ctrl+e")
+	CHECK_EQ(nt_in_wait_event(C, "macro_down", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ce = nt_in_find("macro_down", 1)
+	CHECK_EQ(!!ce, 1)
+	if(ce)
+		CHECK_EQ(ce["key"], "CTRL_E")
+
+	// Switch active macro set to macro_alt -> F2 fires nt-macro-alt instead of nt-macro-down
+	winset(C, "default", "macro=macro_alt")
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_key(C, "F2")
+	CHECK_EQ(nt_in_wait_event(C, "macro_alt", 1), 1)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("macro_down"), 0)
+
+	// Restore macro_main and test WASD ('d' east) and arrow ('Up' north) movement
+	winset(C, "default", "macro=macro_main")
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_key(C, "d")
+	CHECK_EQ(nt_in_wait_event(C, "move", 1), 1)
+	var/list/mv1 = nt_in_find("move", 1)
+	CHECK_EQ(!!mv1, 1)
+	if(mv1)
+		CHECK_EQ(mv1["dir"], EAST)
+	CHECK_EQ(C.mob.x, 5)
+	CHECK_EQ(C.mob.y, 4)
+
+	nt_in_key(C, "Up")
+	CHECK_EQ(nt_in_wait_event(C, "move", 2), 1)
+	nt_in_must_barrier(C)
+	var/list/mv2 = nt_in_find("move", 2)
+	CHECK_EQ(!!mv2, 1)
+	if(mv2)
+		CHECK_EQ(mv2["dir"], NORTH)
+	CHECK_EQ(C.mob.x, 5)
+	CHECK_EQ(C.mob.y, 5)
+
+// 9. Held-key repeat + stop-after-release, focus transition to input1 (bound 'k' yields), restore to map1
+/proc/test_input_macro_focus_and_repeat()
+	var/client/C = nt_client
+	nt_in_must_sync_geom(C, 1)
+
+	// Hold K until repeat arrives, release K, verify stop after release
+	nt_in_arm(C)
+	nt_in_keydown(C, "k")
+	CHECK_EQ(nt_in_wait_event(C, "macro_down", 1), 1)
+	CHECK_EQ(nt_in_wait_event(C, "macro_rep", 1, 80), 1)
+	nt_in_keyup(C, "k")
+	CHECK_EQ(nt_in_wait_event(C, "macro_up", 1), 1)
+	var/reps_at_up = nt_in_count("macro_rep")
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("macro_up"), 1)
+	CHECK_EQ(nt_in_count("macro_rep") == reps_at_up, 1)
+
+	// Click input1 to focus text entry, type text containing bound 'k' ("ok42"), submit with Return,
+	// then close the submission generation with a neutral map click witness before scoring absent macro_down.
+	var/icx = nt_in_inp_x + 40
+	var/icy = nt_in_inp_y + round(nt_in_inp_h / 2)
+	nt_in_arm(C)
+	nt_in_click_client(C, icx, icy, 1)
+	CHECK_EQ(winget(C, "input1", "focus"), "true")
+	nt_in_type(C, "ok42", 1, 1)
+	CHECK_EQ(nt_in_wait_event(C, "input_submit", 1), 1)
+	nt_in_click_dm(C, nt_vp_x(5, 16), nt_vp_y(5, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/sub = nt_in_find("input_submit", 1)
+	CHECK_EQ(!!sub, 1)
+	if(sub)
+		CHECK_EQ(sub["text"], "ok42")
+	CHECK_EQ(nt_in_count("macro_down"), 0)
+
+	// Verify K macro works again now that map1 has focus
+	nt_in_arm(C)
+	nt_in_key(C, "k")
+	CHECK_EQ(nt_in_wait_event(C, "macro_up", 1), 1)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("macro_down"), 1)
+
+// 10. Threads 2980244 & 2980391 (516.1667 -> 516.1668 -> 516.1669): game .dms macros under control_freak
+// Uses an independent map click witness instead of the F4 macro barrier so 516.1668's macro regression (2980391)
+// fails assertions cleanly without crashing the synchronization barrier.
+/proc/test_input_macro_dms_control_freak()
+	var/client/C = nt_client
+	nt_in_must_sync_geom(C, 1)
+	var/bx = nt_vp_x(5, 16)
+	var/by = nt_vp_y(5, 16)
+
+	C.control_freak = 0
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_key(C, "F2")
+	nt_in_click_dm(C, bx, by, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_key(C, "F7")
+	nt_in_click_dm(C, bx, by, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 2), 1)
+	var/cf0_dmf_hits = nt_in_count("macro_down")
+	var/cf0_dms_hits = nt_in_count("dms_macro")
+	CHECK_EQ(cf0_dmf_hits, 1)
+	CHECK_EQ(cf0_dms_hits, 1)
+
+	C.control_freak = CONTROL_FREAK_MACROS
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_key(C, "F2")
+	nt_in_click_dm(C, bx, by, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_key(C, "F7")
+	nt_in_click_dm(C, bx, by, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 2), 1)
+	var/cf_macros_dmf_hits = nt_in_count("macro_down")
+	var/cf_macros_dms_hits = nt_in_count("dms_macro")
+	CHECK_EQ(cf_macros_dmf_hits, 1)
+	CHECK_EQ(cf_macros_dms_hits, 1)
+
+	C.control_freak = CONTROL_FREAK_ALL
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_key(C, "F2")
+	nt_in_click_dm(C, bx, by, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_key(C, "F7")
+	nt_in_click_dm(C, bx, by, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 2), 1)
+	var/cf_all_dmf_hits = nt_in_count("macro_down")
+	var/cf_all_dms_hits = nt_in_count("dms_macro")
+	CHECK_EQ(cf_all_dmf_hits, 1)
+	CHECK_EQ(cf_all_dms_hits, 1)
+
+// 11. Thread 2950615 (515.1645 -> 515.1646): .click macro with missing args must not crash client
+/proc/test_input_macro_click_missing_args()
+	var/client/C = nt_client
+	nt_in_must_sync_geom(C, 1)
+
+	nt_in_arm(C)
+	nt_in_must_barrier(C)
+
+	nt_in_key(C, "F5")
+	var/prompt_seen = 0
+	var/pw_ticks = 0
+	while(!prompt_seen && pw_ticks < 30 && nt_client_is_active(C))
+		var/list/lw = nt_in_rpc(list("action" = "list_windows", "pattern" = "click"), 20)
+		if(lw["status"] == "ok" && text2num(lw["count"]) >= 1)
+			prompt_seen = 1
+			break
+		sleep(world.tick_lag)
+		pw_ticks++
+	CHECK_EQ(nt_client_is_active(C), 1)
+	CHECK_EQ(prompt_seen, 1)
+	nt_in_key(C, "Escape", 1)
+	var/close_ticks = 0
+	var/prompt_closed = 0
+	while(!prompt_closed && close_ticks < 30 && nt_client_is_active(C))
+		var/list/lw2 = nt_in_rpc(list("action" = "list_windows", "pattern" = "click"), 20)
+		if(lw2["status"] == "ok" && text2num(lw2["count"]) == 0)
+			prompt_closed = 1
+			break
+		sleep(world.tick_lag)
+		close_ticks++
+	CHECK_EQ(prompt_closed, 1)
+	nt_in_focus(C)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_client_is_active(C), 1)
+
+// 12. Thread 2949393 (515.1644 -> 515.1645): alpha filter icon mask Y-offset mouse hit orientation (direct + overlay)
+/proc/test_input_hit_alpha_filter_y_offset()
+	var/client/C = nt_client
+	var/turf/T_y = nt_vp_turf(2, 4)
+	var/turf/T_x = nt_vp_turf(4, 4)
+	var/turf/T_ov = nt_vp_turf(2, 2)
+
+	// Direct Y-offset atom: bottom 8px mask shifted UP by y=+20 -> visible red band at DM local_y=21..28
+	var/obj/nt_alpha_holder/HY = nt_track(new /obj/nt_alpha_holder(T_y))
+	HY.icon = nt_in_icon_solid("#e02020")
+	HY.filters = filter(type = "alpha", icon = 'fixtures/alpha_mask_strip.png', y = 20)
+
+	// Direct X-offset passing control: left 8px mask shifted RIGHT by x=+20 -> visible blue band at DM local_x=21..28
+	var/obj/nt_alpha_holder/HX = nt_track(new /obj/nt_alpha_holder(T_x))
+	HX.icon = nt_in_icon_solid("#2060e0")
+	HX.filters = filter(type = "alpha", icon = 'fixtures/alpha_mask_left.png', x = 20)
+
+	// Overlay over transparent base (reported 2949393 structure)
+	var/obj/nt_alpha_holder/HO = nt_track(new /obj/nt_alpha_holder(T_ov))
+	var/mutable_appearance/MO = new /mutable_appearance()
+	MO.icon = nt_in_icon_solid("#e08020")
+	MO.filters = filter(type = "alpha", icon = 'fixtures/alpha_mask_strip.png', y = 20)
+	HO.overlays += MO
+	nt_in_must_sync_geom(C, 1)
+
+	var/vis_yx = nt_vp_x(2, 16)
+	var/vis_yy = nt_vp_y(4, 24)
+	var/ref_yy = nt_vp_y(4, 8)
+	var/vis_xx = nt_vp_x(4, 24)
+	var/ref_xx = nt_vp_x(4, 8)
+	var/vis_xy = nt_vp_y(4, 16)
+
+	var/icon/I = nt_in_capture_map(C, "alpha_mask")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(vis_yx, vis_yy)), "#e02020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(vis_yx, ref_yy)), "#202020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(vis_xx, vis_xy)), "#2060e0")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(ref_xx, vis_xy)), "#202020")
+
+	// X-offset control clicks
+	nt_in_arm(C)
+	nt_in_click_dm(C, vis_xx, vis_xy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ex1 = nt_in_find("click", 1)
+	CHECK_EQ(!!ex1, 1)
+	if(ex1)
+		CHECK_EQ(ex1["src"], HX)
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, ref_xx, vis_xy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ex2 = nt_in_find("click", 1)
+	CHECK_EQ(!!ex2, 1)
+	if(ex2)
+		CHECK_EQ(ex2["src"], T_x)
+
+	// Direct Y-offset clicks: visible top band hits HY, reflected bottom band hits backing turf
+	nt_in_arm(C)
+	nt_in_click_dm(C, vis_yx, vis_yy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ey1 = nt_in_find("click", 1)
+	CHECK_EQ(!!ey1, 1)
+	if(ey1)
+		CHECK_EQ(ey1["src"], HY)
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, vis_yx, ref_yy, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ey2 = nt_in_find("click", 1)
+	CHECK_EQ(!!ey2, 1)
+	if(ey2)
+		CHECK_EQ(ey2["src"], T_y)
+
+	// Masked overlay over transparent base clicks: shifted top band hits HO, reflected bottom hits T_ov
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 16), nt_vp_y(2, 24), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/eo1 = nt_in_find("click", 1)
+	CHECK_EQ(!!eo1, 1)
+	if(eo1)
+		CHECK_EQ(eo1["src"], HO)
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 16), nt_vp_y(2, 8), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/eo2 = nt_in_find("click", 1)
+	CHECK_EQ(!!eo2, 1)
+	if(eo2)
+		CHECK_EQ(eo2["src"], T_ov)
+
+// 13. Thread 2951180 (515.1645 -> 515.1646): turf in vis_contents receives its own Click()
+/proc/test_input_hit_vis_contents_turf()
+	var/client/C = nt_client
+	var/turf/nt_vis_red/R = new /turf/nt_vis_red(locate(1, 1, 2))
+	var/obj/nt_vis_holder/H = nt_track(new /obj/nt_vis_holder(null))
+	H.vis_contents += R
+	H.screen_loc = "1,1"
+	C.screen += H
+	nt_in_must_sync_geom(C, 1)
+
+	var/icon/I = nt_in_capture_map(C, "vis_turf")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(1, 16), nt_vp_y(1, 16))), "#e02020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(2, 16), nt_vp_y(1, 16))), "#202020")
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(1, 16), nt_vp_y(1, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev = nt_in_find("click", 1)
+	CHECK_EQ(!!ev, 1)
+	if(ev)
+		CHECK_EQ(ev["src"], R)
+
+// 14. Thread 2951212 (515.1645 -> 515.1646): PASS_MOUSE render_source upper-tile hit bounds
+/proc/test_input_hit_pass_mouse_render_source()
+	var/client/C = nt_client
+	var/obj/nt_vis_upper/U = nt_track(new /obj/nt_vis_upper(locate(1, 2, 2)))
+
+	var/obj/nt_vis_holder/R = nt_track(new /obj/nt_vis_holder(null))
+	R.vis_contents += block(locate(1, 1, 2), locate(1, 2, 2))
+	R.render_target = "*nt_pass_src"
+	R.appearance_flags = KEEP_TOGETHER
+	R.screen_loc = "1,1"
+	C.screen += R
+
+	var/obj/nt_relay/S = nt_track(new /obj/nt_relay(nt_vp_turf(4, 2)))
+	S.render_source = "*nt_pass_src"
+	S.appearance_flags = PASS_MOUSE
+	nt_in_must_sync_geom(C, 1)
+
+	// Verify rendered purple upper tile at (4,3) and dark floor neighbor at (5,3)
+	var/icon/I = nt_in_capture_map(C, "pass_mouse")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(4, 16), nt_vp_y(3, 16))), "#a040e0")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(5, 16), nt_vp_y(3, 16))), "#202020")
+
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(4, 16), nt_vp_y(3, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ev = nt_in_find("click", 1)
+	CHECK_EQ(!!ev, 1)
+	if(ev)
+		CHECK_EQ(ev["src"], U)
+
+// 15. Thread 2790166 (fixed 514.1585): multi-button press/release params order in hosted DD+DS
+/proc/test_input_mouse_multi_button_params()
+	var/client/C = nt_client
+	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
+	nt_in_must_sync_geom(C, 1)
+	var/tx = nt_vp_x(2, 16)
+	var/ty = nt_vp_y(4, 16)
+
+	nt_in_arm(C)
+	nt_in_mousedown_dm(C, tx, ty, 1)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
+	nt_in_mousedown_dm(C, tx, ty, 2)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 2), 1)
+	nt_in_mousedown_dm(C, tx, ty, 3)
+	CHECK_EQ(nt_in_wait_event(C, "mousedown", 3), 1)
+	nt_in_mouseup_dm(C, tx, ty, 3)
+	CHECK_EQ(nt_in_wait_event(C, "mouseup", 1), 1)
+	nt_in_mouseup_dm(C, tx, ty, 2)
+	CHECK_EQ(nt_in_wait_event(C, "mouseup", 2), 1)
+	nt_in_mouseup_dm(C, tx, ty, 1)
+	CHECK_EQ(nt_in_wait_event(C, "mouseup", 3), 1)
+	nt_in_must_barrier(C)
+
+	var/list/downs = nt_in_all("mousedown")
+	var/list/ups = nt_in_all("mouseup")
+	CHECK_EQ(downs.len, 3)
+	CHECK_EQ(ups.len, 3)
+	if(downs.len == 3 && ups.len == 3)
+		var/list/d1 = params2list(downs[1]["params"])
+		var/list/d2 = params2list(downs[2]["params"])
+		var/list/d3 = params2list(downs[3]["params"])
+		var/list/u1 = params2list(ups[1]["params"])
+		var/list/u2 = params2list(ups[2]["params"])
+		var/list/u3 = params2list(ups[3]["params"])
+
+		CHECK_EQ(downs[1]["src"], A)
+		CHECK_EQ(downs[2]["src"], A)
+		CHECK_EQ(downs[3]["src"], A)
+		CHECK_EQ(ups[1]["src"], A)
+		CHECK_EQ(ups[2]["src"], A)
+		CHECK_EQ(ups[3]["src"], A)
+
+		CHECK_EQ(d1["button"], "left")
+		CHECK_EQ(d1["left"], "1")
+		CHECK_EQ(d1["middle"], null)
+		CHECK_EQ(d1["right"], null)
+
+		CHECK_EQ(d2["button"], "middle")
+		CHECK_EQ(d2["left"], "1")
+		CHECK_EQ(d2["middle"], "1")
+		CHECK_EQ(d2["right"], null)
+
+		CHECK_EQ(d3["button"], "right")
+		CHECK_EQ(d3["left"], "1")
+		CHECK_EQ(d3["middle"], "1")
+		CHECK_EQ(d3["right"], "1")
+
+		CHECK_EQ(u1["button"], "right")
+		CHECK_EQ(u1["left"], "1")
+		CHECK_EQ(u1["middle"], "1")
+		CHECK_EQ(u1["right"], "1")
+
+		CHECK_EQ(u2["button"], "middle")
+		CHECK_EQ(u2["left"], "1")
+		CHECK_EQ(u2["middle"], "1")
+		CHECK_EQ(u2["right"], null)
+
+		CHECK_EQ(u3["button"], "left")
+		CHECK_EQ(u3["left"], "1")
+		CHECK_EQ(u3["middle"], null)
+		CHECK_EQ(u3["right"], null)
+
+// 16. Thread 2686936 (fixed 514.1556): 90-degree rotational matrix transform hover + hit testing
+/proc/test_input_hit_rotated_transform()
+	var/client/C = nt_client
+	var/turf/T_rot = nt_vp_turf(2, 4)
+	var/turf/T_ctrl = nt_vp_turf(4, 4)
+
+	var/obj/nt_asym/R = nt_track(new /obj/nt_asym(T_rot))
+	R.transform = matrix(R.transform, 90, MATRIX_ROTATE)
+	var/obj/nt_asym_ctrl/Ctrl = nt_track(new /obj/nt_asym_ctrl(T_ctrl))
+	nt_in_must_sync_geom(C, 1)
+
+	var/hit_x = nt_vp_x(2, 25)
+	var/hit_y = nt_vp_y(4, 25)
+	var/vac_x = nt_vp_x(2, 7)
+	var/vac_y = nt_vp_y(4, 25)
+
+	var/icon/I = nt_in_capture_map(C, "rotated")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(hit_x, hit_y)), "#30e060")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(vac_x, vac_y)), "#202020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(4, 25), nt_vp_y(4, 25))), "#30e060")
+
+	// Control (pre-turned icon)
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(4, 25), nt_vp_y(4, 25), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/ec = nt_in_find("click", 1)
+	CHECK_EQ(!!ec, 1)
+	if(ec)
+		CHECK_EQ(ec["src"], Ctrl)
+
+	// Hover + Click on matrix-rotated interior hits R
+	nt_in_arm(C)
+	nt_in_move_dm(C, vac_x, vac_y)
+	nt_in_move_dm(C, hit_x, hit_y)
+	CHECK_EQ(nt_in_wait_event(C, "mouseenter", 1), 1)
+	var/list/me = nt_in_last("mouseenter")
+	CHECK_EQ(!!me, 1)
+	if(me)
+		CHECK_EQ(me["src"], R)
+	nt_in_click_dm(C, hit_x, hit_y, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/er1 = nt_in_find("click", 1)
+	CHECK_EQ(!!er1, 1)
+	if(er1)
+		CHECK_EQ(er1["src"], R)
+
+	// Vacated pre-rotation position hits backing turf
+	nt_in_arm(C)
+	nt_in_click_dm(C, vac_x, vac_y, 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
+	nt_in_must_barrier(C)
+	var/list/er2 = nt_in_find("click", 1)
+	CHECK_EQ(!!er2, 1)
+	if(er2)
+		CHECK_EQ(er2["src"], T_rot)
+
+// 17. Thread 2983792 (516.1685 -> 516.1686): right-click "in world" verb on atom with image.override
+/proc/test_input_menu_right_click_image_override()
+	var/client/C = nt_client
+	var/obj/nt_override_target/T = nt_track(new /obj/nt_override_target(nt_vp_turf(2, 4)))
+	var/obj/nt_override_target/Plain = nt_track(new /obj/nt_override_target(nt_vp_turf(4, 4)))
+	Plain.name = "plain_target"
+	var/image/img = image(icon = nt_in_icon_solid("#20e0c0"), loc = T)
+	img.override = TRUE
+	img.name = "revealed_target"
+	C.images += img
+	C.show_popup_menus = 1
+	nt_in_must_sync_geom(C, 1)
+
+	var/tx = nt_vp_x(2, 16)
+	var/ty = nt_vp_y(4, 16)
+	var/px = nt_vp_x(4, 16)
+	var/py = nt_vp_y(4, 16)
+
+	// Confirm image.override visually replaced T (#20e0c0) while Plain retains #e08020
+	var/icon/I = nt_in_capture_map(C, "rc_override")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(tx, ty)), "#20e0c0")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(px, py)), "#e08020")
+
+	// Control 1: "NT View Target" (in view(usr)) on overridden target T (item 1 alphabetically)
+	nt_in_arm(C)
+	nt_in_open_popup_dm(C, tx, ty, 3)
+	nt_in_key(C, "Down", 1)
+	nt_in_key(C, "Right", 1)
+	nt_in_key(C, "Return", 1)
+	nt_in_focus(C)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/rc_view_override_hits = nt_in_count("rc_view")
+	CHECK_EQ(rc_view_override_hits, 1)
+	var/list/ev_v = nt_in_find("rc_view", 1)
+	if(ev_v)
+		CHECK_EQ(ev_v["src"], T)
+
+	// Control 2: "NT World Target" (in world) on plain non-overridden target Plain (item 2 alphabetically)
+	nt_in_arm(C)
+	nt_in_open_popup_dm(C, px, py, 3)
+	nt_in_key(C, "Down", 1)
+	nt_in_key(C, "Right", 1)
+	nt_in_key(C, "Down", 1)
+	nt_in_key(C, "Return", 1)
+	nt_in_focus(C)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/rc_world_plain_hits = nt_in_count("rc_world")
+	CHECK_EQ(rc_world_plain_hits, 1)
+	var/list/ev_p = nt_in_find("rc_world", 1)
+	if(ev_p)
+		CHECK_EQ(ev_p["src"], Plain)
+
+	// Subject (2983792): "NT World Target" (in world) on image.override target T
+	nt_in_arm(C)
+	nt_in_open_popup_dm(C, tx, ty, 3)
+	nt_in_key(C, "Down", 1)
+	nt_in_key(C, "Right", 1)
+	nt_in_key(C, "Down", 1)
+	nt_in_key(C, "Return", 1)
+	nt_in_focus(C)
+	nt_in_must_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/rc_world_override_hits = nt_in_count("rc_world")
+	CHECK_EQ(rc_world_override_hits, 1)
+	var/list/ev_w = nt_in_find("rc_world", 1)
+	if(ev_w)
+		CHECK_EQ(ev_w["src"], T)
