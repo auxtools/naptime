@@ -4290,10 +4290,12 @@ def run_two_windows_isolated(
             )
             if idx + 1 >= len(active_roles):
                 continue
+            next_role = active_roles[idx + 1]
+            role_ready = False
             role_ready_deadline = time.monotonic() + ready_wait_limit
-            while time.monotonic() < role_ready_deadline:
-                _sync_two_windows_handshake(role_dirs, active_roles, run_id, synced_markers)
+            while True:
                 if _role_ready_confirmed(role_dirs[role], role, run_id):
+                    role_ready = True
                     break
                 dsp = ds_procs[role]
                 if dsp.poll() is not None:
@@ -4317,6 +4319,10 @@ def run_two_windows_isolated(
                             )
                             if role_finished or _role_quit_armed(role_dirs[role], role, run_id):
                                 ds_exit_verified[role] = True
+                                failure_reason = (
+                                    f"role {role} dreamseeker.exe exited before writing valid "
+                                    f"role_{role}_ready_{run_id}.txt"
+                                )
                             else:
                                 failure_reason = (
                                     f"role {role} dreamseeker.exe exited early (code {dsp.returncode}) "
@@ -4324,9 +4330,38 @@ def run_two_windows_isolated(
                                 )
                     break
                 if dd_procs[role].poll() is not None:
+                    if _role_ready_confirmed(role_dirs[role], role, run_id):
+                        role_ready = True
+                    else:
+                        failure_reason = (
+                            f"role {role} dd.exe exited (code {dd_procs[role].returncode}) before "
+                            f"writing valid role_{role}_ready_{run_id}.txt"
+                        )
+                    break
+                if time.monotonic() >= role_ready_deadline:
+                    if _role_ready_confirmed(role_dirs[role], role, run_id):
+                        role_ready = True
+                    else:
+                        failure_reason = (
+                            f"role {role} did not write valid role_{role}_ready_{run_id}.txt "
+                            f"within {ready_wait_limit:g}s before launching role {next_role}"
+                        )
                     break
                 time.sleep(0.05)
-            if failure_reason:
+
+            if not role_ready:
+                if not failure_reason:
+                    failure_reason = (
+                        f"role {role} did not become ready before launching role {next_role}"
+                    )
+                break
+
+            _sync_two_windows_handshake(role_dirs, active_roles, run_id, synced_markers)
+            if not _role_ready_confirmed(role_dirs[next_role], role, run_id):
+                failure_reason = (
+                    f"failed to sync valid role_{role}_ready_{run_id}.txt to role {next_role} "
+                    f"before launching role {next_role}"
+                )
                 break
 
         run_deadline = time.monotonic() + run_timeout
