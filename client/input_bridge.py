@@ -861,10 +861,14 @@ class InputBridge:
                         rem = max(0.01, deadline - time.monotonic())
                         cur_wids = self.list_pid_windows(target_pid, timeout=min(4.0, rem))
                         if cur_wids:
-                            saw_after_wids = True
-                            after_wids = set(cur_wids)
-                            cur_new_wids = sorted(after_wids - before_wids)
-                            if cur_new_wids or wid in after_wids:
+                            cur_wid_set = set(cur_wids)
+                            cur_new_wids = sorted(cur_wid_set - before_wids)
+                            if wid in cur_wid_set:
+                                saw_after_wids = True
+                                after_wids = cur_wid_set
+                                new_wids = cur_new_wids
+                            elif cur_new_wids:
+                                after_wids = cur_wid_set
                                 new_wids = cur_new_wids
                     if before_patch:
                         rem_p = max(0.01, deadline - time.monotonic())
@@ -908,11 +912,17 @@ class InputBridge:
                 if target_pid and not saw_after_wids:
                     cur_wids = self.list_pid_windows(target_pid)
                     if cur_wids:
-                        saw_after_wids = True
-                        after_wids = set(cur_wids)
-                        new_wids = sorted(after_wids - before_wids)
-                        if new_wids and settle_s == 0.0 and time.monotonic() <= deadline:
-                            settled = True
+                        cur_wid_set = set(cur_wids)
+                        cur_new_wids = sorted(cur_wid_set - before_wids)
+                        if wid in cur_wid_set:
+                            saw_after_wids = True
+                            after_wids = cur_wid_set
+                            new_wids = cur_new_wids
+                            if new_wids and settle_s == 0.0 and time.monotonic() <= deadline:
+                                settled = True
+                        elif cur_new_wids:
+                            after_wids = cur_wid_set
+                            new_wids = cur_new_wids
                 if before_patch and not saw_after_patch:
                     after_patch = self.sample_root_patch(sample_x, sample_y, 9, 9)
                     if after_patch:

@@ -861,6 +861,68 @@ class InputBridgeTests(unittest.TestCase):
         self.assertEqual(ack_pt["status"], "error", ack_pt)
         self.assertIn("popup_not_settled", str(ack_pt["detail"]))
 
+    def test_open_popup_allow_no_popup_requires_owner_in_after_wids(self) -> None:
+        # Owner is 101, baseline is {101, 103}, patch is unchanged.
+        # Post-click observation returning only sibling {103} (owner missing) must NOT
+        # certify absence (obs_valid=1, popup_opened=0); returning {101, 103} cleanly certifies absence.
+        def run_case(after_pid_stdout: str) -> dict:
+            st = {"clicked": False}
+
+            def fake_run(*args, **_kw):
+                if args[:2] == ("search", "--onlyvisible"):
+                    if "--pid" in args:
+                        return cp(0, after_pid_stdout if st["clicked"] else "101\n103\n")
+                    return cp(0, "101\n")
+                if args[:1] == ("getwindowname",):
+                    return cp(0, "Naptime Input\n")
+                if args[:1] == ("getwindowgeometry",):
+                    return cp(0, "WINDOW=101\nX=40\nY=40\nWIDTH=240\nHEIGHT=240\n")
+                if args[:1] == ("windowfocus",):
+                    return cp(0)
+                if args[:1] == ("getwindowfocus",):
+                    return cp(0, "101\n")
+                if args[:1] == ("getwindowpid",):
+                    return cp(0, "4242\n")
+                if args[:1] == ("getmouselocation",):
+                    return cp(0, "X=87\nY=88\n")
+                if args[:1] == ("click",):
+                    st["clicked"] = True
+                    return cp(0)
+                return cp(0)
+
+            bridge = self._make_bridge(fake_run)
+            bridge.sample_root_patch = lambda *_a, **_k: b"\x20\x20\x20" * 81  # type: ignore[method-assign]
+            return bridge.handle_request(
+                {
+                    "seq": "1",
+                    "gen": "1",
+                    "title": "Naptime Input",
+                    "action": "open_popup",
+                    "allow_no_popup": "1",
+                    "coord": "dm",
+                    "x": "48",
+                    "y": "112",
+                    "map_x": "0",
+                    "map_y": "0",
+                    "map_w": "160",
+                    "map_h": "160",
+                    "inner_w": "240",
+                    "inner_h": "240",
+                    "timeout": "0.08",
+                    "settle": "0.05",
+                }
+            )
+
+        ack_sibling_only = run_case("103\n")
+        self.assertEqual(ack_sibling_only["status"], "error", ack_sibling_only)
+        self.assertIn("popup_observation_invalid", str(ack_sibling_only["detail"]))
+        self.assertIn("saw_after_wids=0", str(ack_sibling_only["detail"]))
+
+        ack_with_owner = run_case("101\n103\n")
+        self.assertEqual(ack_with_owner["status"], "ok", ack_with_owner)
+        self.assertEqual(ack_with_owner["popup_opened"], 0)
+        self.assertEqual(ack_with_owner["obs_valid"], 1)
+
     def test_open_popup_ignores_transient_flicker_and_waits_for_settle(self) -> None:
         # 1. Single-frame pixel flicker without any persistent popup MUST NOT return ok.
         state = {"patch_calls": 0, "pid_calls": 0}
