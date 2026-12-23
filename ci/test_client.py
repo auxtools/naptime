@@ -4975,5 +4975,21 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                 self.assertIn("Bad archived raw role terminal pair", out_term.getvalue())
 
 
+
+class BrowserSplitSuitesTests(unittest.TestCase):
+    def test_five_browser_suites_registered_with_300s_timeout_and_optional(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_browser_split_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        expected = ("browser", "browser_resources", "browser_assets", "browser_topic", "browser_api")
+        for suite in expected:
+            self.assertIn(suite, wc.BROWSER_SUITES)
+            self.assertEqual(wc.DEFAULT_SUITE_RUN_TIMEOUTS.get(suite), 300)
+            self.assertEqual(wc.effective_run_timeout(wc.parse_args(["--suite", suite])), 300)
+            self.assertNotIn(suite, matrix.REQUIRED_CLIENT_SUITES)
+            self.assertNotIn(suite, audit.REQUIRED_CLIENT_SUITES)
+
 if __name__ == "__main__":
     unittest.main()

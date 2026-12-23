@@ -19,6 +19,7 @@
 71259	Click Problem
 71376	Fonts in output windows look different
 71538	Border Black Screen During Walk
+71539	Javascript
 72154	: (runtime variable operator) doesn't work properly when accessing a user-defined variable
 72219	initial(Global Var)
 72383	{" "} + macro compiling error
@@ -35,6 +36,7 @@
 78202	Room Verb Functionality Lost
 78610	Verb with a mob argument does not work when there is no map
 78627	silent proc crash when icon.Insert() skips a frame
+79264	Browser bug
 79562	Wild-card silently crashing winget with macro/menu
 79597	Client verbs added to mob.verbs don't work
 80701	ASSERTing a list index
@@ -55,6 +57,7 @@
 85716	Byond Opening In-Game Cache items in my firefox
 85780	reading pixel offsets from a savefile limits them to a -127 to 127 range
 86021	error: # has no argument
+86359	JavaScript function not being called.
 86837	icon() without arguments causes problems with icon operations
 86951	No Warning For Empty Ifs
 87116	MouseUp() Failure
@@ -63,6 +66,7 @@
 87703	Get()
 87708	Crop()/Scale() not preserving delay under TILED_ICON_MAP
 87835	Map paints over second window
+88989	ref text macro giving folder
 89251	Deleting pane in use by a tab control causes crash
 90498	SwapColor chops up image
 90626	initial(mouse_opacity) alway returns null
@@ -81,6 +85,7 @@
 94164	call does not call functions with underscores in the name
 95320	Switch thinks null==0
 95340	Messages from logins being blocked are not displayed to the player
+95607	browse_rsc can fail to update files
 95733	client.Export(F) for non-savefile F failing
 96015	Audio: Gaps between sounds.
 96475	Dream Daemon Killing Connection
@@ -90,6 +95,7 @@
 96766	Sticky Key
 96779	Movement
 96867	Verb Bugs
+96962	Browser Window Fails to Load
 97054	get_step_to returning null
 97079	Map Maker Displays Wrong Icons
 97186	Display problems (Last Robot Standing)
@@ -142,6 +148,7 @@
 114023	Scale no longer impacts Width/Height
 114040	Dynamically generated icons broken
 114217	Icon Scaling not working
+114352	cache errors in v485 and v484
 114439	Several Icon Issues
 114506	image() loses layer attribute.
 114697	locate(tag) when the tag starts with a reference
@@ -190,6 +197,7 @@
 227527	src in oview(src)
 438529	Animation Slowdown
 461994	MouseDown Failing
+536702	HTML buttons do not register.
 608593	flick() Animation Slowdown
 618908	494 "Lag"
 639327	Double Click Inconsistency
@@ -223,6 +231,7 @@
 1056317	.screenshot dialog can lose focus randomly
 1104190	DreamMaker does not set exit status on failure
 1115925	Junk Data In Icons
+1173265	Browser Icon outputing acting weird.
 1223583	Proc call issue
 1224959	obounds and refcount errors
 1244330	Math Error?
@@ -273,6 +282,7 @@
 1430571	Isometric Scan lines?
 1432817	Dream Deamon 'Join' button not always working in Threaded mode, game runs slower when it does...
 1435303	Weird offsets / animation
+1446004	browse() fails when passing updated files
 1461609	looping icon.Insert error
 1465459	input() Misinterprets Text Macros
 1466955	Blank Icon State in mouse_over_pointer
@@ -471,6 +481,7 @@
 2142978	pixel offsets ignored if animate() called when changed
 2145878	verbs with a partial match to typed input sometimes take priority over verbs that exactly match.
 2146980	Cursor flickers on image links in browser
+2148122	1356 broke href calls.
 2148512	Crash from static proc invocation
 2150412	Parallel animations still broken
 2152252	Compiler error when constant-argument log() isn't computable is inverted
@@ -486,6 +497,8 @@
 2171947	Attempting to write to L[1] where L is null gives a confusing error
 2172860	Atoms are not given when searching for datums
 2173445	initial(A.foo) does not fail if the runtime type of A does not have foo defined
+2173822	Winset and winget JS
+2173823	browse() with display=0
 2175332	initial() does not work with modified types
 2175813	"invalid variable" when using indexer in assignment chaining
 2176100	"waitfor is now obsolete"
@@ -507,6 +520,8 @@
 2202789	Options & Messages is broken
 2204189	BYOND Dream Daemon Linux Deleting Game Objs
 2205094	Gamepad mapping (again)
+2208665	A whole lot wrong with browser controls in latest beta
+2208807	The presence of an X-UA-Compatible tag in browse() window prevents <link> from working.
 2213856	Changing an Atom's Color (Appearance?) Leaks Memory
 2213996	ANIMATION_PARALLEL is in fact broken
 2215619	json_encode spits out non-JSON-valid encodings of unicode
@@ -532,6 +547,7 @@
 2247291	Macro Bug?
 2251028	Call Timeout has no return Value
 2253345	Running client side .winset via "command =" is broken
+2256651	Byond sometimes reloads the dom when processing a window.location="byond://" or window.lo style link
 2257201	Maptext inconsistency
 2266463	Bad returns can crash Daemon
 2273994	oview(x,ref) still returning ref at null loc
@@ -699,6 +715,7 @@
 2498280	Phantom Error() on changing client.mob
 2502930	`in` randomly not working for a list of text strings (stored from icon_states())
 2509137	?. oddity
+2510672	htmlencoded braces in window names breaks, causing browse() to use the default browse control.
 2513020	Crashbug when using the ?. operator
 2513196	Setting mouse_pointer_icon to an animated dmi causes it to freeze on one frame
 2516454	Using an ampersand (&) in map text "crashes" the map.
@@ -834,6 +851,7 @@
 2652827	TILE_MOVER cannot be set at compile time
 2652934	Particles strangely renders when you interact with browser
 2653021	render_source and render_target cannot be used with bloom filter
+2653146	Browser no longer works
 2653169	Alpha masks no longer render properly at all
 2653838	VIS_UNDERLAY doesn't work at all
 2653873	SEE_BLACKNESS doesn't work in beta
@@ -877,6 +895,7 @@
 2689073	Embedded winget "as args/escaped" are unrecognized in some cases
 2690107	#include directive doesn't work if there is no newline after
 2691359	Dream Maker crash upon one additional #define
+2692149	Assets added to the rsc at runtime don't appear to get sent to 514 clients, from remote 514 servers
 2692609	vis_contents not updating on change
 2693272	Invalid invalid JSON deserialization with conflicting keys
 2695419	EDGE_PERSPECTIVE Glitchy v2
@@ -946,6 +965,7 @@
 2785246	Regex callbacks don't have a usr.
 2790156	Client Images attached to atoms momentarily lose state with fractional transform parallel animations
 2790166	breaking undocumented change in mouse params since 513
+2791829	[[id]] [[parent.id]] undefined in javascript winsets
 2792878	VIS_INHERIT_ICON_STATE doesn't sync with flick()
 2794501	timezone does not factor daylight savings
 2795673	Outputting a _DM_Database datum hangs the server
@@ -1029,9 +1049,11 @@
 2910985	Regression: isnum no longer guards NaN
 2911353	Bump not called in non-native movement under some circumstances
 2911625	Calling parent in an output/input operator overload causes incorrect no_parent warning
+2912450	"Unable to open cache file" error + browse window issue
 2913203	drag-cell / drop-cell missing from mouse macro embedded properties
 2913412	MouseMove macro called when not hovering an object
 2913984	Relaying a Scale()'d (up) plane master cuts its size as if it was shrunk
+2914419	Icon sending through browse_rsc results in an empty file in client's cache
 2915004	icon_states() returns nothing in it's list.
 2916584	VIS_UNDERLAY Offset Bug
 2916778	time2text no longer working with negative offset
@@ -1050,8 +1072,11 @@
 2924218	Render Target / Source screen positioning about a Bi
 2924219	Inconsistent behavior for is-fullscreen skin param
 2925542	bound_width and bound_height aren't accounted for properly
+2925714	A sufficiently large number of resource requests causes the connection to die
 2925918	Overriding global proc has no effect
 2926432	Warning ( empty_parent ) triggering incorrectly.
+2927285	href="javascript:function();" breaks Topic
+2929979	Href is borked
 2932286	unrecognized token error when chaining assignments in var definitions
 2933249	datum variable oddities
 2934510	MouseDrag called with original screen-loc when mouse leaves window
@@ -1100,6 +1125,7 @@
 2957976	Pixlocs should be relative to bounds, not visual extents.
 2957986	pixel_w/z offsets causing view popping.
 2958016	step()/Move() by vector dir flip-flopping on diagonals
+2958145	Winset doesn't work.
 2958638	Compiler bug: Infinite cross-reference
 2958929	world.GetConfig does not list out admin entries
 2958948	Vectors: Text-to-vector initializer is baffled by "0x[anything]"
@@ -1107,13 +1133,17 @@
 2959355	Variation in CPU usage causes FPS drops
 2959401	for(k, v in list) does not run when supplied a non-associative list
 2959655	setting bound_x/y breaks movement using pixloc
+2959842	Browser throttles on excessive navigation
 2960272	num2text doesnt use respect sigfigs for trailing precision
+2960283	Browser controls disagree that they have been given focus
 2960369	hard-deleting an object that's an index in an asslist()
 2960599	Compiler bug: /obj/world getting mangled.
 2960707	client.color causing render freeze
+2960944	topic being called twice through browser
 2960992	image() procedure does not set pixel_w
 2961021	Unable to use list procs with atom.filters list in 516
 2961367	mutable_appearance does not have vis flags
+2961371	ByondStorage does not synchronize with other windows
 2961383	Weird for loop issue; for..in l to h bailing out unexpectedly
 2961603	icon|null doesn't work right
 2961806	If your sound.atom is a turf, and your client.eye is on that turf, sound vanishes.
@@ -1152,6 +1182,7 @@
 2970598	Setting full screen sends MANY resize messages
 2970629	"string"[6] throws bad runtime
 2971021	referencing (new) type paths from list result in failure at runtime
+2971169	Browser's JS runtime does not immediately receive position updates when they are moved
 2971225	BYOND 516 broke line of sight, allowing wallhacks
 2972922	Drop Shadow filter turn Rays filter opaque after animation.
 2973389	world.Export() fails to return if it receives anything but a 2xx code
@@ -1221,6 +1252,7 @@
 2985920	Garbage collection regression
 2985934	Autoreconnect loses connection parameters
 2986016	mouse_pointer_icon lag
+2986167	'byond-ready' event only fires the first time a browser is loaded
 2986172	savefile.dir not working with Find() or in operator
 2986367	vector.Copy() and pixloc.Copy() reference count error
 2986678	Broken CSS causes compiler to freeze
@@ -1239,6 +1271,7 @@
 2988686	Render corruption with vis_contents
 2988770	arglist() gives runtime error regarding empty arg list.
 2988798	Uncross isn't called against /area
+2989111	Unparenting a browser control overlayed on a map control crashes DreamSeeker
 2989137	as() no longer recognized in loops
 2989192	Client disconnect on specific browse() payload sizes
 2989336	text|num < (instance) will return text|num instead of throwing

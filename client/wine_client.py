@@ -47,7 +47,7 @@ D3DCOMPILER_SUITES = frozenset(
     {"rendering", "rendering_wave23", "rendering_wave45", "input", "input_wave23", "interactive"}
 )
 ALSA_NULL_SUITES = frozenset({"sound", "sound_wave2"})
-BROWSER_SUITES = frozenset({"browser"})
+BROWSER_SUITES = frozenset({"browser", "browser_resources", "browser_assets", "browser_topic", "browser_api"})
 
 DEFAULT_SUITE_RUN_TIMEOUTS = {
     "skin": 420,
@@ -56,6 +56,10 @@ DEFAULT_SUITE_RUN_TIMEOUTS = {
     "rendering_wave23": 300,
     "rendering_wave45": 300,
     "browser": 300,
+    "browser_resources": 300,
+    "browser_assets": 300,
+    "browser_topic": 300,
+    "browser_api": 300,
     "input": 300,
     "input_wave23": 300,
     "session": 240,

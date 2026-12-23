@@ -159,7 +159,9 @@ var/list/nt_open_browsers = list()
 		for(var/win_id in nt_open_browsers)
 			C << browse(null, "window=[win_id]")
 		nt_open_browsers.Cut()
+#ifndef NT_CLIENT_NO_FULL_SKIN_RESET
 	winset(C, null, "reset=true")
+#endif
 	var/windows = nt_client_sync(C)
 	if(!istext(windows) || !length(windows) || !nt_client_is_active(C))
 		return 0
