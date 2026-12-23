@@ -5277,19 +5277,28 @@ class BrowserSplitSuitesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            # 1-3: missing, stale, and daemon_exits MUST ALL abort with a failure reason
+            # 1-4: missing, stale, daemon_exits, and copy_failed MUST ALL abort with a failure reason
             #      and MUST NEVER launch Role B!
-            for scenario in ("missing", "stale", "daemon_exits"):
+            for scenario in ("missing", "stale", "daemon_exits", "copy_failed"):
                 u_dir = root / f"gate_{scenario}"
                 u_dir.mkdir()
                 t_dir = root / f"tmp_{scenario}"
                 t_dir.mkdir()
                 ports = iter([45101, 45102])
                 launched = []
+                copy_attempts = []
                 clock = {"now": 100.0}
+                orig_atomic_write = wc._atomic_write_text
 
                 def fake_sleep(dur, _clk=clock):
                     _clk["now"] += dur
+
+                def fake_atomic_write(path, content, _sc=scenario, _ca=copy_attempts, _orig=orig_atomic_write):
+                    p = Path(path)
+                    if _sc == "copy_failed" and p.name == "role_A_ready_run-copy_failed.txt":
+                        _ca.append(p)
+                        raise OSError("simulated sync write failure")
+                    return _orig(path, content)
 
                 def fake_popen(cmd, _sc=scenario, _l=launched, **kwargs):
                     rdir = Path(kwargs["cwd"])
@@ -5309,6 +5318,8 @@ class BrowserSplitSuitesTests(unittest.TestCase):
                     _l.append(r)
                     if _sc == "stale" and r == "A":
                         (rdir / f"role_A_ready_run-{_sc}.txt").write_text("wrong-run-id\n", encoding="utf-8")
+                    elif _sc == "copy_failed" and r == "A":
+                        (rdir / f"role_A_ready_run-{_sc}.txt").write_text(f"run-{_sc}\n", encoding="utf-8")
                     p = MagicMock(returncode=0)
                     p.poll.return_value = None
                     return p
@@ -5320,6 +5331,7 @@ class BrowserSplitSuitesTests(unittest.TestCase):
                     patch.object(wc, "capture_x11_window", return_value=False),
                     patch.object(wc.time, "monotonic", side_effect=lambda _c=clock: _c["now"]),
                     patch.object(wc.time, "sleep", side_effect=fake_sleep),
+                    patch.object(wc, "_atomic_write_text", side_effect=fake_atomic_write),
                 ):
                     _, reason, _ = wc.run_two_windows_isolated(
                         stem="sound_two_windows",
@@ -5347,12 +5359,22 @@ class BrowserSplitSuitesTests(unittest.TestCase):
                 self.assertTrue(reason, f"{scenario}: failure_reason must be set")
                 if scenario == "daemon_exits":
                     self.assertIn("role A dd.exe exited (code 0) before writing valid", reason)
+                elif scenario == "copy_failed":
+                    self.assertEqual(
+                        [(p.parent.name, p.name) for p in copy_attempts],
+                        [("role_B", "role_A_ready_run-copy_failed.txt")],
+                    )
+                    self.assertIn(
+                        "failed to sync valid role_A_ready_run-copy_failed.txt to role B",
+                        reason,
+                    )
                 else:
                     self.assertIn(f"role A did not write valid role_A_ready_run-{scenario}.txt", reason)
 
-            # 4: between_polls & matching -> valid marker appearing right before/at the final poll
-            #    MUST sync into role_B's directory BEFORE Role B spawns!
-            for mode in ("between_polls", "matching"):
+            # 5: between_polls, daemon_poll_boundary & matching -> valid marker appearing during
+            #    readiness sleep or Role A's daemon poll across the deadline MUST sync into role_B's
+            #    directory BEFORE Role B spawns!
+            for mode in ("between_polls", "daemon_poll_boundary", "matching"):
                 u_dir = root / f"gate_{mode}"
                 u_dir.mkdir()
                 t_dir = root / f"tmp_{mode}"
@@ -5363,18 +5385,29 @@ class BrowserSplitSuitesTests(unittest.TestCase):
                 rdirs = {}
                 clock = {"now": 200.0}
                 run_id = f"run-{mode}"
-                sleep_calls = {"n": 0}
+                trigger_hits = {"sleep": 0, "dd_poll": 0}
                 b_launched = {"v": False}
 
-                def fake_sleep_bp(dur, _m=mode, _sc=sleep_calls, _rd=rdirs, _rid=run_id, _clk=clock):
-                    _sc["n"] += 1
+                def fake_sleep_bp(dur, _m=mode, _l=launched, _rd=rdirs, _rid=run_id, _clk=clock, _th=trigger_hits):
                     _clk["now"] += dur
-                    if _m == "between_polls" and _sc["n"] == 1:
-                        # Advance right onto deadline AND write valid marker during final sleep!
+                    if _m == "between_polls" and _l == ["A"] and not (_rd["A"] / f"role_A_ready_{_rid}.txt").exists():
+                        # Advance past deadline AND write valid marker during readiness-loop sleep!
+                        _th["sleep"] += 1
                         _clk["now"] += 1.0
                         (_rd["A"] / f"role_A_ready_{_rid}.txt").write_text(_rid + "\n", encoding="utf-8")
 
-                def fake_popen_bp(cmd, _m=mode, _l=launched, _bm=b_had_marker, _rd=rdirs, _rid=run_id, _bl=b_launched, **kwargs):
+                def fake_popen_bp(
+                    cmd,
+                    _m=mode,
+                    _l=launched,
+                    _bm=b_had_marker,
+                    _rd=rdirs,
+                    _rid=run_id,
+                    _bl=b_launched,
+                    _clk=clock,
+                    _th=trigger_hits,
+                    **kwargs,
+                ):
                     rdir = Path(kwargs["cwd"])
                     if "dd.exe" in cmd[1]:
                         r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
@@ -5384,7 +5417,22 @@ class BrowserSplitSuitesTests(unittest.TestCase):
                         )
                         (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
                         p = MagicMock(returncode=0)
-                        p.poll.side_effect = lambda: 0 if _bl["v"] else None
+
+                        def dd_poll_bp(_r=r):
+                            if _bl["v"]:
+                                return 0
+                            if (
+                                _m == "daemon_poll_boundary"
+                                and _r == "A"
+                                and _l == ["A"]
+                                and not (_rd["A"] / f"role_A_ready_{_rid}.txt").exists()
+                            ):
+                                _th["dd_poll"] += 1
+                                _clk["now"] += 1.0
+                                (_rd["A"] / f"role_A_ready_{_rid}.txt").write_text(_rid + "\n", encoding="utf-8")
+                            return None
+
+                        p.poll.side_effect = dd_poll_bp
                         return p
                     r = "A" if "45201" in cmd[2] else "B"
                     _l.append(r)
@@ -5437,6 +5485,10 @@ class BrowserSplitSuitesTests(unittest.TestCase):
                 self.assertEqual(launched, ["A", "B"], mode)
                 self.assertEqual(b_had_marker, [True], f"{mode}: Role B must see synced A marker at launch")
                 self.assertEqual(set(outs.keys()), {"A", "B"})
+                if mode == "between_polls":
+                    self.assertEqual(trigger_hits["sleep"], 1)
+                elif mode == "daemon_poll_boundary":
+                    self.assertEqual(trigger_hits["dd_poll"], 1)
 
 
 if __name__ == "__main__":
