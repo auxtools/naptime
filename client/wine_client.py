@@ -2329,7 +2329,12 @@ def save_failure_artifacts(
         if src is None or not Path(src).is_file():
             continue
         size = Path(src).stat().st_size
-        if size == 0 and name not in keep_empty:
+        if (
+            size == 0
+            and name not in keep_empty
+            and not (name.startswith("dreamseeker-role-") and name.endswith(".log"))
+            and not (name.startswith("dd-role-") and name.endswith(".stdout.log"))
+        ):
             continue
         shutil.copy2(src, dest / name)
         if size > 0 and name.lower().endswith(".png"):
@@ -3804,6 +3809,19 @@ def _sync_two_windows_handshake(role_dirs, active_roles, run_id, synced_markers)
                     pass
 
 
+def _role_ready_confirmed(role_dir, role, run_id):
+    """Return True when role wrote a valid run-bound readiness marker matching run_id."""
+    if not role or not run_id:
+        return False
+    marker = Path(role_dir) / f"role_{role}_ready_{run_id}.txt"
+    if not marker.is_file():
+        return False
+    try:
+        return marker.read_text(encoding="utf-8", errors="replace").strip() == str(run_id).strip()
+    except OSError:
+        return False
+
+
 def _role_quit_armed(role_dir, role, run_id):
     """Return True when Role A wrote a valid run-bound quit-armed marker before sending .quit."""
     if role != "A" or not run_id:
@@ -4112,6 +4130,7 @@ def run_two_windows_isolated(
     run_timeout,
     clear_xauthority=False,
     use_alsa_null=False,
+    role_ready_timeout=25.0,
 ):
     """Run concurrent two_windows isolated worlds in per-role directories sharing the Wine prefix."""
     omitted = set(omitted_roles or ())
@@ -4257,8 +4276,10 @@ def run_two_windows_isolated(
             )
             return {}, failure_reason, False
 
-        # Launch concurrent Dream Seeker windows sharing the disposable Wine prefix.
-        for role in active_roles:
+        # Serialize Dream Seeker startup in the shared disposable Wine prefix so Role A completes
+        # Wine/ALSA initialization before Role B launches, while keeping both worlds overlapping.
+        ready_wait_limit = min(max(0.0, float(role_ready_timeout)), max(0.0, float(run_timeout)))
+        for idx, role in enumerate(active_roles):
             ds_cmd = [wine_path, ds_exe, build_byond_connect_url(ready_ports[role])]
             ds_procs[role] = subprocess.Popen(
                 ds_cmd,
@@ -4267,9 +4288,49 @@ def run_two_windows_isolated(
                 stdout=ds_out_files[role],
                 stderr=subprocess.STDOUT,
             )
+            if idx + 1 >= len(active_roles):
+                continue
+            role_ready_deadline = time.monotonic() + ready_wait_limit
+            while time.monotonic() < role_ready_deadline:
+                _sync_two_windows_handshake(role_dirs, active_roles, run_id, synced_markers)
+                if _role_ready_confirmed(role_dirs[role], role, run_id):
+                    break
+                dsp = ds_procs[role]
+                if dsp.poll() is not None:
+                    if dsp.returncode < 0:
+                        failure_reason = (
+                            f"role {role} dreamseeker.exe terminated by signal {-dsp.returncode}"
+                        )
+                    else:
+                        role_crash = _detect_ds_crash_diagnostic(role_ds_log_paths[role])
+                        if role_crash:
+                            failure_reason = (
+                                f"role {role} dreamseeker.exe crashed (code {dsp.returncode}): "
+                                f"{role_crash}"
+                            )
+                        else:
+                            role_finished = _isolated_world_finished(
+                                role_log_paths[role],
+                                role_stdout_paths[role],
+                                role_quit_requested_paths[role],
+                                extra_log_paths=(role_naptime_log_paths[role],),
+                            )
+                            if role_finished or _role_quit_armed(role_dirs[role], role, run_id):
+                                ds_exit_verified[role] = True
+                            else:
+                                failure_reason = (
+                                    f"role {role} dreamseeker.exe exited early (code {dsp.returncode}) "
+                                    "before world completed"
+                                )
+                    break
+                if dd_procs[role].poll() is not None:
+                    break
+                time.sleep(0.05)
+            if failure_reason:
+                break
 
         run_deadline = time.monotonic() + run_timeout
-        while time.monotonic() < run_deadline:
+        while not failure_reason and time.monotonic() < run_deadline:
             _sync_two_windows_handshake(role_dirs, active_roles, run_id, synced_markers)
             for role, dsp in ds_procs.items():
                 if role in ds_exit_verified:
@@ -4307,7 +4368,7 @@ def run_two_windows_isolated(
                 break
             time.sleep(0.05)
 
-        if any(p.poll() is None for p in dd_procs.values()):
+        if failure_reason or any(p.poll() is None for p in dd_procs.values()):
             if not failure_reason:
                 still = [r for r, p in dd_procs.items() if p.poll() is None]
                 failure_reason = (
@@ -5356,6 +5417,14 @@ def main(argv=None):
                             "x11-failure.png": x11_failure_png,
                             "x11-teardown.png": x11_capture_png,
                         }
+                        if isolated_unit is not None and isolated_unit["mode"] == "two_windows":
+                            for role in isolated_unit["roles"]:
+                                r_ds = tmp_path / f"dreamseeker-role-{role}.log"
+                                if r_ds.is_file():
+                                    extra[f"dreamseeker-role-{role}.log"] = r_ds
+                                r_dd = tmp_path / f"dd-role-{role}.stdout.log"
+                                if r_dd.is_file():
+                                    extra[f"dd-role-{role}.stdout.log"] = r_dd
                         bridge_dirs = {}
                         if use_capture_bridge:
                             bridge_dirs["capture"] = capture_artifact_dir

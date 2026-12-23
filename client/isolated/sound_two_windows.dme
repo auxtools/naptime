@@ -103,7 +103,7 @@ var/nt_w3_quit_armed = 0
 		// Wait for local channels to start before advertising readiness to peer.
 		var/ticks = 0
 		var/local_started = 0
-		while(ticks < 100 && C)
+		while(ticks < 150 && C)
 			var/list/L0 = C.SoundQuery()
 			var/s1 = 0
 			var/s5 = 0
@@ -131,7 +131,7 @@ var/nt_w3_quit_armed = 0
 		// Require fresh paired peer readiness; never fall through as passing if peer is absent.
 		var/peer_ready_file = "role_[peer]_ready_[run_id].txt"
 		ticks = 0
-		while(ticks < 120)
+		while(ticks < 250)
 			if(fexists(peer_ready_file) && trimtext(file2text(peer_ready_file)) == run_id)
 				nt_w3_peer_ready_seen = 1
 				break
@@ -270,7 +270,7 @@ var/nt_w3_quit_armed = 0
 			ticks++
 		fdel("client-ready-[role].txt")
 		text2file("[world.port]", "client-ready-[role].txt")
-	spawn(600)
+	spawn(800)
 		if(!nt_w3_done)
 			nt_w3_done = 1
 			nt_result("client/sound/channel/two_windows", "ERROR", "timed out waiting for two-window peer")
