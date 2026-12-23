@@ -2,7 +2,6 @@
 #include "skins/session.dmf"
 #include "../framework/runner.dm"
 #include "../framework/client.dm"
-#include "proactive_session.dm"
 
 /world
 	name = "naptime_session"
@@ -11,9 +10,6 @@
 	maxy = 11
 	maxz = 1
 	fps = 20
-
-/client
-	var/nt_custom_field = "custom-ok"
 
 var/nt_sess_sync_token = null
 var/nt_sess_sync_seen = 0
@@ -26,19 +22,6 @@ var/nt_sess_anim_tok2 = null
 var/nt_sess_anim_cb1 = 0
 var/nt_sess_anim_cb2 = 0
 var/nt_sess_anim_bad = 0
-var/nt_sess_move_accept = 0
-var/client/nt_sess_move_client = null
-var/list/nt_sess_move_log = list()
-var/nt_sess_tick_probe_armed = 0
-var/nt_sess_tick_probe_done = 0
-var/obj/nt_sess_world_arg = null
-
-/world/Tick()
-	if(nt_sess_tick_probe_armed && nt_client_is_active(nt_sess_move_client))
-		nt_sess_tick_probe_armed = 0
-		nt_sess_move_client.South()
-		nt_sess_tick_probe_done = 1
-	return ..()
 
 /mob/nt_swap_mob
 	Login()
@@ -56,44 +39,6 @@ var/obj/nt_sess_world_arg = null
 		return
 	if(token == nt_sess_sync_token)
 		nt_sess_sync_seen = 1
-
-/client/verb/nt_client_mob_verb(tok as text)
-	set name = "nt-client-mob-verb"
-	set hidden = 1
-	if(!nt_sess_verb_accept || !usr || usr.client != nt_sess_verb_client || !nt_client_is_active(usr.client))
-		return
-	nt_sess_verb_log += "client_on_mob:src_mob=[src == usr.client.mob]:src_cli=[src == usr.client]:usr_mob=[usr == usr.client.mob]:tok=[tok]"
-
-/mob/proc/nt_dynamic_verb_impl(arg as text)
-	if(!nt_sess_verb_accept || !usr || usr.client != nt_sess_verb_client || !nt_client_is_active(usr.client))
-		return
-	nt_sess_verb_log += "dyn:src_usr=[src == usr]:usr_mob=[usr == usr.client.mob]:arg=[arg]"
-
-/mob/verb/nt_dynamic_verb(arg as text)
-	set name = "nt-dynamic-verb"
-	set hidden = 1
-	nt_dynamic_verb_impl(arg)
-
-/obj/nt_pickup_item
-	name = "pickup_box"
-	verb/nt_pickup()
-		set name = "nt-pickup"
-		set src in usr.loc
-		set hidden = 1
-		if(!nt_sess_verb_accept || !usr || usr.client != nt_sess_verb_client || !nt_client_is_active(usr.client))
-			return
-		loc = usr
-		nt_sess_verb_log += "pickup:src=[tag]:usr_mob=[usr == usr.client.mob]"
-
-/obj/nt_range_item
-	name = "range_box"
-	verb/nt_ping_range()
-		set name = "nt-ping-range"
-		set src in view(1)
-		set hidden = 1
-		if(!nt_sess_verb_accept || !usr || usr.client != nt_sess_verb_client || !nt_client_is_active(usr.client))
-			return
-		nt_sess_verb_log += "range:src=[tag]:usr_mob=[usr == usr.client.mob]"
 
 /client/verb/nt_anim_cb1(tok as text)
 	set name = "nt-anim-cb1"
@@ -117,20 +62,12 @@ var/obj/nt_sess_world_arg = null
 	else
 		nt_sess_anim_bad++
 
-/client/South()
-	if(nt_sess_move_accept && src == nt_sess_move_client && nt_client_is_active(src))
-		nt_sess_move_log += isnull(usr) ? "null" : (usr == mob ? "mob" : "other")
-	return ..()
-
-/obj/nt_screen_target
-	name = "nt_screen_orb"
-
-/client/verb/nt_pick_world_obj(obj/O as obj in world)
-	set name = "nt-pick-world-obj"
+/mob/verb/nt_sess_contained_verb(tok as text)
+	set name = "nt-sess-contained-verb"
 	set hidden = 1
-	if(!nt_sess_verb_accept || src != nt_sess_verb_client || !nt_client_is_active(src))
+	if(!nt_sess_verb_accept || !usr || usr.client != nt_sess_verb_client || !nt_client_is_active(usr.client))
 		return
-	nt_sess_world_arg = O
+	nt_sess_verb_log += "contained:src_usr=[src == usr]:loc_type=[loc ? loc.type : "null"]:tok=[tok]"
 
 /proc/nt_session_sync_cmd(client/C)
 	if(!nt_client_is_active(C))
@@ -146,54 +83,17 @@ var/obj/nt_sess_world_arg = null
 	nt_sess_sync_token = null
 	return nt_sess_sync_seen
 
-/proc/nt_parse_wxh(txt)
-	if(!istext(txt) || !length(txt))
-		return null
-	var/pos = findtextEx(txt, "x")
-	if(!pos || pos <= 1 || pos >= length(txt))
-		return null
-	var/w = text2num(copytext(txt, 1, pos))
-	var/h = text2num(copytext(txt, pos + 1))
-	if(!isnum(w) || !isnum(h))
-		return null
-	return list("w" = w, "h" = h)
-
-/proc/nt_wxh_valid(list/p)
-	return islist(p) && isnum(p["w"]) && isnum(p["h"]) && p["w"] > 0 && p["h"] > 0
-
 /proc/nt_client_register()
 	test("client/session/identity/basic", /proc/test_client_session_identity)
-	test("client/session/vars/key", /proc/test_client_session_vars_key, 91470)
-	test("client/session/measure_text/basic", /proc/test_client_session_measure_text_basic)
-	test("client/session/measure_text/entities", /proc/test_client_session_measure_text_entities, 2563917)
-	test("client/session/verbs/client_on_mob", /proc/test_client_session_verbs_client_on_mob, 79597)
-	test("client/session/verbs/set_src_border", /proc/test_client_session_verbs_set_src_border, 87703)
-	test("client/session/verbs/eligibility", /proc/test_client_session_verbs_eligibility)
-	test("client/session/storage/round_trip", /proc/test_client_session_storage_round_trip, 1326682)
 #if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1653)
 	test("client/session/animate/command", /proc/test_client_session_animate_command, 2962772)
 #else
 	unsupported("client/session/animate/command", "requires BYOND 516.1653+ (animate command)", 2962772)
 #endif
-	test("client/session/move/bounds", /proc/test_client_session_move_bounds, 1937885)
-	test("client/session/verbs/index", /proc/test_client_session_verbs_index, 2646556)
-	test("client/session/vars/tick_lag", /proc/test_client_session_vars_tick_lag, 2116772)
-	test("client/session/vars/readonly_version", /proc/test_client_session_vars_readonly_version, 2014047)
-	test("client/session/verbs/screen_argument", /proc/test_client_session_verbs_screen_argument, 2308802)
-	test("client/session/measure_text/space_wrap", /proc/test_client_session_measure_text_space_wrap, 2644799)
-	test("client/session/storage/empty_export", /proc/test_client_session_storage_empty_export, list(2890880, 122905))
-	test("client/session/storage/raw_export", /proc/test_client_session_storage_raw_export, 95733)
-	test("client/session/image/repeated_updates", /proc/test_client_session_image_repeated_updates, 2919246)
-	test("client/session/move/tick_usr", /proc/test_client_session_move_tick_usr, 2980983)
-#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1684)
-	test("client/session/browse/payload_boundary", /proc/test_client_session_browse_payload_boundary, 2989192)
-#else
-	unsupported("client/session/browse/payload_boundary", "fixed-side only; requires BYOND 516.1684+", 2989192)
-#endif
-	nt_proactive_session_register()
+	test("client/session/verbs/contained", /proc/test_client_session_verbs_contained, list(2952549, 2847271))
+	test("client/session/key/spelling", /proc/test_client_session_key_spelling, 1905199)
 
 /proc/nt_client_reset_skin(client/C)
-	nt_pro_session_cleanup(C)
 	nt_sess_sync_token = null
 	nt_sess_sync_seen = 0
 	nt_sess_verb_accept = 0
@@ -205,21 +105,13 @@ var/obj/nt_sess_world_arg = null
 	nt_sess_anim_cb1 = 0
 	nt_sess_anim_cb2 = 0
 	nt_sess_anim_bad = 0
-	nt_sess_move_accept = 0
-	nt_sess_move_client = null
-	nt_sess_move_log = list()
-	nt_sess_tick_probe_armed = 0
-	nt_sess_tick_probe_done = 0
-	nt_sess_world_arg = null
 	if(!nt_client_is_active(C))
 		return 0
 	C.view = world.view
-	C.tick_lag = 0
-	C.nt_custom_field = "custom-ok"
-	C.verbs |= /client/verb/nt_client_mob_verb
+	C.perspective = MOB_PERSPECTIVE
 	if(C.mob)
-		C.mob.verbs -= /client/verb/nt_client_mob_verb
-		C.mob.verbs -= /mob/verb/nt_dynamic_verb
+		C.eye = C.mob
+		C.mob.verbs -= /mob/verb/nt_sess_contained_verb
 	var/label_txt = winget(C, "session_label", "text")
 	if(!nt_client_is_active(C))
 		return 0
@@ -230,6 +122,10 @@ var/obj/nt_sess_world_arg = null
 /proc/known_failures(id)
 	if(id == "client/session/animate/command" && world.byond_version == 516 && (world.byond_build == 1653 || world.byond_build == 1654))
 		return list("nt_sess_anim_cb1 expected 1 got 0", "nt_sess_anim_cb2 == 1 expected 1 got 0")
+	if(id == "client/session/verbs/contained" && ((world.byond_version == 515 && world.byond_build >= 1637) || (world.byond_version == 516 && world.byond_build <= 1693)))
+		return list("contained_box_hit expected 1 got 0", "contained_eye_hit expected 1 got 0")
+	if(id == "client/session/key/spelling" && ((world.byond_version == 515 && world.byond_build >= 1637) || (world.byond_version == 516 && world.byond_build <= 1693)))
+		return list("(m1.key == orig_key) expected 1 got 0")
 	return null
 
 /proc/test_client_session_identity()
@@ -245,8 +141,6 @@ var/obj/nt_sess_world_arg = null
 	CHECK_EQ(C.mob.key, C.key)
 	CHECK_EQ(C.mob.ckey, C.ckey)
 
-	// Swap client.mob through two custom mobs to verify in-session Login/Logout transitions
-	// (distinct from network disconnect/reconnect). Restore orig_mob before returning.
 	var/mob/orig_mob = C.mob
 	nt_sess_lifecycle_log = list()
 	var/mob/nt_swap_mob/m1 = nt_track(new /mob/nt_swap_mob(locate(4, 4, 1)))
@@ -262,250 +156,6 @@ var/obj/nt_sess_world_arg = null
 	CHECK_EQ(m2.client == C, 1)
 	CHECK_EQ(jointext(nt_sess_lifecycle_log, ","), "login:m1,logout:m1,login:m2")
 	C.mob = orig_mob
-
-/proc/test_client_session_vars_key()
-	var/client/C = nt_client
-	CHECK_EQ(("key" in C.vars), 1)
-	CHECK_EQ(C.vars.Find("key") > 0, 1)
-	CHECK_EQ(C.vars["key"], C.key)
-	CHECK_EQ(("ckey" in C.vars), 1)
-	CHECK_EQ(("byond_version" in C.vars), 1)
-	CHECK_EQ(C.vars.Find("byond_version") > 0, 1)
-	CHECK_EQ(C.vars["byond_version"], C.byond_version)
-	CHECK_EQ(("nt_custom_field" in C.vars), 1)
-	CHECK_EQ(C.vars.Find("nt_custom_field") > 0, 1)
-	CHECK_EQ(C.vars["nt_custom_field"], "custom-ok")
-	CHECK_EQ(("nt_no_such_client_var" in C.vars), 0)
-	CHECK_EQ(C.vars.Find("nt_no_such_client_var"), 0)
-	var/absent_threw = 0
-	try
-		var/missing_val = C.vars["nt_no_such_client_var"]
-		if(missing_val)
-			absent_threw = 0
-	catch(var/exception/e)
-		absent_threw = istype(e) ? 1 : 0
-	CHECK_EQ(absent_threw, 1)
-
-/proc/test_client_session_measure_text_basic()
-	var/client/C = nt_client
-	var/raw_a = C.MeasureText("Hello", null, 0)
-	var/raw_b = C.MeasureText("Hello", null, 0)
-	CHECK_EQ(raw_a, raw_b)
-	var/list/p_hello = nt_parse_wxh(raw_a)
-	CHECK_EQ(nt_wxh_valid(p_hello), 1)
-	if(!nt_wxh_valid(p_hello))
-		return
-
-	CHECK_EQ(C.MeasureText("", null, 0), null)
-
-	// Narrow width wrapping increases height and keeps width bounded by the limit.
-	var/long_s = "Hello world this is a longer line of text meant to verify wrapping height growth"
-	var/list/p_long = nt_parse_wxh(C.MeasureText(long_s, null, 0))
-	var/list/p_wrap = nt_parse_wxh(C.MeasureText(long_s, null, 80))
-	var/list/p_narrow = nt_parse_wxh(C.MeasureText(long_s, null, 40))
-	CHECK_EQ(nt_wxh_valid(p_long) && nt_wxh_valid(p_wrap) && nt_wxh_valid(p_narrow), 1)
-	if(nt_wxh_valid(p_long) && nt_wxh_valid(p_wrap) && nt_wxh_valid(p_narrow))
-		CHECK_EQ(p_long["w"] > 80, 1)
-		CHECK_EQ(p_wrap["w"] <= 80, 1)
-		CHECK_EQ(p_wrap["h"] > p_long["h"], 1)
-		CHECK_EQ(p_narrow["w"] <= 40, 1)
-		CHECK_EQ(p_narrow["h"] > p_wrap["h"], 1)
-
-	// Multiline \n and <br> increase height above single line.
-	var/list/p_nl = nt_parse_wxh(C.MeasureText("Line1\nLine2\nLine3", null, 0))
-	var/list/p_br = nt_parse_wxh(C.MeasureText("Line1<br>Line2<br>Line3", null, 0))
-	CHECK_EQ(nt_wxh_valid(p_nl) && p_nl["h"] > p_hello["h"], 1)
-	CHECK_EQ(nt_wxh_valid(p_br) && p_br["h"] > p_hello["h"], 1)
-
-	// Inline span style and stylesheet class selector scale larger than default text.
-	var/list/p_span = nt_parse_wxh(C.MeasureText("<span style='font-size: 24px'>Hello</span>", null, 0))
-	var/list/p_css = nt_parse_wxh(C.MeasureText("<span class='big'>Hello</span>", ".big { font-size: 24px; }", 0))
-	CHECK_EQ(nt_wxh_valid(p_span) && p_span["h"] > p_hello["h"], 1)
-	CHECK_EQ(nt_wxh_valid(p_css) && p_css["h"] > p_hello["h"], 1)
-	if(nt_wxh_valid(p_span) && nt_wxh_valid(p_css))
-		CHECK_EQ(p_span["w"], p_css["w"])
-		CHECK_EQ(p_span["h"], p_css["h"])
-
-/proc/test_client_session_measure_text_entities()
-	var/client/C = nt_client
-
-	// Leading HTML entities inside styled span must measure positive non-zero dimensions (2563917).
-	var/list/p_ctrl = nt_parse_wxh(C.MeasureText("<span class='center maptext'>test</span>", null, 96))
-	var/list/p_gt = nt_parse_wxh(C.MeasureText("<span class='center maptext'>&gt; test</span>", null, 96))
-	var/list/p_lt = nt_parse_wxh(C.MeasureText("<span class='center maptext'>&lt; test</span>", null, 96))
-	var/list/p_amp = nt_parse_wxh(C.MeasureText("<span class='center maptext'>&amp; test</span>", null, 96))
-	CHECK_EQ(nt_wxh_valid(p_ctrl), 1)
-	CHECK_EQ(nt_wxh_valid(p_gt), 1)
-	CHECK_EQ(nt_wxh_valid(p_lt), 1)
-	CHECK_EQ(nt_wxh_valid(p_amp), 1)
-
-	// Named entities match equivalent numeric entities, and literal escaped peers measure wider than single glyphs.
-	var/raw_named = C.MeasureText("&lt;Hello&gt;", null, 0)
-	var/raw_num = C.MeasureText("&#60;Hello&#62;", null, 0)
-	var/list/p_named = nt_parse_wxh(raw_named)
-	var/list/p_lt_only = nt_parse_wxh(C.MeasureText("&lt;", null, 0))
-	var/list/p_esc_named = nt_parse_wxh(C.MeasureText("&amp;lt;", null, 0))
-	var/list/p_esc_num = nt_parse_wxh(C.MeasureText("&#38;lt;", null, 0))
-	CHECK_EQ(nt_wxh_valid(p_named) && raw_named == raw_num, 1)
-	CHECK_EQ(nt_wxh_valid(p_lt_only) && nt_wxh_valid(p_esc_named) && nt_wxh_valid(p_esc_num), 1)
-	if(nt_wxh_valid(p_lt_only) && nt_wxh_valid(p_esc_named) && nt_wxh_valid(p_esc_num))
-		CHECK_EQ(p_esc_named["w"], p_esc_num["w"])
-		CHECK_EQ(p_esc_named["w"] > p_lt_only["w"], 1)
-
-	// Narrow wrapping peer with leading entity wraps within limit and grows taller than single line.
-	var/list/p_wrap = nt_parse_wxh(C.MeasureText("<span class='center maptext'>&lt; test wrap line</span>", null, 30))
-	CHECK_EQ(nt_wxh_valid(p_wrap) && p_wrap["w"] <= 30, 1)
-	CHECK_EQ(nt_wxh_valid(p_wrap) && nt_wxh_valid(p_lt) && p_wrap["h"] > p_lt["h"], 1)
-
-/proc/test_client_session_verbs_client_on_mob()
-	var/client/C = nt_client
-	nt_sess_verb_log = list()
-	nt_sess_verb_client = C
-	nt_sess_verb_accept = 1
-
-	// Remove from client.verbs and attach to mob.verbs (79597); log src, usr, and token.
-	var/tok = nt_client_next_token()
-	C.verbs -= /client/verb/nt_client_mob_verb
-	C.mob.verbs += /client/verb/nt_client_mob_verb
-	CHECK_EQ((/client/verb/nt_client_mob_verb in C.mob.verbs), 1)
-	nt_client_sync(C)
-
-	winset(C, null, list("command" = "nt-client-mob-verb [tok]"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(jointext(nt_sess_verb_log, ","), "client_on_mob:src_mob=1:src_cli=0:usr_mob=1:tok=[tok]")
-
-	C.mob.verbs -= /client/verb/nt_client_mob_verb
-	C.verbs += /client/verb/nt_client_mob_verb
-	nt_sess_verb_accept = 0
-	nt_sess_verb_client = null
-
-/proc/test_client_session_verbs_set_src_border()
-	var/client/C = nt_client
-	nt_sess_verb_log = list()
-	nt_sess_verb_client = C
-	nt_sess_verb_accept = 1
-
-	var/list/coords = list(
-		list("x" = 1, "y" = 1, "tag" = "c11"),
-		list("x" = 1, "y" = 4, "tag" = "c14"),
-		list("x" = 4, "y" = 1, "tag" = "c41"),
-		list("x" = 4, "y" = 4, "tag" = "c44")
-	)
-	for(var/list/pt in coords)
-		var/turf/T = locate(pt["x"], pt["y"], 1)
-		C.mob.loc = T
-		var/obj/nt_pickup_item/item = nt_track(new /obj/nt_pickup_item(T))
-		item.tag = pt["tag"]
-		nt_client_sync(C)
-		winset(C, null, list("command" = "nt-pickup"))
-		CHECK_EQ(nt_session_sync_cmd(C), 1)
-		CHECK_EQ(item.loc == C.mob, 1)
-		del(item)
-
-	CHECK_EQ(jointext(nt_sess_verb_log, ","), "pickup:src=c11:usr_mob=1,pickup:src=c14:usr_mob=1,pickup:src=c41:usr_mob=1,pickup:src=c44:usr_mob=1")
-	nt_sess_verb_accept = 0
-	nt_sess_verb_client = null
-
-/proc/test_client_session_verbs_eligibility()
-	var/client/C = nt_client
-	nt_sess_verb_log = list()
-	nt_sess_verb_client = C
-	nt_sess_verb_accept = 1
-
-	// Dynamic mob verb: absent -> add -> invoke -> remove -> invoke rejected.
-	var/tok = nt_client_next_token()
-	C.mob.verbs -= /mob/verb/nt_dynamic_verb
-	nt_client_sync(C)
-	winset(C, null, list("command" = "nt-dynamic-verb before_[tok]"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(nt_sess_verb_log.len, 0)
-
-	C.mob.verbs += /mob/verb/nt_dynamic_verb
-	nt_client_sync(C)
-	winset(C, null, list("command" = "nt-dynamic-verb active_[tok]"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(jointext(nt_sess_verb_log, ","), "dyn:src_usr=1:usr_mob=1:arg=active_[tok]")
-
-	C.mob.verbs -= /mob/verb/nt_dynamic_verb
-	nt_client_sync(C)
-	winset(C, null, list("command" = "nt-dynamic-verb after_[tok]"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(jointext(nt_sess_verb_log, ","), "dyn:src_usr=1:usr_mob=1:arg=active_[tok]")
-
-	// set src in view(1): nearby object eligible, distant object ineligible.
-	nt_sess_verb_log = list()
-	C.mob.loc = locate(2, 2, 1)
-	var/obj/nt_range_item/far_item = nt_track(new /obj/nt_range_item(locate(8, 8, 1)))
-	far_item.tag = "far"
-	nt_client_sync(C)
-	winset(C, null, list("command" = "nt-ping-range"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(nt_sess_verb_log.len, 0)
-
-	var/obj/nt_range_item/near_item = nt_track(new /obj/nt_range_item(locate(3, 2, 1)))
-	near_item.tag = "near"
-	nt_client_sync(C)
-	winset(C, null, list("command" = "nt-ping-range"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(jointext(nt_sess_verb_log, ","), "range:src=near:usr_mob=1")
-
-	nt_sess_verb_accept = 0
-	nt_sess_verb_client = null
-
-/proc/test_client_session_storage_round_trip()
-	var/client/C = nt_client
-
-	// Clear first and verify empty Import().
-	C.Export()
-	nt_client_sync(C)
-	CHECK_EQ(isnull(C.Import()), 1)
-
-	// Export marked savefile and verify consecutive double Import() readback (1326682).
-	var/seed1 = "alpha_[nt_client_next_token()]"
-	var/savefile/sf1 = new("nt_export_1.sav")
-	sf1["marker"] << seed1
-	sf1.Flush()
-	C.Export(sf1)
-	nt_client_sync(C)
-
-	var/imp1 = C.Import()
-	CHECK_EQ(isnull(imp1), 0)
-	var/val1 = null
-	if(imp1)
-		var/savefile/r1 = new(imp1)
-		r1["marker"] >> val1
-	CHECK_EQ(val1, seed1)
-
-	var/imp2 = C.Import()
-	CHECK_EQ(isnull(imp2), 0)
-	var/val2 = null
-	if(imp2)
-		var/savefile/r2 = new(imp2)
-		r2["marker"] >> val2
-	CHECK_EQ(val2, seed1)
-
-	// Replace with second savefile and verify readback.
-	var/seed2 = "beta_[nt_client_next_token()]"
-	var/savefile/sf2 = new("nt_export_2.sav")
-	sf2["marker"] << seed2
-	sf2.Flush()
-	C.Export(sf2)
-	nt_client_sync(C)
-
-	var/imp3 = C.Import()
-	CHECK_EQ(isnull(imp3), 0)
-	var/val3 = null
-	if(imp3)
-		var/savefile/r3 = new(imp3)
-		r3["marker"] >> val3
-	CHECK_EQ(val3, seed2)
-
-	// Clear via argumentless Export() and confirm empty Import().
-	C.Export()
-	nt_client_sync(C)
-	CHECK_EQ(isnull(C.Import()), 1)
-	fdel("nt_export_1.sav")
-	fdel("nt_export_2.sav")
 
 #if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1653)
 /proc/test_client_session_animate_command()
@@ -525,7 +175,6 @@ var/obj/nt_sess_world_arg = null
 	var/obj/O = nt_track(new /obj(T))
 	nt_client_sync(C)
 
-	// Step 1: single-step animate with token-correlated command fires exactly once.
 	animate(O, pixel_x = 8, command = "nt-anim-cb1 [tok1]", time = 4)
 	var/ticks = 0
 	while(!nt_sess_anim_cb1 && ticks < 14 && nt_client_is_active(C))
@@ -536,8 +185,6 @@ var/obj/nt_sess_world_arg = null
 	CHECK_EQ(nt_sess_anim_bad, 0)
 	CHECK_EQ(nt_sess_anim_cb1, 1)
 
-	// Step 2: command step followed by empty step must fire at least once (separating 0 from >1)
-	// and must fire exactly once (catching repeated firing on 516.1654).
 	animate(O, pixel_x = 0, command = "nt-anim-cb2 [tok2]", time = 4)
 	animate(time = 4)
 	ticks = 0
@@ -554,240 +201,84 @@ var/obj/nt_sess_world_arg = null
 	nt_sess_verb_client = null
 #endif
 
-/proc/test_client_session_move_bounds()
-	var/client/C = nt_client
-	var/orig_view = C.view
-	var/tile = world.icon_size
-
-	// Rectangular view 7x5 so width != height (1937885).
-	C.view = "7x5"
-	C.mob.loc = locate(5, 5, 1)
-	nt_client_sync(C)
-	var/bx0 = C.bound_x
-	var/by0 = C.bound_y
-	var/bw0 = C.bound_width
-	var/bh0 = C.bound_height
-	CHECK_EQ(bw0, 7 * tile)
-	CHECK_EQ(bh0, 5 * tile)
-	CHECK_EQ(bw0 != bh0, 1)
-
-	// Move one tile east: only bound_x advances by one tile; bound_y and dimensions stay fixed.
-	C.mob.loc = locate(6, 5, 1)
-	nt_client_sync(C)
-	CHECK_EQ(C.bound_x, bx0 + tile)
-	CHECK_EQ(C.bound_y, by0)
-	CHECK_EQ(C.bound_width, bw0)
-	CHECK_EQ(C.bound_height, bh0)
-
-	// Move one tile north: only bound_y advances by one tile; bound_x and dimensions stay fixed.
-	C.mob.loc = locate(6, 6, 1)
-	nt_client_sync(C)
-	CHECK_EQ(C.bound_x, bx0 + tile)
-	CHECK_EQ(C.bound_y, by0 + tile)
-	CHECK_EQ(C.bound_width, bw0)
-	CHECK_EQ(C.bound_height, bh0)
-
-	C.view = orig_view
-
-/proc/test_client_session_verbs_index()
-	var/client/C = nt_client
-	var/list/V = C.verbs
-	CHECK_EQ(V.len > 0, 1)
-	var/found_sync = 0
-	var/read_ok = 1
-	for(var/i in 1 to V.len)
-		var/entry = V[i]
-		if(isnull(entry))
-			read_ok = 0
-		if(entry == /client/verb/nt_session_sync)
-			found_sync = 1
-	CHECK_EQ(read_ok, 1)
-	CHECK_EQ(found_sync, 1)
-
-/proc/test_client_session_vars_tick_lag()
-	var/client/C = nt_client
-	C.tick_lag = 0.5
-	var/v1 = C.tick_lag
-	CHECK_EQ(abs(v1 - 0.5) < 0.01, 1)
-	C.tick_lag = 0.25
-	var/v2 = C.tick_lag
-	CHECK_EQ(abs(v2 - 0.25) < 0.01, 1)
-	C.tick_lag = 0
-	CHECK_EQ(C.tick_lag, 0)
-
-/proc/test_client_session_vars_readonly_version()
-	var/client/C = nt_client
-	var/orig = C.byond_version
-	var/threw = 0
-	try
-		C.vars["byond_version"] = orig + 1
-	catch(var/exception/e)
-		threw = istype(e) ? 1 : 0
-	CHECK_EQ(threw, 1)
-	CHECK_EQ(C.byond_version, orig)
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-
-/proc/test_client_session_verbs_screen_argument()
-	var/client/C = nt_client
-	nt_sess_world_arg = null
-	nt_sess_verb_client = C
-	nt_sess_verb_accept = 1
-
-	var/obj/nt_screen_target/orb = nt_track(new /obj/nt_screen_target())
-	orb.screen_loc = "1,1"
-	C.screen += orb
-	nt_client_sync(C)
-
-	winset(C, null, list("command" = "nt-pick-world-obj nt_screen_orb"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(nt_sess_world_arg == orb, 1)
-
-	C.screen -= orb
-	nt_sess_verb_accept = 0
-	nt_sess_verb_client = null
-
-/proc/test_client_session_measure_text_space_wrap()
-	var/client/C = nt_client
-
-	// Choose the wrap limit directly from the measured prefix + trailing space (2644799).
-	var/list/p_prefix = nt_parse_wxh(C.MeasureText("alpha ", null, 0))
-	var/list/p_flat = nt_parse_wxh(C.MeasureText("alpha beta", null, 0))
-	CHECK_EQ(nt_wxh_valid(p_prefix) && nt_wxh_valid(p_flat), 1)
-	if(!nt_wxh_valid(p_prefix) || !nt_wxh_valid(p_flat))
-		return
-	var/lim = p_prefix["w"] + 2
-	var/raw_w1 = C.MeasureText("alpha beta", null, lim)
-	var/raw_w2 = C.MeasureText("alpha beta", null, lim)
-	var/list/p_wrap = nt_parse_wxh(raw_w1)
-	CHECK_EQ(raw_w1, raw_w2)
-	CHECK_EQ(nt_wxh_valid(p_wrap), 1)
-	if(nt_wxh_valid(p_wrap))
-		CHECK_EQ(p_wrap["w"] <= lim, 1)
-		CHECK_EQ(p_wrap["h"] > p_flat["h"], 1)
-
-/proc/test_client_session_storage_empty_export()
-	var/client/C = nt_client
-
-	// Seed with unique token, verify readback, clear with argumentless Export() (2890880, 122905).
-	var/seed_a = "seedA_[nt_client_next_token()]"
-	var/savefile/sf1 = new("nt_empty_exp1.sav")
-	sf1["k"] << seed_a
-	sf1.Flush()
-	C.Export(sf1)
-	nt_client_sync(C)
-	var/imp1 = C.Import()
-	var/got1 = null
-	if(imp1)
-		var/savefile/r1 = new(imp1)
-		r1["k"] >> got1
-	CHECK_EQ(got1, seed_a)
-
-	C.Export()
-	nt_client_sync(C)
-	CHECK_EQ(isnull(C.Import()), 1)
-
-	// Re-seed with a second unique token, verify readback, and clear with explicit Export(null).
-	var/seed_b = "seedB_[nt_client_next_token()]"
-	var/savefile/sf2 = new("nt_empty_exp2.sav")
-	sf2["k"] << seed_b
-	sf2.Flush()
-	C.Export(sf2)
-	nt_client_sync(C)
-	var/imp2 = C.Import()
-	var/got2 = null
-	if(imp2)
-		var/savefile/r2 = new(imp2)
-		r2["k"] >> got2
-	CHECK_EQ(got2, seed_b)
-
-	C.Export(null)
-	nt_client_sync(C)
-	CHECK_EQ(isnull(C.Import()), 1)
-	fdel("nt_empty_exp1.sav")
-	fdel("nt_empty_exp2.sav")
-
-/proc/test_client_session_storage_raw_export()
-	var/client/C = nt_client
-	C.Export()
-	nt_client_sync(C)
-
-	// Export original raw binary resource containing NUL and high bytes; verify exact MD5 byte equality (95733).
-	var/orig_md5 = md5('raw_sample.bin')
-	var/flip_md5 = md5('raw_sample_flip.bin')
-	CHECK_EQ(istext(orig_md5) && length(orig_md5) == 32, 1)
-	CHECK_EQ(orig_md5 != flip_md5, 1)
-	C.Export('raw_sample.bin')
-	nt_client_sync(C)
-	var/imp = C.Import()
-	CHECK_EQ(isnull(imp), 0)
-	CHECK_EQ(imp ? md5(imp) : "", orig_md5)
-
-	// Also verify PNG binary resource round-trip via MD5 byte equality.
-	var/png_md5 = md5('session/measure32.png')
-	C.Export('session/measure32.png')
-	nt_client_sync(C)
-	var/imp_png = C.Import()
-	CHECK_EQ(isnull(imp_png), 0)
-	CHECK_EQ(imp_png ? md5(imp_png) : "", png_md5)
-
-	C.Export()
-	nt_client_sync(C)
-
-/proc/test_client_session_image_repeated_updates()
+/proc/test_client_session_verbs_contained()
 	var/client/C = nt_client
 	var/turf/T = locate(5, 5, 1)
 	C.mob.loc = T
-	var/image/i1 = image(loc = C.mob)
-	var/image/i2 = image(loc = C.mob)
-	for(var/k in 1 to 20)
-		C.images += i1
-		C.images += i2
-		C.images -= i1
-		C.images -= i2
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(winget(C, "session_label", "text"), "label-sentinel")
+	var/obj/box = nt_track(new /obj(T))
+	nt_sess_verb_log = list()
+	nt_sess_verb_client = C
+	nt_sess_verb_accept = 1
 
-/proc/test_client_session_move_tick_usr()
+	var/t1 = nt_client_next_token()
+	C.mob.verbs += /mob/verb/nt_sess_contained_verb
+	sleep(2)
+	nt_client_sync(C)
+	winset(C, null, list("command" = "nt-sess-contained-verb turf_[t1]"))
+	CHECK_EQ(nt_session_sync_cmd(C), 1)
+	CHECK_EQ(nt_sess_verb_log.len, 1)
+	C.mob.verbs -= /mob/verb/nt_sess_contained_verb
+	sleep(2)
+	nt_client_sync(C)
+
+	nt_sess_verb_log = list()
+	var/t2 = nt_client_next_token()
+	C.mob.loc = box
+	sleep(2)
+	nt_client_sync(C)
+	C.mob.verbs += /mob/verb/nt_sess_contained_verb
+	sleep(2)
+	nt_client_sync(C)
+	winset(C, null, list("command" = "nt-sess-contained-verb box_[t2]"))
+	CHECK_EQ(nt_session_sync_cmd(C), 1)
+	var/expected_box = "contained:src_usr=1:loc_type=/obj:tok=box_[t2]"
+	var/box_bad = (nt_sess_verb_log.len > 1 || (nt_sess_verb_log.len == 1 && nt_sess_verb_log[1] != expected_box)) ? 1 : 0
+	CHECK_EQ(box_bad, 0)
+	var/contained_box_hit = (nt_sess_verb_log.len == 1 && nt_sess_verb_log[1] == expected_box) ? 1 : 0
+	CHECK_EQ(contained_box_hit, 1)
+
+	var/count_before_remove = nt_sess_verb_log.len
+	C.mob.verbs -= /mob/verb/nt_sess_contained_verb
+	nt_client_sync(C)
+	winset(C, null, list("command" = "nt-sess-contained-verb box_after_[t2]"))
+	CHECK_EQ(nt_session_sync_cmd(C), 1)
+	CHECK_EQ(nt_sess_verb_log.len, count_before_remove)
+
+	nt_sess_verb_log = list()
+	var/t3 = nt_client_next_token()
+	C.perspective = EYE_PERSPECTIVE
+	C.eye = box
+	nt_client_sync(C)
+	C.mob.verbs += /mob/verb/nt_sess_contained_verb
+	nt_client_sync(C)
+	winset(C, null, list("command" = "nt-sess-contained-verb eye_[t3]"))
+	CHECK_EQ(nt_session_sync_cmd(C), 1)
+	var/expected_eye = "contained:src_usr=1:loc_type=/obj:tok=eye_[t3]"
+	var/eye_bad = (nt_sess_verb_log.len > 1 || (nt_sess_verb_log.len == 1 && nt_sess_verb_log[1] != expected_eye)) ? 1 : 0
+	CHECK_EQ(eye_bad, 0)
+	var/contained_eye_hit = (nt_sess_verb_log.len == 1 && nt_sess_verb_log[1] == expected_eye) ? 1 : 0
+	CHECK_EQ(contained_eye_hit, 1)
+
+	C.mob.verbs -= /mob/verb/nt_sess_contained_verb
+	C.perspective = MOB_PERSPECTIVE
+	C.eye = C.mob
+	C.mob.loc = T
+	nt_sess_verb_accept = 0
+	nt_sess_verb_client = null
+
+/proc/test_client_session_key_spelling()
 	var/client/C = nt_client
-	C.mob.loc = locate(5, 5, 1)
-	nt_sess_move_log = list()
-	nt_sess_move_client = C
-	nt_sess_move_accept = 1
-	nt_sess_tick_probe_done = 0
-	nt_sess_tick_probe_armed = 1
+	var/mob/orig_mob = C.mob
+	var/orig_key = C.key
+	var/orig_ckey = C.ckey
 
-	// Actual /world/Tick() call inherits null usr; player .south supplies mob (2980983).
-	var/ticks = 0
-	while(!nt_sess_tick_probe_done && ticks < 20 && nt_client_is_active(C))
-		sleep(1)
-		ticks++
-	CHECK_EQ(nt_sess_tick_probe_done, 1)
+	var/mob/m1 = nt_track(new /mob(locate(5, 5, 1)))
+	m1.ckey = orig_ckey
+	CHECK_EQ(C.mob == m1, 1)
+	CHECK_EQ(C.key, orig_key)
+	CHECK_EQ(istext(orig_ckey) && length(orig_ckey) > 0 && (m1.key == orig_key || m1.key == orig_ckey), 1)
+	CHECK_EQ((m1.key == orig_key), 1)
 
-	winset(C, null, list("command" = ".south"))
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(jointext(nt_sess_move_log, ","), "null,mob")
-
-	nt_sess_tick_probe_armed = 0
-	nt_sess_move_accept = 0
-	nt_sess_move_client = null
-
-#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1684)
-/proc/test_client_session_browse_payload_boundary()
-	var/client/C = nt_client
-	nt_track_browser("crashtest")
-
-	// Control shorter payload.
-	C << browse("ok", "window=crashtest")
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-
-	// 65,518-byte payload with 16-byte options string (2989192, fixed side 516.1684+).
-	var/s = "x"
-	while(length(s) < 65518)
-		s += s
-	s = copytext(s, 1, 65519)
-	CHECK_EQ(length(s), 65518)
-	C << browse(s, "window=crashtest")
-	C << browse(null, "window=crashtest")
-	CHECK_EQ(nt_session_sync_cmd(C), 1)
-	CHECK_EQ(winget(C, "session_label", "text"), "label-sentinel")
-#endif
+	orig_mob.key = orig_key
+	CHECK_EQ(C.mob == orig_mob, 1)
+	CHECK_EQ(orig_mob.key, orig_key)

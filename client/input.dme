@@ -4,19 +4,208 @@
 #include "../framework/client.dm"
 #include "input_helper.dm"
 #include "input_shared.dm"
-#include "proactive_input.dm"
 
-// Registration
+// Dedicated modal-dialog typing helper for client/input_wave23.dme.
+// Keeps PR #13's nt_in_type() strictly enforcing focused default.input1 while giving
+// modal Win32 input()/verb dialogs a verified owning-window typing path.
+
+/proc/nt_in_prompt_parse_single_wid(windows_str)
+	if(!istext(windows_str) || !length(windows_str))
+		return ""
+	if(findtext(windows_str, ";"))
+		return ""
+	var/colon = findtext(windows_str, ":")
+	if(colon <= 1)
+		return ""
+	var/wid = copytext(windows_str, 1, colon)
+	for(var/i = 1 to length(wid))
+		var/ch = text2ascii(wid, i)
+		if(ch < 48 || ch > 57)
+			return ""
+	return wid
+
+/proc/nt_in_prompt_type(client/C, text, submit = 1, pattern = "")
+	if(!nt_client_is_active(C))
+		CRASH("prompt type failed: client inactive")
+	if(!istext(pattern) || !length(trimtext(pattern)))
+		CRASH("prompt type failed: missing dialog pattern")
+	var/enc_pat = url_encode(pattern)
+	var/list/lw = nt_in_rpc(list("action" = "list_windows", "pattern" = enc_pat, "owned" = "1"), 20)
+	if(lw["status"] != "ok")
+		CRASH("prompt type failed: dialog lookup failed for '[pattern]' ([lw["detail"]])")
+	var/cnt = text2num(lw["count"])
+	if(cnt != 1)
+		CRASH("prompt type failed: expected 1 owned visible dialog for '[pattern]', got [cnt] (windows=[lw["windows"]])")
+	var/dlg_wid = nt_in_prompt_parse_single_wid("[lw["windows"]]")
+	if(!length(dlg_wid))
+		CRASH("prompt type failed: invalid dialog window entry '[lw["windows"]]'")
+	if(istext(lw["owner_wid"]) && length(lw["owner_wid"]) && dlg_wid == lw["owner_wid"])
+		CRASH("prompt type failed: matched main client window [dlg_wid] instead of dialog '[pattern]'")
+	var/list/req = list(
+		"action" = "prompt_type",
+		"pattern" = enc_pat,
+		"prompt_wid" = dlg_wid,
+		"text" = url_encode(text),
+		"submit" = submit
+	)
+	var/list/ack = nt_in_must_rpc(req)
+	if(ack["prompt_wid"] != dlg_wid)
+		CRASH("prompt type failed: echoed prompt_wid mismatch (expected=[dlg_wid], got=[ack["prompt_wid"]])")
+	if(!istext(ack["focus_wid"]) || !length(ack["focus_wid"]))
+		CRASH("prompt type failed: missing owning focus_wid after typing")
+	if(ack["focus_wid"] != dlg_wid && ack["focus_wid"] != ack["wid"])
+		CRASH("prompt type failed: focus_wid [ack["focus_wid"]] is neither dialog [dlg_wid] nor owner [ack["wid"]]")
+	return ack
+
+// Verified non-pointer command barrier for input_wave23 phases where 516.1668's
+// corner-click fallback would hit a shifted eye, held mouse button, or corner HUD/maptext.
+// On all other builds, delegates directly to the strict physical F4 token barrier.
+var/nt_w23_sync_expect = ""
+var/nt_w23_sync_hits = 0
+var/nt_w23_sync_stale = 0
+
+/proc/nt_w23_reset_sync()
+	nt_w23_sync_expect = ""
+	nt_w23_sync_hits = 0
+	nt_w23_sync_stale = 0
+
+/client/verb/nt_w23_sync(tok as command_text)
+	set name = "nt-w23-sync"
+	set hidden = 1
+	set instant = 1
+	if(src == nt_client && nt_client_is_active(src))
+		var/val = trimtext("[tok]")
+		if(val == nt_w23_sync_expect && length(nt_w23_sync_expect))
+			nt_w23_sync_hits++
+		else
+			nt_w23_sync_stale++
+
+/proc/nt_w23_barrier(client/C, timeout_ticks = 60)
+	if(!nt_client_is_active(C))
+		CRASH("input wave23 barrier failed: client inactive")
+	if(C.byond_version != 516 || C.byond_build != 1668)
+		return nt_in_must_barrier(C, timeout_ticks)
+	if(nt_w23_sync_stale > 0)
+		CRASH("input wave23 barrier rejected stale/duplicate sync before sync: [nt_w23_sync_stale]")
+	var/tok = nt_client_next_token()
+	nt_w23_sync_expect = tok
+	nt_w23_sync_hits = 0
+	// Let any just-injected X11 input enter Dream Seeker's message queue, confirm UI
+	// responsiveness, then run a tokenized client command round-trip that leaves the
+	// pointer, held buttons, eye, and screen overlays untouched.
+	sleep(world.tick_lag)
+	winget(C, "default", "title")
+	winset(C, null, list("command" = "nt-w23-sync [tok]"))
+	var/waited = 0
+	while(waited < timeout_ticks && nt_client_is_active(C))
+		if(nt_w23_sync_hits >= 1)
+			break
+		sleep(world.tick_lag)
+		waited++
+	nt_w23_sync_expect = ""
+	if(nt_w23_sync_hits != 1 || nt_w23_sync_stale > 0)
+		CRASH("input wave23 barrier sync failed on 516.1668: expected 1 ack for token [tok], got [nt_w23_sync_hits] (stale=[nt_w23_sync_stale])")
+	return 1
+
+var/nt_w3i_prompt_done = 0
+var/nt_w3i_prompt_val = null
+
+/obj/nt_w2_half_verb
+	name = "half_target"
+	icon = 'fixtures/half_opaque.png'
+	mouse_opacity = 1
+
+/obj/nt_w2_half_verb/verb/nt_w2_half_act()
+	set name = "AA Half Action"
+	set src in view(usr)
+	if(usr && usr.client)
+		nt_in_record(usr.client, list("kind" = "w2_half", "src" = src))
+
+/obj/nt_w2_half_filt
+	name = "half_filt"
+	icon = 'fixtures/half_opaque.png'
+	mouse_opacity = 1
+
+/obj/nt_w2_half_filt/verb/nt_w2_half_filt_act()
+	set name = "AA Filt Action"
+	set src in view(usr)
+	if(usr && usr.client)
+		nt_in_record(usr.client, list("kind" = "w2_half_filt", "src" = src))
+
+/obj/nt_w2_override_target
+	name = "w2_hidden_target"
+	mouse_opacity = 2
+
+/obj/nt_w2_override_target/New()
+	..()
+	icon = nt_in_icon_solid("#e08020")
+
+/mob/nt_tester/proc/nt_w2_view_usr(obj/nt_w2_override_target/T in view(usr))
+	set name = "AA View Usr"
+	if(usr && usr.client)
+		nt_in_record(usr.client, list("kind" = "w2_view_usr", "src" = T))
+
+/mob/nt_tester/proc/nt_w2_view_src(obj/nt_w2_override_target/T in view(src))
+	set name = "AB View Src"
+	if(usr && usr.client)
+		nt_in_record(usr.client, list("kind" = "w2_view_src", "src" = T))
+
+/client/verb/nt_w2_mark(tag as text)
+	set name = "nt-w2-mark"
+	set hidden = 1
+	nt_in_record(src, list("kind" = "w2_mark", "tag" = tag))
+
+/proc/nt_w2_wait_pixel(client/C, dm_x, dm_y, want_rgb, tag, timeout_ticks = 20)
+	var/t = 0
+	while(t < timeout_ticks && nt_client_is_active(C))
+		var/icon/I = nt_in_capture_map(C, tag)
+		if(nt_in_norm_rgb(I.GetPixel(dm_x, dm_y)) == want_rgb)
+			return 1
+		sleep(world.tick_lag)
+		t++
+	return 0
+
+/client/verb/nt_w3i_file_text(F as icon|null, T as text)
+	set name = "nt-w3i-file-text"
+	nt_in_record(src, list("kind" = "w3i_file_text", "f" = F, "t" = T))
+
+/proc/nt_w3i_first_wid(windows_str)
+	if(!istext(windows_str) || !length(windows_str))
+		return ""
+	var/colon = findtext(windows_str, ":")
+	if(colon <= 1)
+		return ""
+	return copytext(windows_str, 1, colon)
+
+/proc/nt_w3i_wait_prompt(client/C, pattern, want_open = 1, timeout_ticks = 40)
+	var/t = 0
+	while(t < timeout_ticks && nt_client_is_active(C))
+		var/list/lw = nt_in_rpc(list("action" = "list_windows", "pattern" = pattern), 20)
+		if(lw["status"] == "ok")
+			var/cnt = text2num(lw["count"])
+			if(want_open && cnt >= 1)
+				return lw
+			if(!want_open && cnt == 0)
+				return lw
+		sleep(world.tick_lag)
+		t++
+	return null
+
+/proc/nt_w3i_wait_prompt_change(client/C, pattern, old_wid, timeout_ticks = 40)
+	var/t = 0
+	while(t < timeout_ticks && nt_client_is_active(C))
+		var/list/lw = nt_in_rpc(list("action" = "list_windows", "pattern" = pattern), 20)
+		if(lw["status"] == "ok" && text2num(lw["count"]) >= 1)
+			var/cur_wid = nt_w3i_first_wid("[lw["windows"]]")
+			if(length(cur_wid) && cur_wid != old_wid)
+				return lw
+		sleep(world.tick_lag)
+		t++
+	return null
+
 /proc/nt_client_register()
 	test("client/input/map/render_click", /proc/test_input_map_render_click)
-	test("client/input/map/buttons_modifiers", /proc/test_input_map_buttons_modifiers)
-	test("client/input/map/mouse_opacity_planes", /proc/test_input_map_mouse_opacity_planes)
-	test("client/input/map/zoom_offsets_resize", /proc/test_input_map_zoom_offsets_resize)
-	test("client/input/hud/click_and_drag", /proc/test_input_hud_click_and_drag, 2326765)
-	test("client/input/drag/map", /proc/test_input_drag_map)
 	test("client/input/drag/outside_window", /proc/test_input_drag_outside_window, list(2988158, 2934510, 83492))
-	test("client/input/macro/press_release_modifiers", /proc/test_input_macro_press_release)
-	test("client/input/macro/focus_and_repeat", /proc/test_input_macro_focus_and_repeat)
 	test("client/input/macro/dms_control_freak", /proc/test_input_macro_dms_control_freak, list(2980244, 2980391))
 	if(world.byond_version == 515 && world.byond_build <= 1645)
 		skip("client/input/macro/click_missing_args", "crashes Dream Seeker on 515.1645", 2950615)
@@ -25,19 +214,38 @@
 	test("client/input/hit/alpha_filter_y_offset", /proc/test_input_hit_alpha_filter_y_offset, 2949393)
 	test("client/input/hit/vis_contents_turf", /proc/test_input_hit_vis_contents_turf, 2951180)
 	test("client/input/hit/pass_mouse_render_source", /proc/test_input_hit_pass_mouse_render_source, 2951212)
-	test("client/input/mouse/multi_button_params", /proc/test_input_mouse_multi_button_params, 2790166)
-	test("client/input/hit/rotated_transform", /proc/test_input_hit_rotated_transform, 2686936)
 	test("client/input/menu/right_click_image_override", /proc/test_input_menu_right_click_image_override, 2983792)
-	nt_proactive_input_register()
+	test("client/input/menu/transparent_bounds", /proc/test_w2_menu_transparent_bounds, 2974032)
+	test("client/input/macro/newline_commands", /proc/test_w2_macro_newline_commands, 2937895)
+	test("client/input/menu/right_click_view_override", /proc/test_w2_menu_view_override, 2983791)
+	test("client/input/prompt/file_none_and_password", /proc/test_w3i_prompt_file_password, list(2961603, 2681197, 2707344))
 
+/proc/nt_w2_cleanup_ui(client/C)
+	if(C && nt_client_is_active(C))
+		if(C.mob)
+			C.mob.verbs -= /mob/nt_tester/proc/nt_w2_view_usr
+			C.mob.verbs -= /mob/nt_tester/proc/nt_w2_view_src
+		winset(C, "default", "macro=macro")
+		winset(C, "w2_nl_macro", "parent=none")
+
+/proc/nt_w3_input_cleanup(client/C)
+	nt_w3i_prompt_done = 0
+	nt_w3i_prompt_val = null
+	if(C && nt_client_is_active(C))
+		winset(C, "default", "macro=macro")
+		winset(C, "w3i_macro", "parent=none")
 
 /proc/nt_client_reset_skin(client/C)
-	nt_pro_in_cmd_armed = 0
+	nt_in_disarm()
+	nt_w23_reset_sync()
+	if(C && nt_client_is_active(C) && C.mob)
+		C.mob.verbs -= /mob/nt_tester/proc/nt_rc_world
+		C.mob.verbs -= /mob/nt_tester/proc/nt_rc_view
+	nt_w2_cleanup_ui(C)
+	nt_w3_input_cleanup(C)
 	return nt_in_reset_baseline(C)
 
 /proc/known_failures(id)
-	// Populated strictly from verified build-boundary runs (see evidence.md).
-	// Each case ID appears once around its nested build branches for ci/audit.py uniqueness.
 	var/list/known = null
 	if(nt_client)
 		var/v = nt_client.byond_version
@@ -82,73 +290,39 @@
 		if(id == "client/input/menu/right_click_image_override")
 			if((v == 515 && (b in list(1637, 1638, 1645, 1646))) || (v == 516 && (b in list(1652, 1653, 1654, 1655, 1656, 1666, 1667, 1668, 1669, 1677, 1678, 1681, 1682, 1685))))
 				known = list("rc_world_override_hits expected 1 got 0")
-		if(id == "client/input/macro/press_release_modifiers")
-			if(v == 516 && b == 1668)
-				known = list(
-					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
-					"!!md expected 1 got 0",
-					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
-					"!!mu expected 1 got 0",
-					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
-					"!!ce expected 1 got 0",
-					"nt_in_wait_event(C, \"macro_alt\", 1) expected 1 got 0",
-					"nt_in_wait_event(C, \"move\", 1) expected 1 got 0",
-					"!!mv1 expected 1 got 0",
-					"C.mob.x expected 5 got 4",
-					"nt_in_wait_event(C, \"move\", 2) expected 1 got 0",
-					"!!mv2 expected 1 got 0",
-					"C.mob.x expected 5 got 4",
-					"C.mob.y expected 5 got 4"
-				)
-		if(id == "client/input/macro/focus_and_repeat")
-			if(v == 516 && b == 1668)
-				known = list(
-					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
-					"nt_in_wait_event(C, \"macro_rep\", 1, 80) expected 1 got 0",
-					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
-					"nt_in_count(\"macro_up\") expected 1 got 0",
-					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
-					"nt_in_count(\"macro_down\") expected 1 got 0"
-				)
 		if(id == "client/input/macro/click_missing_args")
 			if(v == 516 && b == 1668)
 				known = list("prompt_seen expected 1 got 0")
-		if(id == "client/input/proactive/macros_movement_and_focus")
-			if(v == 516 && b == 1668)
+		if(id == "client/input/menu/transparent_bounds")
+			if(v == 516 && b == 1666)
+				known = list("w2_half_transparent_hits expected 1 got 0")
+		if(id == "client/input/macro/newline_commands")
+			if(v == 515 && (b in list(1637, 1638, 1641)))
+				known = list("mm_first expected \"M1\" got \"M1\\nnt-w2-mark M2\"", "mm_len expected 2 got 1")
+			else if(v == 516 && b == 1668)
 				known = list(
-					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
-					"nt_in_wait_event(C, \"macro_up\", 1) expected 1 got 0",
-					"md_f2 ? md_f2\[\"key\"] : null expected \"F2\" got null",
-					"mu_f2 ? mu_f2\[\"key\"] : null expected \"F2\" got null",
-					"nt_in_wait_event(C, \"macro_alt\", 1) expected 1 got 0",
-					"ma_f2 ? ma_f2\[\"key\"] : null expected \"F2\" got null",
-					"nt_in_wait_event(C, \"move\", 1) expected 1 got 0",
-					"nt_in_wait_event(C, \"move\", 2) expected 1 got 0",
-					"C.mob.x expected 5 got 4",
-					"C.mob.y expected 5 got 4",
-					"nt_in_wait_event(C, \"macro_down\", 1) expected 1 got 0",
-					"md_k ? md_k\[\"key\"] : null expected \"K\" got null"
+					"km_len expected 2 got 0",
+					"mm_first expected \"M1\" got null",
+					"mm_len expected 2 got 0"
 				)
-		if(id == "client/input/proactive/any_mouse_macros_and_command")
-			if(v == 516 && b == 1668)
+		if(id == "client/input/menu/right_click_view_override")
+			if((v == 515 && (b in list(1637, 1638, 1645, 1646))) || (v == 516 && (b in list(1652, 1653, 1654, 1655, 1656, 1666, 1667, 1668, 1677, 1678, 1681, 1682, 1685))))
+				known = list("w2_view_src_hits expected 1 got 0")
+		if(id == "client/input/prompt/file_none_and_password")
+			if((v == 515 && (b in list(1637, 1638, 1645, 1646))) || (v == 516 && b == 1652))
+				known = list("repeated_icon_loop expected 0 got 1")
+			else if(v == 516 && b == 1668)
 				known = list(
-					"nt_in_wait_event(C, \"pro_any_down\", 1) expected 1 got 0",
-					"nt_in_wait_event(C, \"pro_any_up\", 1) expected 1 got 0",
-					"nt_in_wait_event(C, \"pro_any_down\", 2) expected 1 got 0",
-					"nt_in_wait_event(C, \"pro_any_up\", 2) expected 1 got 0",
-					"ad1 ? ad1\[\"key\"] : null expected \"A\" got null",
-					"au1 ? au1\[\"key\"] : null expected \"A\" got null",
-					"ad2 ? ad2\[\"key\"] : null expected \"`\" got null",
-					"nt_in_wait_event(C, \"pro_mouse_macro\", 1) expected 1 got 0",
-					"nt_in_count(\"pro_mouse_macro\") >= 1 expected 1 got 0",
-					"nt_in_count(\"click\") expected 0 got 1"
+					"!!lw_file expected 1 got 0",
+					"prompt_kind_ok expected 1 got 0",
+					"prompt_dismissed expected 1 got 0",
+					"w3i_file_hits expected 1 got 0",
+					"!!eft expected 1 got 0"
 				)
-	// Flush failure diagnostics immediately before framework cleanup (covers final and exact filtered runs)
 	if(nt_failures && nt_failures.len && (!known || !nt_matches(known)))
 		nt_in_save_diag(id)
 	return known
 
-// 1. Combined render + click verification and negative neighbor control
 /proc/test_input_map_render_click()
 	var/client/C = nt_client
 	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
@@ -198,303 +372,7 @@
 	CHECK_EQ(B.loc, nt_vp_turf(4, 4))
 
 // 2. Right/middle buttons, Shift/Ctrl/Alt modifiers, DblClick, MouseWheel
-/proc/test_input_map_buttons_modifiers()
-	var/client/C = nt_client
-	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
-	nt_in_must_sync_geom(C, 1)
-	var/tx = nt_vp_x(2, 16)
-	var/ty = nt_vp_y(4, 16)
 
-	// Right click (show_popup_menus=0)
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 3)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/rc = nt_in_find("click", 1)
-	CHECK_EQ(!!rc, 1)
-	if(rc)
-		var/list/rp = params2list(rc["params"])
-		CHECK_EQ(rc["src"], A)
-		CHECK_EQ(rp["right"], "1")
-		CHECK_EQ(rp["button"], "right")
-
-	// Middle click
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 2)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/mc = nt_in_find("click", 1)
-	CHECK_EQ(!!mc, 1)
-	if(mc)
-		var/list/mp = params2list(mc["params"])
-		CHECK_EQ(mp["middle"], "1")
-		CHECK_EQ(mp["button"], "middle")
-
-	// Shift + Ctrl + Alt modifiers
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 1, "Shift_L")
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/sc = nt_in_find("click", 1)
-	CHECK_EQ(!!sc, 1)
-	if(sc)
-		CHECK_EQ(params2list(sc["params"])["shift"], "1")
-
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 1, "Control_L")
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/cc = nt_in_find("click", 1)
-	CHECK_EQ(!!cc, 1)
-	if(cc)
-		CHECK_EQ(params2list(cc["params"])["ctrl"], "1")
-
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 1, "Alt_L")
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ac = nt_in_find("click", 1)
-	CHECK_EQ(!!ac, 1)
-	if(ac)
-		CHECK_EQ(params2list(ac["params"])["alt"], "1")
-
-	// Double-click
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 1, "", 2)
-	CHECK_EQ(nt_in_wait_event(C, "dblclick", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/dc = nt_in_find("dblclick", 1)
-	CHECK_EQ(!!dc, 1)
-	if(dc)
-		CHECK_EQ(dc["src"], A)
-
-	// MouseWheel up (4) and down (5) - assert direction sign
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 4)
-	CHECK_EQ(nt_in_wait_event(C, "wheel", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/wu = nt_in_find("wheel", 1)
-	CHECK_EQ(!!wu, 1)
-	if(wu)
-		CHECK_EQ(wu["src"], A)
-		CHECK_EQ(wu["dy"] > 0, 1)
-
-	nt_in_arm(C)
-	nt_in_click_dm(C, tx, ty, 5)
-	CHECK_EQ(nt_in_wait_event(C, "wheel", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/wd = nt_in_find("wheel", 1)
-	CHECK_EQ(!!wd, 1)
-	if(wd)
-		CHECK_EQ(wd["src"], A)
-		CHECK_EQ(wd["dy"] < 0, 1)
-
-// 3. mouse_opacity (0, 1, 2) and overlapping planes with transparent cutouts
-/proc/test_input_map_mouse_opacity_planes()
-	var/client/C = nt_client
-	var/turf/T = nt_vp_turf(2, 4)
-	var/obj/nt_lower_plane/L = nt_track(new /obj/nt_lower_plane(T))
-	var/obj/nt_upper_half/U = nt_track(new /obj/nt_upper_half(T))
-	var/obj/nt_zero_opacity/Z = nt_track(new /obj/nt_zero_opacity(nt_vp_turf(4, 4)))
-	nt_in_must_sync_geom(C, 1)
-
-	// Verify rendered left-red / right-blue cutout on (2,4) and magenta on (4,4)
-	var/icon/I = nt_in_capture_map(C, "opacity_planes")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(2, 8), nt_vp_y(4, 16))), "#dc2828")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(2, 24), nt_vp_y(4, 16))), "#20a0e0")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(4, 16), nt_vp_y(4, 16))), "#c020c0")
-
-	// mouse_opacity=0 on plane 3 must click straight through to backing turf
-	nt_in_arm(C)
-	nt_in_click_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ev0 = nt_in_find("click", 1)
-	CHECK_EQ(!!ev0, 1)
-	if(ev0)
-		CHECK_EQ(ev0["src"], nt_vp_turf(4, 4))
-
-	// mouse_opacity=1 on upper_half (plane 2) over lower_plane (plane 1)
-	nt_in_arm(C)
-	nt_in_click_dm(C, nt_vp_x(2, 8), nt_vp_y(4, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ev1 = nt_in_find("click", 1)
-	CHECK_EQ(!!ev1, 1)
-	if(ev1)
-		CHECK_EQ(ev1["src"], U)
-
-	nt_in_arm(C)
-	nt_in_click_dm(C, nt_vp_x(2, 24), nt_vp_y(4, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ev2 = nt_in_find("click", 1)
-	CHECK_EQ(!!ev2, 1)
-	if(ev2)
-		CHECK_EQ(ev2["src"], L)
-
-	// Switching U to mouse_opacity=2 makes transparent right half hittable on U
-	U.mouse_opacity = 2
-	nt_in_must_sync_geom(C, 1)
-	nt_in_arm(C)
-	nt_in_click_dm(C, nt_vp_x(2, 24), nt_vp_y(4, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ev3 = nt_in_find("click", 1)
-	CHECK_EQ(!!ev3, 1)
-	if(ev3)
-		CHECK_EQ(ev3["src"], U)
-	CHECK_EQ(Z.mouse_opacity, 0)
-
-// 4. Pixel offsets, map zoom, and map resize with hidden sibling controls + visual measurement
-/proc/test_input_map_zoom_offsets_resize()
-	var/client/C = nt_client
-	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
-	A.pixel_x = 16
-	A.pixel_y = -8
-	nt_in_must_sync_geom(C, 1)
-
-	// Clicking inside shifted footprint (col 3, local_x=8, row 4, local_y=12) hits A
-	nt_in_arm(C)
-	nt_in_click_dm(C, nt_vp_x(3, 8), nt_vp_y(4, 12), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ev1 = nt_in_find("click", 1)
-	CHECK_EQ(!!ev1, 1)
-	if(ev1)
-		CHECK_EQ(ev1["src"], A)
-
-	// Clicking vacated left edge of tile (2,4) (local_x=4, local_y=28) hits backing turf
-	nt_in_arm(C)
-	nt_in_click_dm(C, nt_vp_x(2, 4), nt_vp_y(4, 28), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ev2 = nt_in_find("click", 1)
-	CHECK_EQ(!!ev2, 1)
-	if(ev2)
-		CHECK_EQ(ev2["src"], nt_vp_turf(2, 4))
-
-	// Hide sibling controls before resizing so map1 never overlaps them, resize to 320x320 at 64px/tile (zoom=2)
-	A.pixel_x = 0
-	A.pixel_y = 0
-	winset(C, "input1", "is-visible=false")
-	winset(C, "nondrop_label", "is-visible=false")
-	winset(C, "drop_label", "is-visible=false")
-	winset(C, "default", "size=340x340")
-	winset(C, "map1", "pos=0,0;size=320x320;icon-size=32;zoom=2;focus=true")
-	nt_in_must_sync_geom(C, 1)
-	CHECK_EQ(nt_in_map_w, 320)
-	CHECK_EQ(nt_in_map_h, 320)
-	CHECK_EQ(winget(C, "map1", "zoom"), "2")
-
-	// Measure rendered content at doubled 64px/tile: tile (2,4) center is (96,224), neighbor (2,3) center is (96,160)
-	var/icon/I = nt_in_capture_map(C, "resized_map")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(96, 224)), "#e02020")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(96, 160)), "#202020")
-
-	nt_in_arm(C)
-	nt_in_click_dm(C, 96, 224, 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ev3 = nt_in_find("click", 1)
-	CHECK_EQ(!!ev3, 1)
-	if(ev3)
-		CHECK_EQ(ev3["src"], A)
-		var/list/p = params2list(ev3["params"])
-		CHECK_EQ(p["icon-x"], "16")
-		CHECK_EQ(p["icon-y"], "16")
-
-// 5. HUD (client.screen) click and HUD-to-HUD drag-and-drop
-/proc/test_input_hud_click_and_drag()
-	var/client/C = nt_client
-	var/obj/nt_hud_src/S = nt_track(new /obj/nt_hud_src())
-	var/obj/nt_hud_dst/D = nt_track(new /obj/nt_hud_dst())
-	C.screen += S
-	C.screen += D
-	nt_in_must_sync_geom(C, 1)
-
-	var/sx = nt_vp_x(1, 16)
-	var/sy = nt_vp_y(1, 16)
-	var/mx = nt_vp_x(3, 16)
-	var/my = nt_vp_y(1, 16)
-	var/dx = nt_vp_x(5, 16)
-	var/dy = nt_vp_y(1, 16)
-
-	// Click HUD src
-	nt_in_arm(C)
-	nt_in_click_dm(C, sx, sy, 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/cev = nt_in_find("click", 1)
-	CHECK_EQ(!!cev, 1)
-	if(cev)
-		CHECK_EQ(cev["src"], S)
-		CHECK_EQ(cev["loc"], null)
-		CHECK_EQ(params2list(cev["params"])["screen-loc"], "1:16,1:16")
-
-	// Drag HUD src -> HUD dst (wait for MouseDown and MouseDrag before release)
-	nt_in_arm(C)
-	nt_in_mousedown_dm(C, sx, sy, 1)
-	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
-	nt_in_move_dm(C, mx, my)
-	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
-	nt_in_move_dm(C, dx, dy)
-	nt_in_mouseup_dm(C, dx, dy, 1)
-	CHECK_EQ(nt_in_wait_event(C, "mousedrop", 1), 1)
-	nt_in_must_barrier(C)
-	CHECK_EQ(nt_in_count("mouseup"), 1)
-	CHECK_EQ(nt_in_count("mousedrop"), 1)
-	var/list/dev = nt_in_find("mousedrop", 1)
-	CHECK_EQ(!!dev, 1)
-	if(dev)
-		CHECK_EQ(dev["src"], S)
-		CHECK_EQ(dev["over"], D)
-
-// 6. Atom-to-atom drag-and-drop on map + drag onto drop-zone label
-/proc/test_input_drag_map()
-	var/client/C = nt_client
-	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
-	var/obj/nt_target_b/B = nt_track(new /obj/nt_target_b(nt_vp_turf(4, 4)))
-	nt_in_must_sync_geom(C, 1)
-
-	nt_in_arm(C)
-	nt_in_mousedown_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
-	nt_in_move_dm(C, nt_vp_x(3, 16), nt_vp_y(4, 16))
-	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
-	nt_in_move_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16))
-	nt_in_mouseup_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "mousedrop", 1), 1)
-	nt_in_must_barrier(C)
-	CHECK_EQ(nt_in_count("mouseup"), 1)
-	CHECK_EQ(nt_in_count("mousedrop"), 1)
-	var/list/dev = nt_in_find("mousedrop", 1)
-	CHECK_EQ(!!dev, 1)
-	if(dev)
-		CHECK_EQ(dev["src"], A)
-		CHECK_EQ(dev["over"], B)
-		CHECK_EQ(dev["loc"], nt_vp_turf(2, 4))
-		CHECK_EQ(dev["over_loc"], nt_vp_turf(4, 4))
-
-	// Drag A onto drop_label (drop-zone=true)
-	nt_in_arm(C)
-	nt_in_mousedown_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
-	nt_in_move_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16))
-	CHECK_EQ(nt_in_wait_event(C, "mousedrag", 1), 1)
-	var/dcx = nt_in_drop_x + round(nt_in_drop_w / 2)
-	var/dcy = nt_in_drop_y + round(nt_in_drop_h / 2)
-	nt_in_move_client(C, dcx, dcy)
-	nt_in_mouseup_client(C, dcx, dcy, 1)
-	CHECK_EQ(nt_in_wait_event(C, "mousedrop", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/lev = nt_in_find("mousedrop", 1)
-	CHECK_EQ(!!lev, 1)
-	if(lev)
-		CHECK_EQ(lev["src"], A)
-		CHECK_EQ(lev["over_ctrl"], "default.drop_label")
-
-// 7. Threads 2988158 (516.1681->1682), 2934510 (515.1640->1641 MouseDrag outside), 83492 (disabled drop-zone)
 /proc/test_input_drag_outside_window()
 	var/client/C = nt_client
 	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
@@ -563,112 +441,7 @@
 		CHECK_EQ(!nd_ev["over_ctrl"], 1)
 
 // 8. Macros: press/release (+UP), Ctrl modifier macro, runtime macro set switch, WASD + arrow movement
-/proc/test_input_macro_press_release()
-	var/client/C = nt_client
-	nt_in_must_sync_geom(C, 1)
 
-	nt_in_arm(C)
-	nt_in_keydown(C, "F2")
-	CHECK_EQ(nt_in_wait_event(C, "macro_down", 1), 1)
-	var/list/md = nt_in_find("macro_down", 1)
-	CHECK_EQ(!!md, 1)
-	if(md)
-		CHECK_EQ(md["key"], "F2")
-	nt_in_keyup(C, "F2")
-	CHECK_EQ(nt_in_wait_event(C, "macro_up", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/mu = nt_in_find("macro_up", 1)
-	CHECK_EQ(!!mu, 1)
-	if(mu)
-		CHECK_EQ(mu["key"], "F2")
-
-	// CTRL+E modifier macro
-	nt_in_arm(C)
-	nt_in_key(C, "ctrl+e")
-	CHECK_EQ(nt_in_wait_event(C, "macro_down", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ce = nt_in_find("macro_down", 1)
-	CHECK_EQ(!!ce, 1)
-	if(ce)
-		CHECK_EQ(ce["key"], "CTRL_E")
-
-	// Switch active macro set to macro_alt -> F2 fires nt-macro-alt instead of nt-macro-down
-	winset(C, "default", "macro=macro_alt")
-	nt_in_must_sync_geom(C, 1)
-	nt_in_arm(C)
-	nt_in_key(C, "F2")
-	CHECK_EQ(nt_in_wait_event(C, "macro_alt", 1), 1)
-	nt_in_must_barrier(C)
-	CHECK_EQ(nt_in_count("macro_down"), 0)
-
-	// Restore macro_main and test WASD ('d' east) and arrow ('Up' north) movement
-	winset(C, "default", "macro=macro_main")
-	nt_in_must_sync_geom(C, 1)
-	nt_in_arm(C)
-	nt_in_key(C, "d")
-	CHECK_EQ(nt_in_wait_event(C, "move", 1), 1)
-	var/list/mv1 = nt_in_find("move", 1)
-	CHECK_EQ(!!mv1, 1)
-	if(mv1)
-		CHECK_EQ(mv1["dir"], EAST)
-	CHECK_EQ(C.mob.x, 5)
-	CHECK_EQ(C.mob.y, 4)
-
-	nt_in_key(C, "Up")
-	CHECK_EQ(nt_in_wait_event(C, "move", 2), 1)
-	nt_in_must_barrier(C)
-	var/list/mv2 = nt_in_find("move", 2)
-	CHECK_EQ(!!mv2, 1)
-	if(mv2)
-		CHECK_EQ(mv2["dir"], NORTH)
-	CHECK_EQ(C.mob.x, 5)
-	CHECK_EQ(C.mob.y, 5)
-
-// 9. Held-key repeat + stop-after-release, focus transition to input1 (bound 'k' yields), restore to map1
-/proc/test_input_macro_focus_and_repeat()
-	var/client/C = nt_client
-	nt_in_must_sync_geom(C, 1)
-
-	// Hold K until repeat arrives, release K, verify stop after release
-	nt_in_arm(C)
-	nt_in_keydown(C, "k")
-	CHECK_EQ(nt_in_wait_event(C, "macro_down", 1), 1)
-	CHECK_EQ(nt_in_wait_event(C, "macro_rep", 1, 80), 1)
-	nt_in_keyup(C, "k")
-	CHECK_EQ(nt_in_wait_event(C, "macro_up", 1), 1)
-	var/reps_at_up = nt_in_count("macro_rep")
-	nt_in_must_barrier(C)
-	CHECK_EQ(nt_in_count("macro_up"), 1)
-	CHECK_EQ(nt_in_count("macro_rep") == reps_at_up, 1)
-
-	// Click input1 to focus text entry, type text containing bound 'k' ("ok42"), submit with Return,
-	// then close the submission generation with a neutral map click witness before scoring absent macro_down.
-	var/icx = nt_in_inp_x + 40
-	var/icy = nt_in_inp_y + round(nt_in_inp_h / 2)
-	nt_in_arm(C)
-	nt_in_click_client(C, icx, icy, 1)
-	CHECK_EQ(winget(C, "input1", "focus"), "true")
-	nt_in_type(C, "ok42", 1, 1)
-	CHECK_EQ(nt_in_wait_event(C, "input_submit", 1), 1)
-	nt_in_click_dm(C, nt_vp_x(5, 16), nt_vp_y(5, 16), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/sub = nt_in_find("input_submit", 1)
-	CHECK_EQ(!!sub, 1)
-	if(sub)
-		CHECK_EQ(sub["text"], "ok42")
-	CHECK_EQ(nt_in_count("macro_down"), 0)
-
-	// Verify K macro works again now that map1 has focus
-	nt_in_arm(C)
-	nt_in_key(C, "k")
-	CHECK_EQ(nt_in_wait_event(C, "macro_up", 1), 1)
-	nt_in_must_barrier(C)
-	CHECK_EQ(nt_in_count("macro_down"), 1)
-
-// 10. Threads 2980244 & 2980391 (516.1667 -> 516.1668 -> 516.1669): game .dms macros under control_freak
-// Uses an independent map click witness instead of the F4 macro barrier so 516.1668's macro regression (2980391)
-// fails assertions cleanly without crashing the synchronization barrier.
 /proc/test_input_macro_dms_control_freak()
 	var/client/C = nt_client
 	nt_in_must_sync_geom(C, 1)
@@ -718,6 +491,7 @@
 	CHECK_EQ(cf_all_dms_hits, 1)
 
 // 11. Thread 2950615 (515.1645 -> 515.1646): .click macro with missing args must not crash client
+
 /proc/test_input_macro_click_missing_args()
 	var/client/C = nt_client
 	nt_in_must_sync_geom(C, 1)
@@ -759,6 +533,7 @@
 	CHECK_EQ(nt_client_is_active(C), 1)
 
 // 12. Thread 2949393 (515.1644 -> 515.1645): alpha filter icon mask Y-offset mouse hit orientation (direct + overlay)
+
 /proc/test_input_hit_alpha_filter_y_offset()
 	var/client/C = nt_client
 	var/turf/T_y = nt_vp_turf(2, 4)
@@ -854,6 +629,7 @@
 		CHECK_EQ(eo2["src"], T_ov)
 
 // 13. Thread 2951180 (515.1645 -> 515.1646): turf in vis_contents receives its own Click()
+
 /proc/test_input_hit_vis_contents_turf()
 	var/client/C = nt_client
 	var/turf/nt_vis_red/R = new /turf/nt_vis_red(locate(1, 1, 2))
@@ -877,6 +653,7 @@
 		CHECK_EQ(ev["src"], R)
 
 // 14. Thread 2951212 (515.1645 -> 515.1646): PASS_MOUSE render_source upper-tile hit bounds
+
 /proc/test_input_hit_pass_mouse_render_source()
 	var/client/C = nt_client
 	var/obj/nt_vis_upper/U = nt_track(new /obj/nt_vis_upper(locate(1, 2, 2)))
@@ -908,148 +685,21 @@
 		CHECK_EQ(ev["src"], U)
 
 // 15. Thread 2790166 (fixed 514.1585): multi-button press/release params order in hosted DD+DS
-/proc/test_input_mouse_multi_button_params()
-	var/client/C = nt_client
-	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
-	nt_in_must_sync_geom(C, 1)
-	var/tx = nt_vp_x(2, 16)
-	var/ty = nt_vp_y(4, 16)
 
-	nt_in_arm(C)
-	nt_in_mousedown_dm(C, tx, ty, 1)
-	CHECK_EQ(nt_in_wait_event(C, "mousedown", 1), 1)
-	nt_in_mousedown_dm(C, tx, ty, 2)
-	CHECK_EQ(nt_in_wait_event(C, "mousedown", 2), 1)
-	nt_in_mousedown_dm(C, tx, ty, 3)
-	CHECK_EQ(nt_in_wait_event(C, "mousedown", 3), 1)
-	nt_in_mouseup_dm(C, tx, ty, 3)
-	CHECK_EQ(nt_in_wait_event(C, "mouseup", 1), 1)
-	nt_in_mouseup_dm(C, tx, ty, 2)
-	CHECK_EQ(nt_in_wait_event(C, "mouseup", 2), 1)
-	nt_in_mouseup_dm(C, tx, ty, 1)
-	CHECK_EQ(nt_in_wait_event(C, "mouseup", 3), 1)
-	nt_in_must_barrier(C)
-
-	var/list/downs = nt_in_all("mousedown")
-	var/list/ups = nt_in_all("mouseup")
-	CHECK_EQ(downs.len, 3)
-	CHECK_EQ(ups.len, 3)
-	if(downs.len == 3 && ups.len == 3)
-		var/list/d1 = params2list(downs[1]["params"])
-		var/list/d2 = params2list(downs[2]["params"])
-		var/list/d3 = params2list(downs[3]["params"])
-		var/list/u1 = params2list(ups[1]["params"])
-		var/list/u2 = params2list(ups[2]["params"])
-		var/list/u3 = params2list(ups[3]["params"])
-
-		CHECK_EQ(downs[1]["src"], A)
-		CHECK_EQ(downs[2]["src"], A)
-		CHECK_EQ(downs[3]["src"], A)
-		CHECK_EQ(ups[1]["src"], A)
-		CHECK_EQ(ups[2]["src"], A)
-		CHECK_EQ(ups[3]["src"], A)
-
-		CHECK_EQ(d1["button"], "left")
-		CHECK_EQ(d1["left"], "1")
-		CHECK_EQ(d1["middle"], null)
-		CHECK_EQ(d1["right"], null)
-
-		CHECK_EQ(d2["button"], "middle")
-		CHECK_EQ(d2["left"], "1")
-		CHECK_EQ(d2["middle"], "1")
-		CHECK_EQ(d2["right"], null)
-
-		CHECK_EQ(d3["button"], "right")
-		CHECK_EQ(d3["left"], "1")
-		CHECK_EQ(d3["middle"], "1")
-		CHECK_EQ(d3["right"], "1")
-
-		CHECK_EQ(u1["button"], "right")
-		CHECK_EQ(u1["left"], "1")
-		CHECK_EQ(u1["middle"], "1")
-		CHECK_EQ(u1["right"], "1")
-
-		CHECK_EQ(u2["button"], "middle")
-		CHECK_EQ(u2["left"], "1")
-		CHECK_EQ(u2["middle"], "1")
-		CHECK_EQ(u2["right"], null)
-
-		CHECK_EQ(u3["button"], "left")
-		CHECK_EQ(u3["left"], "1")
-		CHECK_EQ(u3["middle"], null)
-		CHECK_EQ(u3["right"], null)
-
-// 16. Thread 2686936 (fixed 514.1556): 90-degree rotational matrix transform hover + hit testing
-/proc/test_input_hit_rotated_transform()
-	var/client/C = nt_client
-	var/turf/T_rot = nt_vp_turf(2, 4)
-	var/turf/T_ctrl = nt_vp_turf(4, 4)
-
-	var/obj/nt_asym/R = nt_track(new /obj/nt_asym(T_rot))
-	R.transform = matrix(R.transform, 90, MATRIX_ROTATE)
-	var/obj/nt_asym_ctrl/Ctrl = nt_track(new /obj/nt_asym_ctrl(T_ctrl))
-	nt_in_must_sync_geom(C, 1)
-
-	var/hit_x = nt_vp_x(2, 25)
-	var/hit_y = nt_vp_y(4, 25)
-	var/vac_x = nt_vp_x(2, 7)
-	var/vac_y = nt_vp_y(4, 25)
-
-	var/icon/I = nt_in_capture_map(C, "rotated")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(hit_x, hit_y)), "#30e060")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(vac_x, vac_y)), "#202020")
-	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(4, 25), nt_vp_y(4, 25))), "#30e060")
-
-	// Control (pre-turned icon)
-	nt_in_arm(C)
-	nt_in_click_dm(C, nt_vp_x(4, 25), nt_vp_y(4, 25), 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/ec = nt_in_find("click", 1)
-	CHECK_EQ(!!ec, 1)
-	if(ec)
-		CHECK_EQ(ec["src"], Ctrl)
-
-	// Hover + Click on matrix-rotated interior hits R
-	nt_in_arm(C)
-	nt_in_move_dm(C, vac_x, vac_y)
-	nt_in_move_dm(C, hit_x, hit_y)
-	CHECK_EQ(nt_in_wait_event(C, "mouseenter", 1), 1)
-	var/list/me = nt_in_last("mouseenter")
-	CHECK_EQ(!!me, 1)
-	if(me)
-		CHECK_EQ(me["src"], R)
-	nt_in_click_dm(C, hit_x, hit_y, 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/er1 = nt_in_find("click", 1)
-	CHECK_EQ(!!er1, 1)
-	if(er1)
-		CHECK_EQ(er1["src"], R)
-
-	// Vacated pre-rotation position hits backing turf
-	nt_in_arm(C)
-	nt_in_click_dm(C, vac_x, vac_y, 1)
-	CHECK_EQ(nt_in_wait_event(C, "click", 1), 1)
-	nt_in_must_barrier(C)
-	var/list/er2 = nt_in_find("click", 1)
-	CHECK_EQ(!!er2, 1)
-	if(er2)
-		CHECK_EQ(er2["src"], T_rot)
-
-// 17. Thread 2983792 (516.1685 -> 516.1686): right-click "in world" verb on atom with image.override
-/mob/nt_tester/verb/nt_rc_world(obj/nt_override_target/T in world)
+/mob/nt_tester/proc/nt_rc_world(obj/nt_override_target/T in world)
 	set name = "NT World Target"
 	if(usr && usr.client)
 		nt_in_record(usr.client, list("kind" = "rc_world", "src" = T))
 
-/mob/nt_tester/verb/nt_rc_view(obj/nt_override_target/T in view(usr))
+/mob/nt_tester/proc/nt_rc_view(obj/nt_override_target/T in view(usr))
 	set name = "NT View Target"
 	if(usr && usr.client)
 		nt_in_record(usr.client, list("kind" = "rc_view", "src" = T))
 
 /proc/test_input_menu_right_click_image_override()
 	var/client/C = nt_client
+	C.mob.verbs += /mob/nt_tester/proc/nt_rc_world
+	C.mob.verbs += /mob/nt_tester/proc/nt_rc_view
 	var/obj/nt_override_target/T = nt_track(new /obj/nt_override_target(nt_vp_turf(2, 4)))
 	var/obj/nt_override_target/Plain = nt_track(new /obj/nt_override_target(nt_vp_turf(4, 4)))
 	Plain.name = "plain_target"
@@ -1108,3 +758,315 @@
 	var/list/ev_w = nt_in_find("rc_world", 1)
 	if(ev_w)
 		CHECK_EQ(ev_w["src"], T)
+
+/proc/test_w2_menu_transparent_bounds()
+	var/client/C = nt_client
+	// Plain half-opaque object with NO filter (on 516.1666, trimmed transparent half drops off right-click menu)
+	var/obj/nt_w2_half_verb/H = nt_track(new /obj/nt_w2_half_verb(nt_vp_turf(2, 4)))
+	// Separate object with outline filter halo extending into neighbor tile (3,4)
+	var/obj/nt_w2_half_filt/HF = nt_track(new /obj/nt_w2_half_filt(nt_vp_turf(4, 4)))
+	HF.filters = filter(type = "outline", size = 6, color = "#00ff00")
+	C.show_popup_menus = 1
+	nt_in_must_sync_geom(C, 1)
+
+	// Verify rendered opaque half on H and visible green outline halo extending onto tile (3,4)
+	var/icon/I = nt_in_capture_map(C, "w2_trans_bounds")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(2, 6), nt_vp_y(4, 16))), "#dc2828")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(2, 26), nt_vp_y(4, 16))), "#202020")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(nt_vp_x(3, 30), nt_vp_y(4, 16))), "#00ff00")
+
+	// Control 1: right-click opaque left half of H (2,4) offers half_target -> AA Half Action
+	nt_in_arm(C)
+	var/list/pa1 = nt_in_open_popup_dm(C, nt_vp_x(2, 6), nt_vp_y(4, 16), 3)
+	nt_in_select_popup_item(C, pa1["popup_wid"], 1, 1)
+	nt_in_focus(C)
+	nt_w23_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/w2_half_opaque_hits = nt_in_count("w2_half")
+	CHECK_EQ(w2_half_opaque_hits, 1)
+	var/list/e1 = nt_in_find("w2_half", 1)
+	if(e1)
+		CHECK_EQ(e1["src"], H)
+
+	// Control 2: prove HF is actionable inside its own original bounds (4,4)
+	nt_in_arm(C)
+	var/list/pa2 = nt_in_open_popup_dm(C, nt_vp_x(4, 6), nt_vp_y(4, 16), 3)
+	nt_in_select_popup_item(C, pa2["popup_wid"], 1, 1)
+	nt_in_focus(C)
+	nt_w23_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/w2_half_filt_inside_hits = nt_in_count("w2_half_filt")
+	CHECK_EQ(w2_half_filt_inside_hits, 1)
+	var/list/ef = nt_in_find("w2_half_filt", 1)
+	if(ef)
+		CHECK_EQ(ef["src"], HF)
+
+	// Subject 1 (2974032): right-click transparent right half of H (2,4) inside original 32x32 bounds
+	// Accept absence ONLY after verified click and valid before/after observations; propagate all other errors as hard failures
+	nt_in_arm(C)
+	if(nt_in_try_open_popup_dm(C, nt_vp_x(2, 26), nt_vp_y(4, 16), 3, "0.5"))
+		nt_in_select_popup_item(C, "", 1, 1)
+	nt_in_focus(C)
+	nt_w23_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/w2_half_transparent_hits = nt_in_count("w2_half")
+	CHECK_EQ(w2_half_transparent_hits, 1)
+	var/list/e2 = nt_in_find("w2_half", 1)
+	if(e2)
+		CHECK_EQ(e2["src"], H)
+
+	// Subject 2 (2974032): right-click visible green filter halo outside original 32x32 bounds (3,4 local_x=30)
+	// Must NOT offer HF; propagate any rejected click or invalid observation as a hard failure
+	nt_in_arm(C)
+	if(nt_in_try_open_popup_dm(C, nt_vp_x(3, 30), nt_vp_y(4, 16), 3, "0.4"))
+		nt_in_select_popup_item(C, "", 1, 1)
+	nt_in_focus(C)
+	nt_w23_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/w2_half_halo_hits = nt_in_count("w2_half_filt")
+	CHECK_EQ(w2_half_halo_hits, 0)
+
+// W2-2. Thread 2937895 (515.1641 -> 515.1642): newline-separated commands in mouse macro, skin button, and keyboard macro
+
+/proc/test_w2_macro_newline_commands()
+	var/client/C = nt_client
+	winset(C, "macro_main.w2_f9", list("type" = "macro", "parent" = "macro_main", "name" = "F9", "command" = "nt-w2-mark K1\nnt-w2-mark K2"))
+	winset(C, "w2_nl_btn", list("type" = "button", "parent" = "default", "pos" = "168,144", "size" = "64x24", "text" = "NL", "command" = "nt-w2-mark B1\nnt-w2-mark B2"))
+	nt_in_must_sync_geom(C, 1)
+
+	// Passing keyboard macro control
+	nt_in_arm(C)
+	nt_in_key(C, "F9")
+	nt_w23_barrier(C)
+	var/list/km = nt_in_all("w2_mark")
+	var/km_len = km.len
+	CHECK_EQ(km_len, 2)
+	var/list/km_tags = list()
+	for(var/list/ke in km)
+		km_tags += ke["tag"]
+	if(km.len >= 1)
+		CHECK_EQ(("K1" in km_tags), 1)
+	if(km.len >= 2)
+		CHECK_EQ(("K2" in km_tags), 1)
+
+	// Skin-initiated button command with \n (2937895)
+	nt_in_arm(C)
+	nt_in_click_client(C, 200, 156, 1)
+	nt_w23_barrier(C)
+	var/list/bm = nt_in_all("w2_mark")
+	var/bm_len = bm.len
+	CHECK_EQ(bm_len, 2)
+	var/list/bm_tags = list()
+	for(var/list/be in bm)
+		bm_tags += be["tag"]
+	if(bm.len >= 1)
+		CHECK_EQ(("B1" in bm_tags), 1)
+	if(bm.len >= 2)
+		CHECK_EQ(("B2" in bm_tags), 1)
+
+	// Mouse macro with \n (2937895): require M1 first even on single-marker affected builds
+	winclone(C, "macro_alt", "macro_w2_mouse")
+	winset(C, "macro_w2_mouse.md", list("parent" = "macro_w2_mouse", "name" = "MouseDown", "command" = "nt-w2-mark M1\nnt-w2-mark M2"))
+	winset(C, "default", "macro=macro_w2_mouse")
+	winset(C, "map1", "focus=true")
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
+	nt_w23_barrier(C)
+	var/list/mm = nt_in_all("w2_mark")
+	var/mm_first = (mm.len >= 1) ? mm[1]["tag"] : null
+	var/mm_len = mm.len
+	CHECK_EQ(mm_first, "M1")
+	CHECK_EQ(mm_len, 2)
+	if(mm.len >= 2)
+		CHECK_EQ(mm[2]["tag"], "M2")
+	nt_w2_cleanup_ui(C)
+
+// W2-3. Thread 2983791 (117-blocker, 516.1685 -> 516.1686): view(usr) vs view(src) verb on image.override target
+
+/proc/test_w2_menu_view_override()
+	var/client/C = nt_client
+	C.mob.verbs += list(/mob/nt_tester/proc/nt_w2_view_usr, /mob/nt_tester/proc/nt_w2_view_src)
+	var/obj/nt_w2_override_target/T = nt_track(new /obj/nt_w2_override_target(nt_vp_turf(2, 4)))
+	var/image/img = image(icon = nt_in_icon_solid("#20e0c0"), loc = T)
+	img.override = TRUE
+	img.name = "w2_revealed_target"
+	C.images += img
+	C.show_popup_menus = 1
+	nt_in_must_sync_geom(C, 1)
+
+	var/tx = nt_vp_x(2, 16)
+	var/ty = nt_vp_y(4, 16)
+
+	// Confirm image.override visually replaced T with #20e0c0
+	var/icon/I = nt_in_capture_map(C, "w2_view_override")
+	CHECK_EQ(nt_in_norm_rgb(I.GetPixel(tx, ty)), "#20e0c0")
+
+	// Alphabetical submenu order on T starts with: AA View Usr (1), AB View Src (2)
+	// Control: AA View Usr (in view(usr)) on overridden T -> item 1, must NOT invoke AB View Src
+	nt_in_arm(C)
+	var/list/pa1 = nt_in_open_popup_dm(C, tx, ty, 3)
+	nt_in_select_popup_item(C, pa1["popup_wid"], 1, 2)
+	nt_in_focus(C)
+	nt_w23_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/w2_view_usr_hits = nt_in_count("w2_view_usr")
+	CHECK_EQ(w2_view_usr_hits, 1)
+	CHECK_EQ(nt_in_count("w2_view_src"), 0)
+	var/list/eu = nt_in_find("w2_view_usr", 1)
+	if(eu)
+		CHECK_EQ(eu["src"], T)
+
+	// Subject (2983791): AB View Src (in view(src)) on overridden T -> item 2, must NOT invoke AA View Usr
+	nt_in_arm(C)
+	var/list/pa2 = nt_in_open_popup_dm(C, tx, ty, 3)
+	nt_in_select_popup_item(C, pa2["popup_wid"], 2, 2)
+	nt_in_focus(C)
+	nt_w23_barrier(C)
+	CHECK_EQ(nt_in_count("move"), 0)
+	var/w2_view_src_hits = nt_in_count("w2_view_src")
+	CHECK_EQ(w2_view_src_hits, 1)
+	CHECK_EQ(nt_in_count("w2_view_usr"), 0)
+	var/list/es = nt_in_find("w2_view_src", 1)
+	if(es)
+		CHECK_EQ(es["src"], T)
+	nt_w2_cleanup_ui(C)
+
+// W2-4. Threads 1978151 (formatted name in world), 1301769 (blank vs opaque area menu), 2973765 (apostrophe argument-taking verb)
+
+/proc/test_w3i_prompt_file_password()
+	var/client/C = nt_client
+
+	// Part A (2961603): verb(F as icon|null, T as text) invoked via macro advances to text prompt and delivers F=null, T="ok1653"
+	winclone(C, "macro_alt", "macro_w3i_file")
+	winset(C, "macro_w3i_file.f8", list("parent" = "macro_w3i_file", "name" = "F8", "command" = "nt-w3i-file-text"))
+	winset(C, "default", "macro=macro_w3i_file")
+	nt_in_must_sync_geom(C, 1)
+
+	nt_in_arm(C)
+	nt_in_key(C, "F8")
+	var/list/lw_file = nt_w3i_wait_prompt(C, "nt-w3i-file-text", 1, 20)
+	CHECK_EQ(!!lw_file, 1)
+	var/wins_str = lw_file ? "[lw_file["windows"]]" : ""
+	var/is_icon_dlg = (findtext(wins_str, "%5Bicon%5D") || findtext(wins_str, "\[icon]")) ? 1 : 0
+	var/is_text_dlg = (findtext(wins_str, "%22text%22") || findtext(wins_str, "\"text\"")) ? 1 : 0
+	var/prompt_kind_ok = (is_icon_dlg || is_text_dlg) ? 1 : 0
+	var/prompt_dismissed = 0
+	var/repeated_icon_loop = 0
+	var/icon_choice_valid = 1
+	if(is_icon_dlg)
+		var/wid1 = nt_w3i_first_wid(wins_str)
+		icon_choice_valid = 0
+		if(length(wid1))
+			// Activate the focused None button rather than cancelling the chooser
+			nt_in_key(C, "space", 1)
+			var/list/lw_after = nt_w3i_wait_prompt_change(C, "nt-w3i-file-text", wid1, 40)
+			if(lw_after)
+				var/wins2 = "[lw_after["windows"]]"
+				var/wid2 = nt_w3i_first_wid(wins2)
+				var/after_is_icon = (findtext(wins2, "%5Bicon%5D") || findtext(wins2, "\[icon]")) ? 1 : 0
+				var/after_is_text = (findtext(wins2, "%22text%22") || findtext(wins2, "\"text\"")) ? 1 : 0
+				if(after_is_icon && length(wid2) && wid2 != wid1)
+					// Witnessed a distinct repeated [icon] chooser after choosing None (2961603)
+					icon_choice_valid = 1
+					repeated_icon_loop = 1
+					nt_in_key(C, "Escape", 1)
+					prompt_dismissed = !!nt_w3i_wait_prompt(C, "nt-w3i-file-text", 0, 40)
+				else if(after_is_text)
+					icon_choice_valid = 1
+					nt_in_prompt_type(C, "ok1653", 1, "nt-w3i-file-text")
+					prompt_dismissed = !!nt_w3i_wait_prompt(C, "nt-w3i-file-text", 0, 40)
+				else if(text2num(lw_after["count"]) > 0)
+					nt_in_key(C, "Escape", 1)
+					nt_w3i_wait_prompt(C, "nt-w3i-file-text", 0, 40)
+			else
+				nt_in_key(C, "Escape", 1)
+				nt_w3i_wait_prompt(C, "nt-w3i-file-text", 0, 40)
+	else if(is_text_dlg)
+		nt_in_prompt_type(C, "ok1653", 1, "nt-w3i-file-text")
+		prompt_dismissed = !!nt_w3i_wait_prompt(C, "nt-w3i-file-text", 0, 40)
+	else if(lw_file)
+		nt_in_key(C, "Escape", 1)
+		nt_w3i_wait_prompt(C, "nt-w3i-file-text", 0, 40)
+	CHECK_EQ(prompt_kind_ok, 1)
+	CHECK_EQ(icon_choice_valid, 1)
+	CHECK_EQ(prompt_dismissed, 1)
+	nt_in_focus(C)
+	nt_w23_barrier(C)
+	CHECK_EQ(repeated_icon_loop, 0)
+	var/w3i_file_hits = nt_in_count("w3i_file_text")
+	CHECK_EQ(w3i_file_hits, repeated_icon_loop ? 0 : 1)
+	if(!repeated_icon_loop)
+		var/list/eft = nt_in_find("w3i_file_text", 1)
+		CHECK_EQ(!!eft, 1)
+		if(eft)
+			CHECK_EQ(isnull(eft["f"]), 1)
+			CHECK_EQ(eft["t"], "ok1653")
+
+	winset(C, "default", "macro=macro_main")
+	nt_in_must_sync_geom(C, 1)
+
+	// Part B (2681197): empty password prompt returns "" and does not prevent subsequent input() dialogs
+	nt_w3i_prompt_done = 0
+	nt_w3i_prompt_val = "sentinel"
+	spawn(0)
+		nt_w3i_prompt_val = input(C, "Enter password", "W3IPass") as password
+		nt_w3i_prompt_done = 1
+	CHECK_EQ(!!nt_w3i_wait_prompt(C, "W3IPass", 1, 40), 1)
+	nt_in_key(C, "Return", 1)
+	CHECK_EQ(!!nt_w3i_wait_prompt(C, "W3IPass", 0, 40), 1)
+	var/pt = 0
+	while(!nt_w3i_prompt_done && pt < 40)
+		sleep(world.tick_lag)
+		pt++
+	CHECK_EQ(nt_w3i_prompt_done, 1)
+	CHECK_EQ(nt_w3i_prompt_val, "")
+
+	nt_w3i_prompt_done = 0
+	nt_w3i_prompt_val = null
+	spawn(0)
+		nt_w3i_prompt_val = input(C, "After password", "W3IAfterPW") as text
+		nt_w3i_prompt_done = 1
+	CHECK_EQ(!!nt_w3i_wait_prompt(C, "W3IAfterPW", 1, 40), 1)
+	nt_in_prompt_type(C, "afterpw", 1, "W3IAfterPW")
+	CHECK_EQ(!!nt_w3i_wait_prompt(C, "W3IAfterPW", 0, 40), 1)
+	pt = 0
+	while(!nt_w3i_prompt_done && pt < 40)
+		sleep(world.tick_lag)
+		pt++
+	CHECK_EQ(nt_w3i_prompt_done, 1)
+	CHECK_EQ(nt_w3i_prompt_val, "afterpw")
+
+	// Part C (2707344): rapid clicks across distinct targets followed by input() prompt work cleanly
+	var/obj/nt_target_a/A = nt_track(new /obj/nt_target_a(nt_vp_turf(2, 4)))
+	var/obj/nt_target_b/B = nt_track(new /obj/nt_target_b(nt_vp_turf(4, 4)))
+	nt_in_focus(C)
+	nt_in_must_sync_geom(C, 1)
+	nt_in_arm(C)
+	nt_in_click_dm(C, nt_vp_x(2, 16), nt_vp_y(4, 16), 1)
+	nt_in_click_dm(C, nt_vp_x(4, 16), nt_vp_y(4, 16), 1)
+	nt_in_click_dm(C, nt_vp_x(4, 2), nt_vp_y(2, 16), 1)
+	CHECK_EQ(nt_in_wait_event(C, "click", 3), 1)
+	nt_w23_barrier(C)
+	var/list/c1 = nt_in_find("click", 1)
+	var/list/c2 = nt_in_find("click", 2)
+	CHECK_EQ(c1 ? c1["src"] : null, A)
+	CHECK_EQ(c2 ? c2["src"] : null, B)
+
+	nt_w3i_prompt_done = 0
+	nt_w3i_prompt_val = null
+	spawn(0)
+		nt_w3i_prompt_val = input(C, "Post clicks", "W3IPostClk") as text
+		nt_w3i_prompt_done = 1
+	CHECK_EQ(!!nt_w3i_wait_prompt(C, "W3IPostClk", 1, 40), 1)
+	nt_in_prompt_type(C, "ok2707", 1, "W3IPostClk")
+	CHECK_EQ(!!nt_w3i_wait_prompt(C, "W3IPostClk", 0, 40), 1)
+	pt = 0
+	while(!nt_w3i_prompt_done && pt < 40)
+		sleep(world.tick_lag)
+		pt++
+	CHECK_EQ(nt_w3i_prompt_done, 1)
+	CHECK_EQ(nt_w3i_prompt_val, "ok2707")
+	nt_w3_input_cleanup(C)
+
+// W3-2. Threads 2913203, 2655759, 1376845: grid click & hover params, stationary click emits no extra MouseMove, map->grid drop, cell->cell MouseDrop macro

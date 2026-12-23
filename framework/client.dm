@@ -15,7 +15,6 @@ var/nt_client_seq = 0
 var/nt_client_failure_captured_case = null
 var/list/nt_temp_datums = list()
 var/list/nt_initial_movables = list()
-var/list/nt_open_browsers = list()
 
 #ifndef NT_CUSTOM_CLIENT_UNAVAILABLE
 /proc/nt_client_unavailable_reason(id, client/C)
@@ -41,11 +40,6 @@ var/list/nt_open_browsers = list()
 	if(D)
 		nt_temp_datums += D
 	return D
-
-/proc/nt_track_browser(window_id)
-	if(istext(window_id) && length(window_id) && !(window_id in nt_open_browsers))
-		nt_open_browsers += window_id
-	return window_id
 
 /proc/nt_clear_temp()
 	if(nt_temp_datums)
@@ -155,13 +149,7 @@ var/list/nt_open_browsers = list()
 	C.control_freak = 0
 	C << sound(null)
 	C << browse(null)
-	if(nt_open_browsers)
-		for(var/win_id in nt_open_browsers)
-			C << browse(null, "window=[win_id]")
-		nt_open_browsers.Cut()
-#ifndef NT_CLIENT_NO_FULL_SKIN_RESET
 	winset(C, null, "reset=true")
-#endif
 	var/windows = nt_client_sync(C)
 	if(!istext(windows) || !length(windows) || !nt_client_is_active(C))
 		return 0
@@ -423,7 +411,6 @@ var/list/nt_open_browsers = list()
 	nt_client_extra = 0
 	nt_client_seq = 0
 	nt_temp_datums = list()
-	nt_open_browsers = list()
 	nt_start()
 	nt_queue = list()
 	nt_client_register()

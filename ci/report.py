@@ -589,319 +589,12 @@ def client_catalog(root=None):
 
 
 ISOLATED_CLIENT_MANIFEST = Path("client/isolated/manifest.json")
-ISOLATED_CLIENT_MODES = frozenset({
-    "standard",
-    "reconnect",
-    "reconnect_params",
-    "user_close",
-    "prompt",
-    "two_windows",
-})
-ISOLATED_CLIENT_FAMILIES = frozenset({"session", "sound", "skin", "rendering", "input", "browser"})
-ISOLATED_CLOSE_TRIGGERS = frozenset({"alt_f4", "self_quit"})
-ISOLATED_PROMPT_KEYS = frozenset({"Return", "Escape"})
-ISOLATED_DEFAULT_SELF_QUIT_MARKER = "self-quit-armed.txt"
-_ISOLATED_STEM_RE = re.compile(r"^[A-Za-z0-9_]+$")
-_ISOLATED_DRAFT_PREFIXES = ("client_occupied_logout", "client_verbs_mapless")
-
-
-def _is_draft_isolated_name(name):
-    low = str(name).lower()
-    return any(low.startswith(prefix) for prefix in _ISOLATED_DRAFT_PREFIXES)
-
-
-def _validate_isolated_marker_name(value, field, stem):
-    if (
-        not isinstance(value, str)
-        or not value
-        or "/" in value
-        or "\\" in value
-        or ".." in value
-        or value in (".", "..")
-        or any(ch.isspace() for ch in value)
-    ):
-        raise ValueError(f"Invalid {field} for isolated unit {stem}: {value!r}")
-    if not value.endswith(".txt"):
-        raise ValueError(f"Expected .txt filename for {field} in isolated unit {stem}: {value!r}")
-    return value
-
-
-def load_client_isolated_manifest(root=None):
-    base = ROOT if root is None else Path(root)
-    manifest_path = base / ISOLATED_CLIENT_MANIFEST
-    if not manifest_path.is_file():
-        raise ValueError(f"Missing isolated client manifest: {manifest_path}")
-    try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Invalid isolated client manifest {manifest_path}: {exc}") from exc
-    if isinstance(raw, list):
-        raw_units = raw
-    elif isinstance(raw, dict) and raw.get("schema_version") == 1 and isinstance(raw.get("units"), list):
-        raw_units = raw["units"]
-    else:
-        raise ValueError(f"Malformed isolated client manifest {manifest_path}: expected schema_version=1 and units list")
-    iso_dir = (base / "client" / "isolated").resolve()
-    required_keys = {"stem", "dme", "family", "mode"}
-    units = []
-    seen_stems = set()
-    seen_dmes = set()
-    for idx, entry in enumerate(raw_units):
-        if not isinstance(entry, dict):
-            raise ValueError(f"Isolated manifest unit #{idx} must be an object")
-        missing_keys = required_keys - entry.keys()
-        if missing_keys:
-            raise ValueError(f"Isolated manifest unit #{idx} missing keys: {sorted(missing_keys)}")
-        stem = entry["stem"]
-        if not isinstance(stem, str) or not _ISOLATED_STEM_RE.fullmatch(stem):
-            raise ValueError(f"Invalid isolated unit stem: {stem!r}")
-        if _is_draft_isolated_name(stem):
-            raise ValueError(f"Refusing draft isolated unit in manifest: {stem}")
-        if stem in seen_stems:
-            raise ValueError(f"Duplicate isolated unit stem: {stem}")
-        seen_stems.add(stem)
-
-        dme_rel = entry["dme"]
-        if (
-            not isinstance(dme_rel, str)
-            or not dme_rel.startswith("client/isolated/")
-            or not dme_rel.endswith(".dme")
-            or dme_rel.startswith("/")
-            or "\\" in dme_rel
-            or ".." in Path(dme_rel).parts
-            or len(Path(dme_rel).parts) != 3
-        ):
-            raise ValueError(f"Isolated unit {stem} path must stay directly under client/isolated/*.dme: {dme_rel!r}")
-        dme_path = (base / dme_rel).resolve()
-        try:
-            dme_path.relative_to(iso_dir)
-        except ValueError as exc:
-            raise ValueError(f"Isolated unit {stem} escapes client/isolated/: {dme_rel}") from exc
-        if dme_path.parent != iso_dir:
-            raise ValueError(f"Isolated unit {stem} must live directly under client/isolated/: {dme_rel}")
-        if _is_draft_isolated_name(dme_path.name):
-            raise ValueError(f"Refusing draft isolated DME path in manifest: {dme_rel}")
-        if dme_path.stem != stem:
-            raise ValueError(f"Isolated unit stem {stem} does not match DME filename {dme_path.name}")
-        if not dme_path.is_file():
-            raise ValueError(f"Missing isolated client DME for {stem}: {dme_rel}")
-        if dme_path in seen_dmes:
-            raise ValueError(f"Duplicate isolated DME path: {dme_rel}")
-        seen_dmes.add(dme_path)
-
-        family = entry["family"]
-        if family not in ISOLATED_CLIENT_FAMILIES:
-            raise ValueError(f"Invalid isolated unit family for {stem}: {family!r}")
-        mode = entry["mode"]
-        if mode not in ISOLATED_CLIENT_MODES:
-            raise ValueError(f"Invalid isolated unit mode for {stem}: {mode!r}")
-
-        if "sound_null" in entry:
-            sound_null = entry["sound_null"]
-        else:
-            sound_null = family == "sound"
-        if not isinstance(sound_null, bool):
-            raise ValueError(f"Invalid sound_null flag for {stem}: expected bool")
-        intentional_disconnect = entry.get("intentional_disconnect", False)
-        if not isinstance(intentional_disconnect, bool):
-            raise ValueError(f"Invalid intentional_disconnect flag for {stem}: expected bool")
-
-        url_query = entry.get("url_query")
-        if mode == "reconnect_params":
-            if not isinstance(url_query, str) or not url_query.strip():
-                raise ValueError(f"reconnect_params unit {stem} requires non-empty url_query")
-            url_query = url_query.strip().lstrip("?")
-            if not url_query or any(ch.isspace() for ch in url_query):
-                raise ValueError(f"Invalid url_query for {stem}: {url_query!r}")
-        elif url_query is not None:
-            if not isinstance(url_query, str) or any(ch.isspace() for ch in url_query):
-                raise ValueError(f"Invalid url_query for {stem}: {url_query!r}")
-            url_query = url_query.strip().lstrip("?") or None
-
-        close_trigger = entry.get("close_trigger")
-        window_title = entry.get("window_title")
-        quit_marker = entry.get("quit_marker")
-        if mode == "user_close":
-            close_trigger = close_trigger or "alt_f4"
-            if close_trigger not in ISOLATED_CLOSE_TRIGGERS:
-                raise ValueError(f"Invalid close_trigger for {stem}: {close_trigger!r}")
-            if quit_marker is not None:
-                quit_marker = _validate_isolated_marker_name(quit_marker, "quit_marker", stem)
-            elif close_trigger == "self_quit":
-                quit_marker = ISOLATED_DEFAULT_SELF_QUIT_MARKER
-        elif quit_marker is not None:
-            quit_marker = _validate_isolated_marker_name(quit_marker, "quit_marker", stem)
-        if window_title is not None:
-            if not isinstance(window_title, str) or not window_title.strip():
-                raise ValueError(f"Invalid window_title for {stem}: {window_title!r}")
-            window_title = window_title.strip()
-
-        raw_prompt_actions = entry.get("prompt_actions")
-        prompt_actions = []
-        if mode == "prompt":
-            if not isinstance(raw_prompt_actions, list) or not raw_prompt_actions:
-                raise ValueError(f"prompt unit {stem} requires non-empty prompt_actions")
-            seen_files = set()
-            for pa in raw_prompt_actions:
-                if not isinstance(pa, dict):
-                    raise ValueError(f"Invalid prompt action for {stem}: {pa!r}")
-                marker_file = _validate_isolated_marker_name(pa.get("file"), "prompt_actions.file", stem)
-                if marker_file in seen_files:
-                    raise ValueError(f"Duplicate prompt_actions file {marker_file} for {stem}")
-                seen_files.add(marker_file)
-                title = pa.get("title")
-                if not isinstance(title, str) or not title.strip():
-                    raise ValueError(f"Invalid prompt action title for {stem}/{marker_file}")
-                action = pa.get("action")
-                if action is None and pa.get("key"):
-                    action = "key"
-                if action in ("witness", "wait_closed"):
-                    resp_file = _validate_isolated_marker_name(
-                        pa.get("response_file"), "prompt_actions.response_file", stem
-                    )
-                    prompt_actions.append(
-                        {"file": marker_file, "action": action, "response_file": resp_file, "title": title.strip()}
-                    )
-                elif action in ("key", "return", "escape"):
-                    key = pa.get("key")
-                    if key is None and action in ("return", "escape"):
-                        key = "Return" if action == "return" else "Escape"
-                    if key not in ISOLATED_PROMPT_KEYS:
-                        raise ValueError(f"Invalid prompt key {key!r} for {stem}/{marker_file}")
-                    prompt_actions.append(
-                        {"file": marker_file, "action": "key", "key": key, "title": title.strip()}
-                    )
-                else:
-                    raise ValueError(f"Invalid prompt action {action!r} for {stem}/{marker_file}")
-
-        raw_roles = entry.get("roles")
-        roles = []
-        expected_checks_per_role = entry.get("expected_checks_per_role")
-        if mode == "two_windows":
-            if raw_roles is None:
-                raw_roles = ["A", "B"]
-            if (
-                not isinstance(raw_roles, list)
-                or len(raw_roles) < 2
-                or any(not isinstance(r, str) or not _ISOLATED_STEM_RE.fullmatch(r) for r in raw_roles)
-                or len(set(raw_roles)) != len(raw_roles)
-            ):
-                raise ValueError(f"Invalid roles for two_windows unit {stem}: {raw_roles!r}")
-            roles = list(raw_roles)
-            if expected_checks_per_role is None and stem == "sound_two_windows":
-                expected_checks_per_role = 7
-            if expected_checks_per_role is not None:
-                if (
-                    isinstance(expected_checks_per_role, bool)
-                    or not isinstance(expected_checks_per_role, int)
-                    or expected_checks_per_role <= 0
-                ):
-                    raise ValueError(f"Invalid expected_checks_per_role for {stem}: {expected_checks_per_role!r}")
-
-        units.append({
-            "stem": stem,
-            "dme": dme_rel,
-            "family": family,
-            "mode": mode,
-            "sound_null": sound_null,
-            "intentional_disconnect": intentional_disconnect,
-            "url_query": url_query,
-            "close_trigger": close_trigger,
-            "window_title": window_title,
-            "quit_marker": quit_marker,
-            "prompt_actions": prompt_actions,
-            "roles": roles,
-            "expected_checks_per_role": expected_checks_per_role,
-        })
-    if not units:
-        raise ValueError(f"Isolated client manifest {manifest_path} has no units")
-    disk_dmes = {p.resolve() for p in sorted(iso_dir.glob("*.dme"))}
-    unlisted = sorted(p.name for p in disk_dmes - seen_dmes)
-    if unlisted:
-        raise ValueError(f"Unlisted isolated client DMEs in client/isolated/: {unlisted}")
-    return units
-
-
-def client_isolated_catalog(root=None):
-    base = ROOT if root is None else Path(root)
-    assets = ASSETS if root is None else base / "report"
-    reports_map = lookup("reports.tsv") if root is None else _read_tsv(assets / "reports.tsv")
-    units = load_client_isolated_manifest(base)
-    cases = {}
-    for unit in units:
-        stem = unit["stem"]
-        dme_path = base / unit["dme"]
-        suite_files = _client_suite_sources(dme_path)
-        proc_locs = {}
-        for src_path in suite_files:
-            src_text = src_path.read_text(encoding="utf-8")
-            src_rel = src_path.relative_to(base).as_posix()
-            for i, line in enumerate(src_text.splitlines(), 1):
-                if line.startswith("/proc/"):
-                    proc_locs[line.split("(")[0]] = f"{src_rel}#L{i}"
-        unit_cases = {}
-        for src_path in suite_files:
-            source = src_path.read_text(encoding="utf-8")
-            rel = src_path.relative_to(base).as_posix()
-            for name, proc, args in registrations(source, src_path):
-                if proc not in proc_locs:
-                    raise ValueError(f"Missing test target {proc} for {name} in {src_path}")
-                if name in cases or name in unit_cases:
-                    raise ValueError(f"Duplicate test {name}")
-                unit_cases[name] = dict(
-                    id=name,
-                    suite=stem,
-                    isolated=True,
-                    dme=unit["dme"],
-                    family=unit["family"],
-                    mode=unit["mode"],
-                    roles=list(unit["roles"]),
-                    file=proc_locs[proc],
-                    refs=[],
-                    bugs=list(dm_reports(args, src_path)),
-                )
-            for lineno, line in enumerate(source.splitlines(), 1):
-                stripped = line.lstrip()
-                if stripped.startswith("//"):
-                    continue
-                for name, args in re.findall(r'\b(?:skip|unsupported|unavailable)\("([^"]+)"(.*)', line):
-                    bugs = dm_reports(_skip_first_arg(args, src_path), src_path)
-                    if name not in unit_cases:
-                        if name in cases:
-                            raise ValueError(f"Duplicate test {name}")
-                        unit_cases[name] = dict(
-                            id=name,
-                            suite=stem,
-                            isolated=True,
-                            dme=unit["dme"],
-                            family=unit["family"],
-                            mode=unit["mode"],
-                            roles=list(unit["roles"]),
-                            file=f"{rel}#L{lineno}",
-                            refs=[],
-                            bugs=list(bugs),
-                        )
-                    else:
-                        for bug in bugs:
-                            if bug not in unit_cases[name]["bugs"]:
-                                unit_cases[name]["bugs"].append(bug)
-        if len(unit_cases) != 1:
-            raise ValueError(f"Isolated unit {stem} must register exactly 1 case, found {len(unit_cases)}")
-        cases.update(unit_cases)
-    _mark_exact(cases)
-    missing = {n for case in cases.values() for n in case["bugs"]} - reports_map.keys()
-    if missing:
-        raise ValueError(f"Missing report titles: {sorted(missing)}")
-    return cases
-
-
-def select_client_cases(filter_prefix="", exact=False, root=None, isolated=False, client_suite=None):
-    cases = client_isolated_catalog(root) if isolated else client_catalog(root)
+def select_client_cases(filter_prefix="", exact=False, root=None, client_suite=None):
+    cases = client_catalog(root)
     if client_suite:
         available = {case["suite"] for case in cases.values()}
         if client_suite not in available:
-            kind = "isolated client suite" if isolated else "client suite"
-            raise ValueError(f"Unknown {kind} {client_suite}")
+            raise ValueError(f"Unknown client suite {client_suite}")
         cases = {k: v for k, v in cases.items() if v["suite"] == client_suite}
     if not filter_prefix:
         return dict(sorted(cases.items()))
@@ -913,65 +606,23 @@ def select_client_cases(filter_prefix="", exact=False, root=None, isolated=False
     }
 
 
-def select_client_suites(filter_prefix="", exact=False, root=None, isolated=False, client_suite=None):
+def select_client_suites(filter_prefix="", exact=False, root=None, client_suite=None):
     matched_cases = select_client_cases(
         filter_prefix=filter_prefix,
         exact=exact,
         root=root,
-        isolated=isolated,
         client_suite=client_suite,
     )
     return sorted({case["suite"] for case in matched_cases.values()})
 
 
-def interactive_catalog(root=None):
-    base = ROOT if root is None else Path(root)
-    assets = ASSETS if root is None else base / "report"
-    reports_map = lookup("reports.tsv") if root is None else _read_tsv(assets / "reports.tsv")
-    path = base / "client" / "interactive.dme"
-    if not path.is_file():
-        return {}
-    source = path.read_text(encoding="utf-8")
-    lines = {line.split("(")[0]: i for i, line in enumerate(source.splitlines(), 1) if line.startswith("/proc/")}
-    rel = path.relative_to(base).as_posix()
-    cases = {}
-    for name, proc, args in registrations(source, path):
-        if proc not in lines:
-            raise ValueError(f"Missing test target {proc} for {name} in {path}")
-        if name in cases:
-            raise ValueError(f"Duplicate test {name}")
-        cases[name] = dict(
-            id=name,
-            suite="interactive",
-            file=f"{rel}#L{lines[proc]}",
-            refs=[],
-            bugs=list(dm_reports(args, path)),
-        )
-    _mark_exact(cases)
-    missing = {n for case in cases.values() for n in case["bugs"]} - reports_map.keys()
-    if missing:
-        raise ValueError(f"Missing report titles: {sorted(missing)}")
-    return cases
-
-
-# Explicitly reviewed client safety skips permitted to remain neutral on their
-# specific affected build range. All other client SKIP outcomes fail the gate.
 REVIEWED_CLIENT_SAFETY_SKIPS = {
-    "client/browser/lifecycle/remove_focused": lambda v: v[0] == 516 and v[1] < 1683,
     "client/input/macro/click_missing_args": lambda v: v[0] == 515 and v[1] <= 1645,
-    "client/rendering/maptext/malformed_css": lambda v: v == (516, 1676),
-}
-REVIEWED_CLIENT_SAFETY_SKIP_REASONS = {
-    "client/rendering/maptext/malformed_css": "516.1676 malformed CSS hotfix guard",
 }
 
 
 def is_reviewed_client_skip(case_id, version, reason):
-    reason_text = str(reason).strip() if reason is not None else ""
-    if not reason_text:
-        return False
-    expected_reason = REVIEWED_CLIENT_SAFETY_SKIP_REASONS.get(case_id)
-    if expected_reason is not None and reason_text != expected_reason:
+    if not str(reason or "").strip():
         return False
     pred = REVIEWED_CLIENT_SAFETY_SKIPS.get(case_id)
     if pred is None or not version:
@@ -984,153 +635,6 @@ def is_reviewed_client_skip(case_id, version, reason):
     except ValueError:
         return False
     return bool(pred(parsed))
-
-
-def summarize_manual_outcomes(
-    path,
-    expected_cases=None,
-    *,
-    expected_build=None,
-    expected_environment=None,
-    registered_cases=None,
-):
-    file_path = Path(path)
-    if not file_path.is_file():
-        raise ValueError(f"Missing manual outcomes log: {file_path}")
-    records = []
-    required_keys = ("run", "build", "environment", "fixture_rev", "case_id", "trial_token", "attempt", "action")
-    for lineno, line in enumerate(file_path.read_text(encoding="utf-8").splitlines(), 1):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            rec = json.loads(stripped)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Malformed JSON in manual outcomes at {file_path}:{lineno}: {exc}") from exc
-        if not isinstance(rec, dict):
-            raise ValueError(f"Malformed manual outcome record at {file_path}:{lineno}")
-        missing_keys = [
-            k for k in required_keys if k not in rec or rec[k] is None or (isinstance(rec[k], str) and not rec[k].strip())
-        ]
-        if missing_keys:
-            raise ValueError(f"Missing fields {missing_keys} at {file_path}:{lineno}")
-        attempt = rec["attempt"]
-        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
-            raise ValueError(f"Invalid attempt {attempt!r} at {file_path}:{lineno}")
-        records.append(rec)
-    if not records:
-        raise ValueError(f"Manual outcomes log is empty: {file_path}")
-
-    allowed_registered = set(registered_cases) if registered_cases is not None else None
-    allowed_selected = set(expected_cases) if expected_cases is not None else None
-    seen_tokens = set()
-    case_state = {}
-    replays = 0
-    interruptions = 0
-    ever_failed = set()
-    run_id = None
-    build_id = None
-    env_name = None
-    fixture_rev = None
-    for rec in records:
-        cur_run = str(rec["run"]).strip()
-        cur_build = str(rec["build"]).strip()
-        cur_env = str(rec["environment"]).strip()
-        cur_rev = str(rec["fixture_rev"]).strip()
-        if run_id is None:
-            run_id = cur_run
-        elif cur_run != run_id:
-            raise ValueError(f"Mismatched manual run ID {cur_run!r} (expected {run_id!r})")
-        if build_id is None:
-            build_id = cur_build
-        elif cur_build != build_id:
-            raise ValueError(f"Mismatched manual build {cur_build!r} (expected {build_id!r})")
-        if env_name is None:
-            env_name = cur_env
-        elif cur_env != env_name:
-            raise ValueError(f"Mismatched manual environment {cur_env!r} (expected {env_name!r})")
-        if fixture_rev is None:
-            fixture_rev = cur_rev
-        elif cur_rev != fixture_rev:
-            raise ValueError(f"Mismatched manual fixture_rev {cur_rev!r} (expected {fixture_rev!r})")
-        if expected_build is not None and cur_build != str(expected_build):
-            raise ValueError(f"Unexpected manual build {cur_build!r} (expected {expected_build!r})")
-        if expected_environment is not None and cur_env != str(expected_environment):
-            raise ValueError(f"Unexpected manual environment {cur_env!r} (expected {expected_environment!r})")
-
-        cid = str(rec["case_id"]).strip()
-        if not cid.startswith("client/interactive/"):
-            raise ValueError(f"Unregistered manual case {cid!r}")
-        if allowed_registered is not None and cid not in allowed_registered:
-            raise ValueError(f"Unregistered manual case {cid!r}")
-        if allowed_selected is not None and cid not in allowed_selected:
-            raise ValueError(f"Unselected manual case {cid!r}")
-
-        tok = str(rec["trial_token"]).strip()
-        attempt = rec["attempt"]
-        action = str(rec["action"]).strip().lower()
-        if action not in ("pass", "fail", "skip", "replay", "interrupted", "interrupt"):
-            raise ValueError(f"Unknown manual action {rec['action']!r} for {cid}")
-        if tok in seen_tokens:
-            raise ValueError(f"Duplicate manual action for token {tok!r} on {cid}")
-        seen_tokens.add(tok)
-
-        info = case_state.setdefault(cid, {"last_attempt": 0, "final": None, "pending_replay": False})
-        if attempt != info["last_attempt"] + 1:
-            raise ValueError(f"Non-increasing attempt {attempt} after {info['last_attempt']} for {cid}")
-        if action == "replay":
-            if info["final"] is not None:
-                raise ValueError(f"Illegal Replay after terminal {info['final']!r} for {cid}")
-            replays += 1
-            info["last_attempt"] = attempt
-            info["pending_replay"] = True
-        elif action in ("interrupted", "interrupt"):
-            if info["final"] is not None:
-                raise ValueError(f"Illegal Interrupted after terminal {info['final']!r} for {cid}")
-            interruptions += 1
-            info["last_attempt"] = attempt
-            info["final"] = "interrupted"
-            info["pending_replay"] = False
-        else:
-            if info["final"] is not None:
-                raise ValueError(f"Duplicate terminal action {action!r} after {info['final']!r} for {cid}")
-            info["last_attempt"] = attempt
-            info["final"] = action
-            info["pending_replay"] = False
-            if action == "fail":
-                ever_failed.add(cid)
-
-    finals = {cid: st["final"] for cid, st in case_state.items() if st["final"] is not None}
-    incomplete_replays = sorted(cid for cid, st in case_state.items() if st["final"] is None)
-    missing_expected = sorted(allowed_selected - set(finals)) if allowed_selected is not None else []
-    counts = Counter(finals.values())
-    if incomplete_replays or (missing_expected and not interruptions):
-        verdict_name, code = "ERROR", 2
-    elif ever_failed or counts["fail"]:
-        verdict_name, code = "FAIL", 1
-    elif not finals or counts["skip"] or interruptions or missing_expected:
-        verdict_name, code = "NEUTRAL", 3
-    else:
-        verdict_name, code = "PASS", 0
-    return {
-        "run": run_id,
-        "build": build_id,
-        "environment": env_name,
-        "fixture_rev": fixture_rev,
-        "verdict": verdict_name,
-        "exit_code": code,
-        "final_outcomes": finals,
-        "incomplete_replays": incomplete_replays,
-        "missing_expected": missing_expected,
-        "counts": {
-            "pass": counts["pass"],
-            "fail": counts["fail"],
-            "skip": counts["skip"],
-            "replay": replays,
-            "interrupted": interruptions,
-        },
-        "total_records": len(records),
-    }
 
 
 def catalog(client=False):
@@ -1405,8 +909,6 @@ def execute(args, cases):
                 version = build
                 for suite in suites:
                     cmd = ["./run.sh", "--client"]
-                    if getattr(args, "client_isolated", False):
-                        cmd.append("--client-isolated")
                     cmd.extend(["--client-suite", suite, "--verbose"])
                     if build:
                         cmd.extend(["--build", build])
@@ -1459,23 +961,19 @@ def main():
     builds.add_argument("--installed", action="store_true", help="Use all installed builds in builds.txt")
     run.add_argument("--all-suites", action="store_true", help="Include isolated suites")
     run.add_argument("--client", action="store_true", help="Run automated client suites under Wine")
-    run.add_argument("--client-isolated", action="store_true", help="Use isolated supervised client units from client/isolated/manifest.json")
     run.add_argument("--client-suite", action="append", default=None, metavar="NAME", help="Select automated client suite")
     logs = modes.add_parser("logs", help="Read saved verbose runs")
     for platform in ("linux", "wine", "windows"):
         logs.add_argument("--" + platform, type=Path, nargs="+", default=[], metavar="LOG")
     logs.add_argument("--client", action="store_true", help="Read saved automated client suite logs")
-    logs.add_argument("--client-isolated", action="store_true", help="Read saved isolated client unit logs")
     logs.add_argument("--client-suite", action="append", default=None, metavar="NAME", help="Select automated client suite")
     client_suites_cmd = modes.add_parser("client-suites", help="List automated client suites matching a filter")
     client_suites_cmd.add_argument("--filter", default="", metavar="PREFIX")
     client_suites_cmd.add_argument("--exact", action="store_true")
-    client_suites_cmd.add_argument("--client-isolated", action="store_true")
     client_suites_cmd.add_argument("--client-suite", default=None, metavar="NAME")
     client_list_cmd = modes.add_parser("client-list", help="List selected client cases and forum links without launching Dream Seeker")
     client_list_cmd.add_argument("--filter", default="", metavar="PREFIX")
     client_list_cmd.add_argument("--exact", action="store_true")
-    client_list_cmd.add_argument("--client-isolated", action="store_true")
     client_list_cmd.add_argument("--client-suite", default=None, metavar="NAME")
     for mode in (run, logs):
         mode.add_argument("-o", "--output", type=Path, default=Path("naptime.html"))
@@ -1487,7 +985,6 @@ def main():
             matched_cases = select_client_cases(
                 args.filter,
                 args.exact,
-                isolated=args.client_isolated,
                 client_suite=args.client_suite,
             )
         except (OSError, ValueError) as exc:
@@ -1510,8 +1007,6 @@ def main():
         parser.error("Choose an output other than the report template")
     if args.output.suffix not in (".html", ".json"):
         parser.error("Use an .html or .json output file")
-    if args.client_isolated and not args.client:
-        parser.error("--client-isolated requires --client")
     if args.client_suite and not args.client:
         parser.error("--client-suite requires --client")
     if args.mode == "run":
@@ -1527,16 +1022,12 @@ def main():
     elif args.client and (args.linux or args.windows):
         parser.error("Client mode supports only --wine logs")
     try:
-        if args.client:
-            cases = client_isolated_catalog() if args.client_isolated else client_catalog()
-        else:
-            cases = catalog()
+        cases = client_catalog() if args.client else catalog()
         if args.client and args.client_suite:
             available = {c["suite"] for c in cases.values()}
             for suite in args.client_suite:
                 if suite not in available:
-                    kind = "isolated client suite" if args.client_isolated else "client suite"
-                    raise ValueError(f"Unknown {kind} {suite}")
+                    raise ValueError(f"Unknown client suite {suite}")
             selected = set(args.client_suite)
             cases = {k: v for k, v in cases.items() if v["suite"] in selected}
         if args.mode == "run":
