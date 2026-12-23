@@ -1,0 +1,118 @@
+#include "browser_shared.dm"
+#include "proactive_browser.dm"
+
+/proc/nt_client_register()
+	var/v = world.byond_version
+
+	// The proactive lifecycle check uses browser_a, created on demand by the runtime probe.
+	nt_proactive_browser_register()
+
+	// Skin URL bridge, embedded context, and rapid JS winset queries
+	if(v < 516)
+		unsupported("client/browser/skin/repeated_queries", "WebView2 rapid JS winset check requires BYOND 516+", 2959842)
+	else
+		test("client/browser/skin/repeated_queries", /proc/test_browser_skin_repeated_queries, 2959842)
+	test("client/browser/skin/winget", /proc/test_browser_skin_winget, list(2173822, 2208665))
+	test("client/browser/skin/embed_context", /proc/test_browser_skin_embed_context, 2791829)
+
+/proc/known_failures(id)
+	return null
+
+// ---------------------------------------------------------------------------
+// Case: skin/winget (2173822, 2208665)
+// ---------------------------------------------------------------------------
+/proc/test_browser_skin_winget()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/pb = nt_browser_get_pane(C, "pb", "400,0", "240x240")
+	var/list/la = nt_browser_load(C, "nt_pa", "window=[pa]")
+	var/list/lb = nt_browser_load(C, "nt_pb", "window=[pb]")
+
+	// Set via byond://winset from pa and synchronize via pb
+	nt_browser_send(C, pa, "nt_pa", la["gen"], "url_winset", list("url" = "byond://winset?id=probe_label&text=from_url_ws"))
+	nt_browser_call(C, pb, "nt_pb", lb["gen"], "echo", list("text" = "ws1"))
+	nt_browser_send(C, pa, "nt_pa", la["gen"], "url_winset", list("url" = "byond://winset?id=probe_btn&is-checked=true"))
+	nt_browser_call(C, pb, "nt_pb", lb["gen"], "echo", list("text" = "ws2"))
+	CHECK_EQ(winget(C, "probe_label", "text"), "from_url_ws")
+	CHECK_EQ(winget(C, "probe_btn", "is-checked"), "true")
+
+	var/list/wg = nt_browser_call(C, pa, "nt_pa", la["gen"], "url_winget", list("url" = "byond://winget?callback=ntWingetCb&id=probe_btn,probe_label&property=is-checked,text"))
+	nt_browser_call(C, pa, "nt_pa", la["gen"], "echo", list("text" = "wg_recheck_fence"))
+	CHECK_EQ(nt_browser_reply_counts[wg["key"]], 1)
+	CHECK_EQ(nt_browser_unsolicited_count, 0)
+	CHECK_EQ(wg["data"]["probe_label.text"], "from_url_ws")
+	CHECK_EQ(wg["data"]["probe_btn.is-checked"] == 1, 1)
+
+	// Cross-pane delivery via optional control parameter
+	var/cross_seq = "cross_wg_[nt_client_next_token()]"
+	var/cross_key = "nt_pb:[lb["gen"]]:[cross_seq]"
+	nt_browser_reply_map.Remove(cross_key)
+	nt_browser_reply_counts.Remove(cross_key)
+	nt_browser_call(C, pb, "nt_pb", lb["gen"], "arm_cross_wg", list("seq" = cross_seq))
+	nt_browser_send(C, pa, "nt_pa", la["gen"], "url_winset", list("url" = "byond://winget?callback=ntCrossWingetCb&control=[pb]&id=probe_label&property=text"))
+	var/list/cwg = nt_browser_wait_key(C, "nt_pb", lb["gen"], cross_seq, "cross_winget")
+	nt_browser_call(C, pb, "nt_pb", lb["gen"], "echo", list("text" = "cwg_recheck_fence"))
+	CHECK_EQ(nt_browser_reply_counts[cwg["key"]], 1)
+	CHECK_EQ(nt_browser_unsolicited_count, 0)
+	CHECK_EQ(cwg["data"]["text"], "from_url_ws")
+
+	// 2208665: chromeless window JS URL bridge
+	nt_track_browser("pop_chr")
+	var/list/lc = nt_browser_load(C, "pop_chr", "window=pop_chr;titlebar=0;statusbar=0;can_resize=0;size=240x160")
+	CHECK_EQ(winget(C, "pop_chr", "titlebar"), "false")
+	nt_browser_send(C, "pop_chr.browser", "pop_chr", lc["gen"], "url_winset", list("url" = "byond://winset?id=probe_label&text=chromeless_ok"))
+	nt_browser_call(C, "pop_chr.browser", "pop_chr", lc["gen"], "echo", list("text" = "ws3"))
+	CHECK_EQ(winget(C, "probe_label", "text"), "chromeless_ok")
+	var/list/wgc = nt_browser_call(C, "pop_chr.browser", "pop_chr", lc["gen"], "url_winget", list("url" = "byond://winget?callback=ntWingetCb&id=probe_label&property=text"))
+	nt_browser_call(C, "pop_chr.browser", "pop_chr", lc["gen"], "echo", list("text" = "wgc_recheck_fence"))
+	CHECK_EQ(nt_browser_reply_counts[wgc["key"]], 1)
+	CHECK_EQ(nt_browser_unsolicited_count, 0)
+	CHECK_EQ(wgc["data"]["text"], "chromeless_ok")
+	nt_browser_retire_popup(C, "pop_chr")
+
+// ---------------------------------------------------------------------------
+// Case: skin/embed_context (2791829)
+// ---------------------------------------------------------------------------
+/proc/test_browser_skin_embed_context()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	winset(C, "aux_win", "is-visible=true")
+	nt_client_sync(C)
+	var/ax = nt_browser_make_pane(C, "aux_win", "nt_aux", "0,0", "260x200")
+	var/list/la = nt_browser_load(C, "browser_a", "window=[pa]")
+	var/list/lx = nt_browser_load(C, "nt_aux", "window=[ax]")
+
+	// Invoking from browser_a inside default (barrier on independent nt_aux)
+	nt_browser_send(C, pa, "browser_a", la["gen"], "url_winset", list("url" = "byond://winset?embed_lbl_id.text=%5B%5Bid%20as%20raw%5D%5D&embed_lbl_parent.text=%5B%5Bparent.id%20as%20raw%5D%5D"))
+	nt_browser_call(C, ax, "nt_aux", lx["gen"], "echo", list("text" = "emb1"))
+	CHECK_EQ(winget(C, "embed_lbl_id", "text"), "browser_a")
+	CHECK_EQ(winget(C, "embed_lbl_parent", "text"), "default")
+
+	// Invoking from nt_aux inside aux_win (barrier on independent browser_a)
+	nt_browser_send(C, ax, "nt_aux", lx["gen"], "url_winset", list("url" = "byond://winset?embed_lbl_id.text=%5B%5Bid%20as%20raw%5D%5D&embed_lbl_parent.text=%5B%5Bparent.id%20as%20raw%5D%5D"))
+	nt_browser_call(C, pa, "browser_a", la["gen"], "echo", list("text" = "emb2"))
+	CHECK_EQ(winget(C, "embed_lbl_id", "text"), "nt_aux")
+	CHECK_EQ(winget(C, "embed_lbl_parent", "text"), "aux_win")
+	winset(C, "aux_win", "is-visible=false")
+
+// ---------------------------------------------------------------------------
+// Case: skin/repeated_queries (2959842, 516.1650 -> 516.1651)
+// ---------------------------------------------------------------------------
+/proc/test_browser_skin_repeated_queries()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	winset(C, "aux_win", "pos=40,40;size=220x160;is-visible=true")
+	nt_client_sync(C)
+	var/list/lp = nt_browser_load(C, "nt_pa", "window=[pa]")
+	var/list/res = nt_browser_call(C, pa, "nt_pa", lp["gen"], "burst_winset", list("win_id" = "aux_win", "count" = 60, "final_x" = 123, "final_y" = 77), 160)
+	CHECK_EQ(res["data"]["mid_reads"], 2)
+	CHECK_EQ(res["data"]["x"], 123)
+	CHECK_EQ(res["data"]["y"], 77)
+	CHECK_EQ(winget(C, "aux_win", "pos"), "123,77")
+	// Confirm the pane still echoes after the burst.
+	var/list/after = nt_browser_call(C, pa, "nt_pa", lp["gen"], "echo", list("text" = "unthrottled"))
+	CHECK_EQ(after["data"]["text"], "unthrottled")
+	winset(C, "aux_win", "pos=80,80;size=260x200;is-visible=false")

@@ -1,0 +1,182 @@
+#include "browser_shared.dm"
+
+/proc/nt_client_register()
+	var/v = world.byond_version
+	var/b = world.byond_build
+
+	test("client/browser/resources/css_update", /proc/test_browser_resources_css_update, list(2173823, 1446004, 2208807))
+	test("client/browser/resources/alias_replace", /proc/test_browser_resources_alias_replace, 95607)
+	test("client/browser/resources/relative", /proc/test_browser_resources_relative, list(88989, 79264))
+	if(v < 516 || b < 1680)
+		unsupported("client/browser/resources/mime_types", "browser .mjs and .svg MIME types require BYOND 516.1680+")
+	else
+		test("client/browser/resources/mime_types", /proc/test_browser_resources_mime_types)
+
+/proc/known_failures(id)
+	var/v = world.byond_version
+	var/b = world.byond_build
+	if(id == "client/browser/resources/mime_types" && v == 516 && b >= 1680 && b <= 1693)
+		return list(
+			"env_res\[\"data\"\]\[\"ext_mjs\"\] expected \"loaded_ext_mjs\" got \"\"",
+			"img_res\[\"data\"\]\[\"im_svg\"\]\[\"w\"\] expected 20 got 0",
+			"img_res\[\"data\"\]\[\"im_svg\"\]\[\"h\"\] expected 10 got 0",
+		)
+	return null
+
+// ---------------------------------------------------------------------------
+// Case 1: resources/css_update (2173823, 1446004, 2208807)
+// ---------------------------------------------------------------------------
+/proc/test_browser_resources_css_update()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/tok = nt_client_next_token()
+	var/css_name = "dyn_css_[tok].css"
+	var/css_renamed = "dyn_css_ren_[tok].css"
+
+	// 2173823: display=0 downloads CSS without navigating the open document
+	var/list/loaded1 = nt_browser_load(C, "nt_pa", "window=[pa]")
+	var/gen1 = loaded1["gen"]
+	var/mark1 = "css_m1_[tok]"
+	nt_browser_set_marker(C, pa, "nt_pa", gen1, mark1)
+	C << browse(file("fixtures/browser/style_yellow.css"), "display=0;file=[css_name]")
+	var/list/att = nt_browser_call(C, pa, "nt_pa", gen1, "attach_css", list("href" = css_name))
+	CHECK_EQ(att["data"]["marker"], mark1)
+	CHECK_EQ(att["data"]["loaded"], 1)
+	CHECK_EQ(att["data"]["bg"], "rgb(255, 255, 0)")
+
+	// Unchanged CSS control + display=1
+	C << browse(file("fixtures/browser/style_yellow.css"), "display=0;file=[css_name]")
+	var/list/l_same = nt_browser_load(C, "nt_pa", "window=[pa];display=1", "<link rel='stylesheet' href='[css_name]' />")
+	var/list/e_same = nt_browser_call(C, pa, "nt_pa", l_same["gen"], "inspect_env")
+	CHECK_EQ(e_same["data"]["bg"], "rgb(255, 255, 0)")
+
+	// 1446004: update CSS under same name with display=0 then immediately browse display=1
+	C << browse(file("fixtures/browser/style_cyan.css"), "display=0;file=[css_name]")
+	var/list/loaded2 = nt_browser_load(C, "nt_pa", "window=[pa];display=1", "<link rel='stylesheet' href='[css_name]' />")
+	var/list/env2 = nt_browser_call(C, pa, "nt_pa", loaded2["gen"], "inspect_env")
+	CHECK_EQ(env2["data"]["marker"], "")
+	CHECK_EQ(env2["data"]["bg"], "rgb(0, 255, 255)")
+
+	// Renamed CSS control
+	C << browse(file("fixtures/browser/style_yellow.css"), "display=0;file=[css_renamed]")
+	var/list/l_ren = nt_browser_load(C, "nt_pa", "window=[pa];display=1", "<link rel='stylesheet' href='[css_renamed]' />")
+	var/list/e_ren = nt_browser_call(C, pa, "nt_pa", l_ren["gen"], "inspect_env")
+	CHECK_EQ(e_ren["data"]["bg"], "rgb(255, 255, 0)")
+
+	// 2208807: X-UA-Compatible IE=edge,chrome=1 on vs off with external CSS
+	var/css_xua = "xua_css_[tok].css"
+	C << browse_rsc(file("fixtures/browser/style_yellow.css"), css_xua)
+	var/list/lx1 = nt_browser_load(C, "nt_pa", "window=[pa]", "<meta http-equiv='X-UA-Compatible' content='IE=edge,chrome=1' /><link rel='stylesheet' href='[css_xua]' />")
+	var/list/ex1 = nt_browser_call(C, pa, "nt_pa", lx1["gen"], "inspect_env")
+	var/list/lx2 = nt_browser_load(C, "nt_pa", "window=[pa]", "<link rel='stylesheet' href='[css_xua]' />")
+	var/list/ex2 = nt_browser_call(C, pa, "nt_pa", lx2["gen"], "inspect_env")
+	CHECK_EQ(ex1["data"]["bg"], "rgb(255, 255, 0)")
+	CHECK_EQ(ex2["data"]["bg"], "rgb(255, 255, 0)")
+
+// ---------------------------------------------------------------------------
+// Case 2: resources/alias_replace (95607)
+// ---------------------------------------------------------------------------
+/proc/test_browser_resources_alias_replace()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/tok = nt_client_next_token()
+	var/fa = "al_a_[tok].png"
+	var/fb = "al_b_[tok].png"
+	var/fc = "al_c_[tok].png"
+	var/body = "<img id='ia' src='[fa]' /><img id='ib' src='[fb]' />"
+
+	// Step 1: red A, green B
+	C << browse_rsc('fixtures/browser/red16.png', fa)
+	C << browse_rsc('fixtures/browser/green16.png', fb)
+	var/list/l1 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body)
+	var/list/r1 = nt_browser_call(C, pa, "nt_pa", l1["gen"], "inspect_imgs", list("ids" = list("ia", "ib"), "sample_rgb" = 1))
+	CHECK_EQ(r1["data"]["ia"]["rgb"], "255,0,0")
+	CHECK_EQ(r1["data"]["ib"]["rgb"], "0,255,0")
+
+	// Step 2: resend same red resource under B -> both red
+	C << browse_rsc('fixtures/browser/red16.png', fb)
+	var/list/l2 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body)
+	var/list/r2 = nt_browser_call(C, pa, "nt_pa", l2["gen"], "inspect_imgs", list("ids" = list("ia", "ib"), "sample_rgb" = 1))
+	CHECK_EQ(r2["data"]["ia"]["rgb"], "255,0,0")
+	CHECK_EQ(r2["data"]["ib"]["rgb"], "255,0,0")
+
+	// Step 3: C red -> blue -> red while A stays red
+	var/body_c = "<img id='ia' src='[fa]' /><img id='ic' src='[fc]' />"
+	C << browse_rsc('fixtures/browser/red16.png', fc)
+	C << browse_rsc('fixtures/browser/blue16.png', fc)
+	var/list/l3 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body_c)
+	var/list/r3 = nt_browser_call(C, pa, "nt_pa", l3["gen"], "inspect_imgs", list("ids" = list("ic"), "sample_rgb" = 1))
+	CHECK_EQ(r3["data"]["ic"]["rgb"], "0,0,255")
+
+	C << browse_rsc('fixtures/browser/red16.png', fc)
+	var/list/l4 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body_c)
+	var/list/r4 = nt_browser_call(C, pa, "nt_pa", l4["gen"], "inspect_imgs", list("ids" = list("ic"), "sample_rgb" = 1))
+	CHECK_EQ(r4["data"]["ic"]["rgb"], "255,0,0")
+
+	// Step 4: change A to yellow -> B remains red, A becomes yellow
+	C << browse_rsc('fixtures/browser/yellow16.png', fa)
+	var/list/l5 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body)
+	var/list/r5 = nt_browser_call(C, pa, "nt_pa", l5["gen"], "inspect_imgs", list("ids" = list("ia", "ib"), "sample_rgb" = 1))
+	CHECK_EQ(r5["data"]["ia"]["rgb"], "255,255,0")
+	CHECK_EQ(r5["data"]["ib"]["rgb"], "255,0,0")
+
+// ---------------------------------------------------------------------------
+// Case 3: resources/relative (88989, 79264)
+// ---------------------------------------------------------------------------
+/proc/test_browser_resources_relative()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+
+	// 88989: subfolder image also referenced in browser.dmf's probe_btn
+	var/sub_file = 'fixtures/browser/sub/sub_icon.png'
+	var/body_sub = "<img id='im_sub' src='\ref[sub_file]' />"
+	var/list/l1 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body_sub)
+	var/list/r1 = nt_browser_call(C, pa, "nt_pa", l1["gen"], "inspect_imgs", list("ids" = list("im_sub"), "sample_rgb" = 1))
+	CHECK_EQ(r1["data"]["im_sub"]["comp"], 1)
+	CHECK_EQ(r1["data"]["im_sub"]["w"], 16)
+	CHECK_EQ(r1["data"]["im_sub"]["h"], 10)
+	CHECK_EQ(r1["data"]["im_sub"]["rgb"], "0,0,255")
+
+	// 79264: click relative parent link ('..') inside isolated popup, prove click fired, then verify survival
+	nt_track_browser("pop_rel")
+	var/up_body = "<a id='up' href='..' onclick=\"window.BYOND ? window.BYOND.command('nt-browser-cmd-ping up_clicked') : null;\">Up</a>"
+	var/list/l_pop = nt_browser_load(C, "pop_rel", "window=pop_rel;size=220x160", "", up_body)
+	nt_browser_cmd_pings.Cut()
+	nt_browser_send(C, "pop_rel.browser", "pop_rel", l_pop["gen"], "click_nav", list("id" = "up"))
+	// Wait for independent barrier on pa (and click proof on 516.1661+)
+	var/list/b_alive = nt_browser_call(C, pa, "nt_pa", l1["gen"], "echo", list("text" = "still-alive"))
+	CHECK_EQ(b_alive["data"]["text"], "still-alive")
+	if(C.byond_version > 516 || (C.byond_version == 516 && C.byond_build >= 1661))
+		var/cticks = 0
+		while(!nt_browser_cmd_pings.len && cticks < 40 && nt_client_is_active(C))
+			sleep(1)
+			cticks++
+		CHECK_EQ(nt_browser_cmd_pings.len >= 1 ? nt_browser_cmd_pings[1] : null, "up_clicked")
+	CHECK_EQ(winget(C, "probe_label", "text"), "browser-sentinel")
+	C << browse(null, "window=pop_rel")
+
+// ---------------------------------------------------------------------------
+// Case 4: resources/mime_types (516.1680+ .mjs and .svg)
+// ---------------------------------------------------------------------------
+/proc/test_browser_resources_mime_types()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/tok = nt_client_next_token()
+	var/mjs_name = "mod_[tok].mjs"
+	var/svg_name = "vec_[tok].svg"
+	C << browse_rsc('fixtures/browser/ext.mjs', mjs_name)
+	C << browse_rsc('fixtures/browser/shape.svg', svg_name)
+
+	var/head = "<script type='module' src='[mjs_name]'></script>"
+	var/body = "<img id='im_svg' src='[svg_name]' />"
+	var/list/loaded = nt_browser_load(C, "nt_pa", "window=[pa]", head, body)
+	var/list/env_res = nt_browser_call(C, pa, "nt_pa", loaded["gen"], "inspect_env")
+	var/list/img_res = nt_browser_call(C, pa, "nt_pa", loaded["gen"], "inspect_imgs", list("ids" = list("im_svg")))
+	CHECK_EQ(env_res["data"]["ext_mjs"], "loaded_ext_mjs")
+	CHECK_EQ(img_res["data"]["im_svg"]["comp"], 1)
+	CHECK_EQ(img_res["data"]["im_svg"]["w"], 20)
+	CHECK_EQ(img_res["data"]["im_svg"]["h"], 10)

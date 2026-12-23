@@ -3561,6 +3561,8 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                         rdir = Path(kwargs.get("cwd", two_dir))
                         (rdir / f"client-ready-{role}.txt").write_text(port + "\n", encoding="utf-8")
                         (rdir / f"sound_two_windows-role-{role}.log").write_text(_texts[role], encoding="utf-8")
+                        if role == "A":
+                            (rdir / "role_A_ready_run-515.txt").write_text("run-515\n", encoding="utf-8")
                         p = MagicMock(returncode=0)
                         p.poll.return_value = 0
                         return p
@@ -3774,6 +3776,8 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                         _rd[r] = rdir
                         (rdir / f"client-ready-{r}.txt").write_text(("43001" if r == "A" else "43002") + "\n", encoding="utf-8")
                         (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                        if r == "A":
+                            (rdir / "role_A_ready_r1665.txt").write_text("r1665\n", encoding="utf-8")
                         p = MagicMock(returncode=0)
 
                         def ddp(_r=r):
@@ -3850,6 +3854,8 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                         _rd[r] = rdir
                         (rdir / f"client-ready-{r}.txt").write_text(("43101" if r == "A" else "43102") + "\n", encoding="utf-8")
                         (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                        if _er == "B" and r == "A":
+                            (rdir / "role_A_ready_r-early.txt").write_text("r-early\n", encoding="utf-8")
                         p = MagicMock(returncode=0)
 
                         def ddp():
@@ -4973,6 +4979,516 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
                         out_term.getvalue(),
                     )
                 self.assertIn("Bad archived raw role terminal pair", out_term.getvalue())
+
+
+
+class BrowserSplitSuitesTests(unittest.TestCase):
+    def test_five_browser_suites_registered_with_300s_timeout_and_optional(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_browser_split_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        expected = ("browser", "browser_resources", "browser_assets", "browser_topic", "browser_api")
+        for suite in expected:
+            self.assertIn(suite, wc.BROWSER_SUITES)
+            self.assertEqual(wc.DEFAULT_SUITE_RUN_TIMEOUTS.get(suite), 300)
+            self.assertEqual(wc.effective_run_timeout(wc.parse_args(["--suite", suite])), 300)
+            self.assertNotIn(suite, matrix.REQUIRED_CLIENT_SUITES)
+            self.assertNotIn(suite, audit.REQUIRED_CLIENT_SUITES)
+
+    def test_two_windows_serialized_client_startup_omitted_roles_and_failure_logs(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_two_win_serial_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        cid = "client/sound/channel/two_windows"
+        done_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            + "".join(f"CHECK {cid} sound_two_windows.dme:{244 + i} PASS\n" for i in range(7))
+            + f"PASS {cid}\n"
+            + "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            + "7 checks  0 mismatches  0 exceptions\n"
+            + "RESULT PASS\n"
+            + "DONE\n"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Role B's dreamseeker.exe MUST NOT spawn until Role A writes a matching run_id readiness marker;
+            #    stale/mismatched run_id in role_A_ready_<run_id>.txt MUST be ignored!
+            u1 = root / "serial_ok"
+            u1.mkdir()
+            t1 = root / "tmp_serial_ok"
+            t1.mkdir()
+            ports1 = iter([44101, 44102])
+            events = []
+            role_dirs = {}
+            poll_state = {"a_ready_polls": 0, "b_spawned": False}
+
+            def fake_serial_popen(cmd, **kwargs):
+                rdir = Path(kwargs["cwd"])
+                if "dd.exe" in cmd[1]:
+                    r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                    role_dirs[r] = rdir
+                    (rdir / f"client-ready-{r}.txt").write_text(("44101" if r == "A" else "44102") + "\n", encoding="utf-8")
+                    (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                    p = MagicMock(returncode=0)
+
+                    def dd_poll(_r=r):
+                        if not poll_state["b_spawned"]:
+                            return None
+                        (role_dirs[_r] / f"sound_two_windows-role-{_r}.log").write_text(done_tx, encoding="utf-8")
+                        return 0
+
+                    p.poll.side_effect = dd_poll
+                    return p
+
+                # dreamseeker.exe launch
+                url = cmd[2]
+                r = "A" if "44101" in url else "B"
+                events.append(f"spawn_ds_{r}")
+                if r == "A":
+                    # Write a stale/mismatched run_id first; Role B must still wait!
+                    (rdir / "role_A_ready_run-ser-1.txt").write_text("stale-old-run\n", encoding="utf-8")
+                else:
+                    # By the time Role B spawns, Role A's valid readiness marker must exist AND be synced to role_B!
+                    self.assertEqual(
+                        (role_dirs["A"] / "role_A_ready_run-ser-1.txt").read_text(encoding="utf-8").strip(),
+                        "run-ser-1",
+                    )
+                    self.assertEqual(
+                        (role_dirs["B"] / "role_A_ready_run-ser-1.txt").read_text(encoding="utf-8").strip(),
+                        "run-ser-1",
+                    )
+                    poll_state["b_spawned"] = True
+                    for k in ("A", "B"):
+                        (role_dirs[k] / f"sound_two_windows-role-{k}.log").write_text(done_tx, encoding="utf-8")
+                p = MagicMock(returncode=0)
+
+                def ds_poll(_r=r):
+                    if _r == "A" and not poll_state["b_spawned"]:
+                        poll_state["a_ready_polls"] += 1
+                        if poll_state["a_ready_polls"] == 1:
+                            # Still mismatched on poll 1: Role B must NOT have spawned yet.
+                            self.assertNotIn("spawn_ds_B", events)
+                        elif poll_state["a_ready_polls"] == 2:
+                            events.append("write_valid_A_ready")
+                            (role_dirs["A"] / "role_A_ready_run-ser-1.txt").write_text(
+                                "run-ser-1\n", encoding="utf-8"
+                            )
+                        return None
+                    return 0 if poll_state["b_spawned"] else None
+
+                p.poll.side_effect = ds_poll
+                p.wait.return_value = 0
+                return p
+
+            with (
+                patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports1)),
+                patch.object(wc.subprocess, "Popen", side_effect=fake_serial_popen),
+                patch.object(wc, "terminate_process"),
+                patch.object(wc, "capture_x11_window", return_value=False),
+                patch.object(wc.time, "sleep", lambda _s: None),
+            ):
+                outs1, reason1, _ = wc.run_two_windows_isolated(
+                    stem="sound_two_windows",
+                    dmb_name="sound_two_windows.dmb",
+                    unit_dir=u1,
+                    roles=["A", "B"],
+                    omitted_roles=[],
+                    run_id="run-ser-1",
+                    wine_path="/usr/bin/wine",
+                    dd_exe="/byond/dd.exe",
+                    ds_exe="/byond/dreamseeker.exe",
+                    wine_env={},
+                    display=":99",
+                    base_params="",
+                    client_timeout=45,
+                    expected_build="516.1693",
+                    tmp_path=t1,
+                    x11_capture_png=t1 / "cap.png",
+                    startup_timeout=2,
+                    run_timeout=5,
+                    use_alsa_null=True,
+                )
+            self.assertEqual(reason1, "")
+            self.assertEqual(events, ["spawn_ds_A", "write_valid_A_ready", "spawn_ds_B"])
+            self.assertEqual(set(outs1.keys()), {"A", "B"})
+
+            # 2. omitted_roles (omitting A or B) launches ONLY the active role without blocking on readiness wait.
+            for omit_r, active_r in (("A", "B"), ("B", "A")):
+                uo = root / f"omit_{omit_r}"
+                uo.mkdir()
+                to = root / f"tmp_omit_{omit_r}"
+                to.mkdir()
+                spawned_roles = []
+
+                def fake_omit_popen(cmd, _ar=active_r, **kwargs):
+                    rdir = Path(kwargs["cwd"])
+                    if "dd.exe" in cmd[1]:
+                        r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                        (rdir / f"client-ready-{r}.txt").write_text("44201\n", encoding="utf-8")
+                        (rdir / f"sound_two_windows-role-{r}.log").write_text(done_tx, encoding="utf-8")
+                        p = MagicMock(returncode=0)
+                        p.poll.return_value = 0
+                        return p
+                    spawned_roles.append(_ar)
+                    p = MagicMock(returncode=0)
+                    p.poll.return_value = 0
+                    p.wait.return_value = 0
+                    return p
+
+                with (
+                    patch.object(wc, "allocate_ephemeral_port", return_value=44201),
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_omit_popen),
+                    patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
+                ):
+                    outs_o, reason_o, _ = wc.run_two_windows_isolated(
+                        stem="sound_two_windows",
+                        dmb_name="sound_two_windows.dmb",
+                        unit_dir=uo,
+                        roles=["A", "B"],
+                        omitted_roles=[omit_r],
+                        run_id="run-omit-1",
+                        wine_path="/usr/bin/wine",
+                        dd_exe="/byond/dd.exe",
+                        ds_exe="/byond/dreamseeker.exe",
+                        wine_env={},
+                        display=":99",
+                        base_params="",
+                        client_timeout=45,
+                        expected_build="516.1693",
+                        tmp_path=to,
+                        x11_capture_png=to / "cap.png",
+                        startup_timeout=2,
+                        run_timeout=5,
+                        use_alsa_null=True,
+                    )
+                self.assertEqual(reason_o, "")
+                self.assertEqual(spawned_roles, [active_r])
+                self.assertEqual(set(outs_o.keys()), {active_r})
+
+            # 3. Early Role A exit during readiness wait aborts immediately BEFORE spawning Role B!
+            ua = root / "early_a_wait"
+            ua.mkdir()
+            ta = root / "tmp_early_a_wait"
+            ta.mkdir()
+            ports_a = iter([44301, 44302])
+            ds_spawned_a = []
+
+            def fake_early_a_popen(cmd, **kwargs):
+                rdir = Path(kwargs["cwd"])
+                if "dd.exe" in cmd[1]:
+                    r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                    (rdir / f"client-ready-{r}.txt").write_text(("44301" if r == "A" else "44302") + "\n", encoding="utf-8")
+                    (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                    p = MagicMock(returncode=0)
+                    p.poll.return_value = None
+                    return p
+                ds_spawned_a.append(cmd[2])
+                p = MagicMock(returncode=1)
+                p.poll.return_value = 1
+                return p
+
+            with (
+                patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports_a)),
+                patch.object(wc.subprocess, "Popen", side_effect=fake_early_a_popen),
+                patch.object(wc, "terminate_process"),
+                patch.object(wc, "capture_x11_window", return_value=False),
+            ):
+                _, reason_a, _ = wc.run_two_windows_isolated(
+                    stem="sound_two_windows",
+                    dmb_name="sound_two_windows.dmb",
+                    unit_dir=ua,
+                    roles=["A", "B"],
+                    omitted_roles=[],
+                    run_id="run-early-a",
+                    wine_path="/usr/bin/wine",
+                    dd_exe="/byond/dd.exe",
+                    ds_exe="/byond/dreamseeker.exe",
+                    wine_env={},
+                    display=":99",
+                    base_params="",
+                    client_timeout=45,
+                    expected_build="516.1693",
+                    tmp_path=ta,
+                    x11_capture_png=ta / "cap.png",
+                    startup_timeout=2,
+                    run_timeout=5,
+                    use_alsa_null=True,
+                )
+            self.assertIn("role A dreamseeker.exe exited early (code 1)", reason_a)
+            self.assertEqual(len(ds_spawned_a), 1)
+            self.assertIn("44301", ds_spawned_a[0])
+
+            # 4. Per-role DS logs (including empty logs) are preserved in failure artifacts!
+            art_root = root / "artifacts"
+            ds_a_log = t1 / "dreamseeker-role-A.log"
+            ds_b_log = t1 / "dreamseeker-role-B.log"
+            dd_a_log = t1 / "dd-role-A.stdout.log"
+            dd_b_log = t1 / "dd-role-B.stdout.log"
+            ds_a_log.write_text("ALSA role A diag\n", encoding="utf-8")
+            ds_b_log.write_text("", encoding="utf-8")
+            dd_a_log.write_text("dd A out\n", encoding="utf-8")
+            dd_b_log.write_text("", encoding="utf-8")
+            saved_dir = wc.save_failure_artifacts(
+                art_root,
+                "sound_two_windows",
+                "516.1693",
+                1,
+                "role B missed readiness",
+                "verbose=1&trace=1",
+                "",
+                root,
+                root / "prefix",
+                {
+                    "dreamseeker-role-A.log": ds_a_log,
+                    "dreamseeker-role-B.log": ds_b_log,
+                    "dd-role-A.stdout.log": dd_a_log,
+                    "dd-role-B.stdout.log": dd_b_log,
+                },
+            )
+            self.assertEqual((saved_dir / "dreamseeker-role-A.log").read_text(encoding="utf-8"), "ALSA role A diag\n")
+            self.assertTrue((saved_dir / "dreamseeker-role-B.log").is_file())
+            self.assertEqual((saved_dir / "dd-role-A.stdout.log").read_text(encoding="utf-8"), "dd A out\n")
+            self.assertTrue((saved_dir / "dd-role-B.stdout.log").is_file())
+
+    def test_two_windows_readiness_gating_negative_controls_and_between_polls_sync(self):
+        wc_path = report.ROOT / "client" / "wine_client.py"
+        spec = importlib.util.spec_from_file_location("wine_client_two_win_gate_test", wc_path)
+        wc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wc)
+
+        cid = "client/sound/channel/two_windows"
+        done_tx = (
+            "naptime  DM 516.1693  DD 516.1693  MS Windows\n"
+            + "".join(f"CHECK {cid} sound_two_windows.dme:{244 + i} PASS\n" for i in range(7))
+            + f"PASS {cid}\n"
+            + "1 passed  0 failed  0 errors  0 known  0 unexpected passes  0 skipped  0 unsupported  0 unavailable\n"
+            + "7 checks  0 mismatches  0 exceptions\n"
+            + "RESULT PASS\n"
+            + "DONE\n"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1-4: missing, stale, daemon_exits, and copy_failed MUST ALL abort with a failure reason
+            #      and MUST NEVER launch Role B!
+            for scenario in ("missing", "stale", "daemon_exits", "copy_failed"):
+                u_dir = root / f"gate_{scenario}"
+                u_dir.mkdir()
+                t_dir = root / f"tmp_{scenario}"
+                t_dir.mkdir()
+                ports = iter([45101, 45102])
+                launched = []
+                copy_attempts = []
+                clock = {"now": 100.0}
+                orig_atomic_write = wc._atomic_write_text
+
+                def fake_sleep(dur, _clk=clock):
+                    _clk["now"] += dur
+
+                def fake_atomic_write(path, content, _sc=scenario, _ca=copy_attempts, _orig=orig_atomic_write):
+                    p = Path(path)
+                    if _sc == "copy_failed" and p.name == "role_A_ready_run-copy_failed.txt":
+                        _ca.append(p)
+                        raise OSError("simulated sync write failure")
+                    return _orig(path, content)
+
+                def fake_popen(cmd, _sc=scenario, _l=launched, **kwargs):
+                    rdir = Path(kwargs["cwd"])
+                    if "dd.exe" in cmd[1]:
+                        r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                        (rdir / f"client-ready-{r}.txt").write_text(
+                            ("45101" if r == "A" else "45102") + "\n", encoding="utf-8"
+                        )
+                        (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                        p = MagicMock(returncode=0)
+                        if _sc == "daemon_exits" and r == "A":
+                            p.poll.return_value = 0
+                        else:
+                            p.poll.return_value = None
+                        return p
+                    r = "A" if "45101" in cmd[2] else "B"
+                    _l.append(r)
+                    if _sc == "stale" and r == "A":
+                        (rdir / f"role_A_ready_run-{_sc}.txt").write_text("wrong-run-id\n", encoding="utf-8")
+                    elif _sc == "copy_failed" and r == "A":
+                        (rdir / f"role_A_ready_run-{_sc}.txt").write_text(f"run-{_sc}\n", encoding="utf-8")
+                    p = MagicMock(returncode=0)
+                    p.poll.return_value = None
+                    return p
+
+                with (
+                    patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports)),
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_popen),
+                    patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
+                    patch.object(wc.time, "monotonic", side_effect=lambda _c=clock: _c["now"]),
+                    patch.object(wc.time, "sleep", side_effect=fake_sleep),
+                    patch.object(wc, "_atomic_write_text", side_effect=fake_atomic_write),
+                ):
+                    _, reason, _ = wc.run_two_windows_isolated(
+                        stem="sound_two_windows",
+                        dmb_name="sound_two_windows.dmb",
+                        unit_dir=u_dir,
+                        roles=["A", "B"],
+                        omitted_roles=[],
+                        run_id=f"run-{scenario}",
+                        wine_path="/usr/bin/wine",
+                        dd_exe="/byond/dd.exe",
+                        ds_exe="/byond/dreamseeker.exe",
+                        wine_env={},
+                        display=":99",
+                        base_params="",
+                        client_timeout=45,
+                        expected_build="516.1693",
+                        tmp_path=t_dir,
+                        x11_capture_png=t_dir / "cap.png",
+                        startup_timeout=2,
+                        run_timeout=5,
+                        use_alsa_null=True,
+                        role_ready_timeout=0.15,
+                    )
+                self.assertEqual(launched, ["A"], f"{scenario}: Role B must NOT launch")
+                self.assertTrue(reason, f"{scenario}: failure_reason must be set")
+                if scenario == "daemon_exits":
+                    self.assertIn("role A dd.exe exited (code 0) before writing valid", reason)
+                elif scenario == "copy_failed":
+                    self.assertEqual(
+                        [(p.parent.name, p.name) for p in copy_attempts],
+                        [("role_B", "role_A_ready_run-copy_failed.txt")],
+                    )
+                    self.assertIn(
+                        "failed to sync valid role_A_ready_run-copy_failed.txt to role B",
+                        reason,
+                    )
+                else:
+                    self.assertIn(f"role A did not write valid role_A_ready_run-{scenario}.txt", reason)
+
+            # 5: between_polls, daemon_poll_boundary & matching -> valid marker appearing during
+            #    readiness sleep or Role A's daemon poll across the deadline MUST sync into role_B's
+            #    directory BEFORE Role B spawns!
+            for mode in ("between_polls", "daemon_poll_boundary", "matching"):
+                u_dir = root / f"gate_{mode}"
+                u_dir.mkdir()
+                t_dir = root / f"tmp_{mode}"
+                t_dir.mkdir()
+                ports = iter([45201, 45202])
+                launched = []
+                b_had_marker = []
+                rdirs = {}
+                clock = {"now": 200.0}
+                run_id = f"run-{mode}"
+                trigger_hits = {"sleep": 0, "dd_poll": 0}
+                b_launched = {"v": False}
+
+                def fake_sleep_bp(dur, _m=mode, _l=launched, _rd=rdirs, _rid=run_id, _clk=clock, _th=trigger_hits):
+                    _clk["now"] += dur
+                    if _m == "between_polls" and _l == ["A"] and not (_rd["A"] / f"role_A_ready_{_rid}.txt").exists():
+                        # Advance past deadline AND write valid marker during readiness-loop sleep!
+                        _th["sleep"] += 1
+                        _clk["now"] += 1.0
+                        (_rd["A"] / f"role_A_ready_{_rid}.txt").write_text(_rid + "\n", encoding="utf-8")
+
+                def fake_popen_bp(
+                    cmd,
+                    _m=mode,
+                    _l=launched,
+                    _bm=b_had_marker,
+                    _rd=rdirs,
+                    _rid=run_id,
+                    _bl=b_launched,
+                    _clk=clock,
+                    _th=trigger_hits,
+                    **kwargs,
+                ):
+                    rdir = Path(kwargs["cwd"])
+                    if "dd.exe" in cmd[1]:
+                        r = wc.extract_param_value(cmd[cmd.index("-params") + 1], "role")
+                        _rd[r] = rdir
+                        (rdir / f"client-ready-{r}.txt").write_text(
+                            ("45201" if r == "A" else "45202") + "\n", encoding="utf-8"
+                        )
+                        (rdir / f"sound_two_windows-role-{r}.log").write_text("Guest logged in\n", encoding="utf-8")
+                        p = MagicMock(returncode=0)
+
+                        def dd_poll_bp(_r=r):
+                            if _bl["v"]:
+                                return 0
+                            if (
+                                _m == "daemon_poll_boundary"
+                                and _r == "A"
+                                and _l == ["A"]
+                                and not (_rd["A"] / f"role_A_ready_{_rid}.txt").exists()
+                            ):
+                                _th["dd_poll"] += 1
+                                _clk["now"] += 1.0
+                                (_rd["A"] / f"role_A_ready_{_rid}.txt").write_text(_rid + "\n", encoding="utf-8")
+                            return None
+
+                        p.poll.side_effect = dd_poll_bp
+                        return p
+                    r = "A" if "45201" in cmd[2] else "B"
+                    _l.append(r)
+                    if r == "A" and _m == "matching":
+                        (_rd["A"] / f"role_A_ready_{_rid}.txt").write_text(_rid + "\n", encoding="utf-8")
+                    if r == "B":
+                        synced = _rd["B"] / f"role_A_ready_{_rid}.txt"
+                        _bm.append(
+                            synced.is_file() and synced.read_text(encoding="utf-8").strip() == _rid
+                        )
+                        _bl["v"] = True
+                        for k in ("A", "B"):
+                            (_rd[k] / f"sound_two_windows-role-{k}.log").write_text(done_tx, encoding="utf-8")
+                    p = MagicMock(returncode=0)
+                    p.poll.side_effect = lambda: 0 if _bl["v"] else None
+                    p.wait.return_value = 0
+                    return p
+
+                with (
+                    patch.object(wc, "allocate_ephemeral_port", side_effect=lambda: next(ports)),
+                    patch.object(wc.subprocess, "Popen", side_effect=fake_popen_bp),
+                    patch.object(wc, "terminate_process"),
+                    patch.object(wc, "capture_x11_window", return_value=False),
+                    patch.object(wc.time, "monotonic", side_effect=lambda _c=clock: _c["now"]),
+                    patch.object(wc.time, "sleep", side_effect=fake_sleep_bp),
+                ):
+                    outs, reason, _ = wc.run_two_windows_isolated(
+                        stem="sound_two_windows",
+                        dmb_name="sound_two_windows.dmb",
+                        unit_dir=u_dir,
+                        roles=["A", "B"],
+                        omitted_roles=[],
+                        run_id=run_id,
+                        wine_path="/usr/bin/wine",
+                        dd_exe="/byond/dd.exe",
+                        ds_exe="/byond/dreamseeker.exe",
+                        wine_env={},
+                        display=":99",
+                        base_params="",
+                        client_timeout=45,
+                        expected_build="516.1693",
+                        tmp_path=t_dir,
+                        x11_capture_png=t_dir / "cap.png",
+                        startup_timeout=2,
+                        run_timeout=5,
+                        use_alsa_null=True,
+                        role_ready_timeout=0.1,
+                    )
+                self.assertEqual(reason, "", mode)
+                self.assertEqual(launched, ["A", "B"], mode)
+                self.assertEqual(b_had_marker, [True], f"{mode}: Role B must see synced A marker at launch")
+                self.assertEqual(set(outs.keys()), {"A", "B"})
+                if mode == "between_polls":
+                    self.assertEqual(trigger_hits["sleep"], 1)
+                elif mode == "daemon_poll_boundary":
+                    self.assertEqual(trigger_hits["dd_poll"], 1)
 
 
 if __name__ == "__main__":

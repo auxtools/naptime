@@ -1,0 +1,405 @@
+#include "browser_shared.dm"
+
+/proc/nt_client_register()
+	var/v = world.byond_version
+
+	// Check the default destination first while the lazily created browser_a is fresh.
+	test("client/browser/browse/destination", /proc/test_browser_browse_destination, list(2653146, 2510672))
+	if(v < 516)
+		unsupported("client/browser/browse/utf8_bom", "WebView2 UTF-8 BOM browser check targets BYOND 516+")
+	else
+		test("client/browser/browse/utf8_bom", /proc/test_browser_browse_utf8_bom)
+	test("client/browser/transport/echo", /proc/test_browser_transport_echo, list(71539, 86359))
+	test("client/browser/topic/relative", /proc/test_browser_topic_relative, list(2958145, 2960944, 2148122))
+	test("client/browser/topic/navigation", /proc/test_browser_topic_navigation, list(2927285, 2929979))
+	test("client/browser/topic/document_state", /proc/test_browser_topic_document_state, list(2256651, 536702))
+
+/proc/known_failures(id)
+	var/v = world.byond_version
+	var/b = world.byond_build
+	if(id == "client/browser/browse/utf8_bom" && v == 516 && b == 1648)
+		return list("(\"bom\" in nt_browser_bom_results) ? 1 : 0 expected 1 got 0")
+	if(id == "client/browser/topic/relative" && v == 516 && b >= 1649 && b <= 1651)
+		return list(
+			"bare_hits expected 1 got 2",
+			"bare_src_ok expected 1 got 2",
+		)
+	return null
+
+// ---------------------------------------------------------------------------
+// Case 1: browse/destination (2653146, 2510672)
+// ---------------------------------------------------------------------------
+/proc/test_browser_browse_destination()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/list/ctrl_b = nt_browser_load(C, "browser_b", "window=browser_b")
+
+	// Default skin browser with on-show configured (2653146):
+	// Hide default browser first so default browse() must show it and fire on-show.
+	C << browse(null)
+	winset(C, "browser_a", "is-visible=false")
+	nt_browser_call(C, "browser_b", "browser_b", ctrl_b["gen"], "echo", list("text" = "onshow_hide_sync"))
+	var/onshow_before_def = nt_browser_onshow_count
+	var/list/def_loaded = nt_browser_load(C, "browser_a", null)
+	var/def_gen = def_loaded["gen"]
+	var/def_mark = "def_[nt_client_next_token()]"
+	nt_browser_set_marker(C, "browser_a", "browser_a", def_gen, def_mark)
+	nt_browser_call(C, "browser_b", "browser_b", ctrl_b["gen"], "echo", list("text" = "onshow_probe"))
+	CHECK_EQ(nt_browser_onshow_count > onshow_before_def, 1)
+
+	// Named popup window
+	var/onshow_after_def = nt_browser_onshow_count
+	nt_track_browser("pop_dest")
+	var/list/pop_loaded = nt_browser_load(C, "pop_dest", "window=pop_dest;size=260x180")
+	var/pop_mark = "pop_[nt_client_next_token()]"
+	nt_browser_set_marker(C, "pop_dest.browser", "pop_dest", pop_loaded["gen"], pop_mark)
+	CHECK_EQ(winexists(C, "pop_dest"), "MAIN")
+	CHECK_EQ(winexists(C, "pop_dest.browser"), "BROWSER")
+	CHECK_EQ(winget(C, "pop_dest", "is-visible"), "true")
+
+	// Close popup, synchronize via browser_b barrier, verify closure and default silence
+	C << browse(null, "window=pop_dest")
+	nt_browser_call(C, "browser_b", "browser_b", ctrl_b["gen"], "echo", list("text" = "close_fence"))
+	CHECK_EQ(winget(C, "pop_dest", "is-visible"), "false")
+	var/list/def_check = nt_browser_call(C, "browser_a", "browser_a", def_gen, "inspect_env")
+	CHECK_EQ(def_check["data"]["marker"], def_mark)
+	CHECK_EQ(nt_browser_onshow_count, onshow_after_def)
+
+	// 2510672: list2params with html_encode("<>") in window name routes to its own popup
+	var/enc_win = html_encode("pop<1>")
+	var/opts = list2params(list("window" = enc_win, "size" = "220x160"))
+	var/list/enc_loaded = nt_browser_load(C, "pop_enc", opts)
+	CHECK_EQ(enc_loaded["ready_count"], 1)
+	CHECK_EQ(winexists(C, enc_win), "MAIN")
+	CHECK_EQ(winexists(C, "[enc_win].browser"), "BROWSER")
+	var/list/enc_echo = nt_browser_call(C, "[enc_win].browser", "pop_enc", enc_loaded["gen"], "echo", list("text" = "enc-popup-ok"))
+	CHECK_EQ(enc_echo["data"]["dom"], "enc-popup-ok")
+	var/list/def_still = nt_browser_call(C, "browser_a", "browser_a", def_gen, "inspect_env")
+	CHECK_EQ(def_still["data"]["marker"], def_mark)
+	C << browse(null, list2params(list("window" = enc_win)))
+	nt_browser_call(C, "browser_b", "browser_b", ctrl_b["gen"], "echo", list("text" = "enc_close_fence"))
+	CHECK_EQ(nt_browser_onshow_count, onshow_after_def)
+	nt_browser_retire_popup(C, "pop_dest")
+
+// ---------------------------------------------------------------------------
+// Case 2: browse/utf8_bom (516.1649) with non-ASCII + no-BOM control
+// ---------------------------------------------------------------------------
+/proc/test_browser_browse_utf8_bom()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	nt_browser_bom_results.Cut()
+
+	C << browse(file("fixtures/browser/utf8_bom.html"), "window=[pa]")
+	var/ticks = 0
+	while(!("bom" in nt_browser_bom_results) && ticks < 100 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	C << browse(file("fixtures/browser/utf8_nobom.html"), "window=[pa]")
+	ticks = 0
+	while(!("nobom" in nt_browser_bom_results) && ticks < 100 && nt_client_is_active(C))
+		sleep(1)
+		ticks++
+	CHECK_EQ(("bom" in nt_browser_bom_results) ? 1 : 0, 1)
+	CHECK_EQ(("nobom" in nt_browser_bom_results) ? 1 : 0, 1)
+	if(("bom" in nt_browser_bom_results) && ("nobom" in nt_browser_bom_results))
+		var/list/rb = nt_browser_bom_results["bom"]
+		var/list/rn = nt_browser_bom_results["nobom"]
+		var/want_codes = "98,111,109,45,111,107,45,99,97,102,233,45,960"
+		CHECK_EQ(rb["lead_bom"], 0)
+		CHECK_EQ(rn["lead_bom"], 0)
+		CHECK_EQ(rb["c0"], 98)
+		CHECK_EQ(rb["codes"], want_codes)
+		CHECK_EQ(rn["codes"], want_codes)
+		CHECK_EQ(rb["text"], rn["text"])
+		CHECK_EQ(rb["text"], "bom-ok-café-π")
+		CHECK_EQ(rn["text"], "bom-ok-café-π")
+
+// ---------------------------------------------------------------------------
+// Case 3: transport/echo (71539, 86359) + stale generation & reload check
+// ---------------------------------------------------------------------------
+/proc/test_browser_transport_echo()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/list/loaded = nt_browser_load(C, "nt_pa", "window=[pa]")
+	var/gen = loaded["gen"]
+	CHECK_EQ(loaded["ready_count"], 1)
+
+	// Set a JS-only marker from DM after load (cleared by any reload)
+	var/dm_mark = "mark_[nt_client_next_token()]"
+	nt_browser_set_marker(C, pa, "nt_pa", gen, dm_mark)
+
+	// Reloading identical HTML with the same gen must clear the JS-only DM marker
+	var/same_html = nt_browser_build_harness_html(nt_browser_run_id, "nt_pa", gen)
+	var/rkey = "nt_pa:[gen]"
+	var/ready_before = nt_browser_ready_counts[rkey]
+	C << browse(same_html, "window=[pa]")
+	var/rticks = 0
+	while(nt_browser_ready_counts[rkey] <= ready_before && rticks < 200 && nt_client_is_active(C))
+		sleep(1)
+		rticks++
+	CHECK_EQ(nt_browser_ready_counts[rkey], ready_before + 1)
+	var/list/after_reload = nt_browser_call(C, pa, "nt_pa", gen, "inspect_env")
+	CHECK_EQ(after_reload["data"]["marker"], "")
+
+	// Re-establish JS-only marker on the reloaded document
+	nt_browser_set_marker(C, pa, "nt_pa", gen, dm_mark)
+
+	// 71539 + 86359: mixed case + literal tab and newline via list2params -> output()
+	var/raw_sample = "MiXeD\tTab\nLine2"
+	var/raw_key = "nt_pa:[gen]:raw_echo"
+	nt_browser_reply_map.Remove(raw_key)
+	nt_browser_reply_counts.Remove(raw_key)
+	C << output(list2params(list(raw_sample)), "[pa]:ntRawEcho")
+	var/list/raw_res = nt_browser_wait_key(C, "nt_pa", gen, "raw_echo", "raw_echo")
+	var/raw_expected = "MiXeD\tTab[ascii2text(13)]Line2"
+
+	// Structured JSON envelope with quotes, backslashes, spaces, &, ;, +, %, and UTF-8
+	var/sample = "A \"quoted\" \\path\\ & semi; plus+pct%50 café"
+	var/list/echo_res = nt_browser_call(C, pa, "nt_pa", gen, "echo", list("text" = sample))
+	CHECK_EQ(nt_browser_reply_counts[raw_key], 1)
+	CHECK_EQ(raw_res["data"]["calls"], 1)
+	CHECK_EQ(raw_res["data"]["text"], raw_expected)
+	CHECK_EQ(raw_res["data"]["dom"], raw_expected)
+	CHECK_EQ(raw_res["data"]["codes"], "77,105,88,101,68,9,84,97,98,13,76,105,110,101,50")
+	CHECK_EQ(echo_res["data"]["text"], sample)
+	CHECK_EQ(echo_res["data"]["dom"], sample)
+	CHECK_EQ(echo_res["data"]["marker"], dm_mark)
+
+	// Stale generation payload must be ignored without producing a reply under ANY generation
+	var/stale_seq = nt_client_next_token()
+	var/stale_key = "nt_pa:stale_gen:[stale_seq]"
+	var/cur_stale_key = "nt_pa:[gen]:[stale_seq]"
+	nt_browser_reply_map.Remove(stale_key)
+	nt_browser_reply_map.Remove(cur_stale_key)
+	nt_browser_seq_counts.Remove(stale_seq)
+	nt_browser_send(C, pa, "nt_pa", "stale_gen", "echo", list("text" = "stale"), stale_seq)
+	sleep(1)
+	nt_browser_call(C, pa, "nt_pa", gen, "echo", list("text" = "stale_fence"))
+	CHECK_EQ(nt_browser_reply_counts[echo_res["key"]], 1)
+	CHECK_EQ((stale_key in nt_browser_reply_map) ? 1 : 0, 0)
+	CHECK_EQ((cur_stale_key in nt_browser_reply_map) ? 1 : 0, 0)
+	CHECK_EQ(nt_browser_seq_counts[stale_seq] || 0, 0)
+
+	// Transport negative controls on a fresh sibling pane (delayed duplicate, wrong action, unsolicited callback)
+	var/pb = nt_browser_get_pane(C, "pb", "400,0", "240x240")
+	var/list/lb = nt_browser_load(C, "nt_pb", "window=[pb]")
+	var/genb = lb["gen"]
+
+	// Delayed duplicate control: preserve first reply and count the delayed duplicate
+	var/list/dup_res = nt_browser_call(C, pb, "nt_pb", genb, "dup_echo", list("first" = "orig_val", "second" = "late_overwrite"))
+	sleep(2)
+	nt_browser_call(C, pb, "nt_pb", genb, "echo", list("text" = "dup_fence"))
+	CHECK_EQ(nt_browser_reply_map[dup_res["key"]]["data"]["text"], "orig_val")
+	CHECK_EQ(nt_browser_reply_counts[dup_res["key"]], 2)
+
+	// Wrong-action control: mismatched reply action must be rejected
+	var/wrong_err = ""
+	try
+		nt_browser_call(C, pb, "nt_pb", genb, "wrong_action_reply")
+	catch(var/exception/e)
+		wrong_err = e.name
+	CHECK_EQ(findtextEx(wrong_err, "unexpected reply action bogus_action expected wrong_action_reply") > 0, 1)
+
+	// Unsolicited winget callback control: must increment unsolicited counter
+	var/unsol_before = nt_browser_unsolicited_count
+	nt_browser_send(C, pb, "nt_pb", genb, "trigger_unsolicited_wg")
+	sleep(1)
+	nt_browser_call(C, pb, "nt_pb", genb, "echo", list("text" = "unsol_fence"))
+	CHECK_EQ(nt_browser_unsolicited_count, unsol_before + 1)
+	nt_browser_unsolicited_count = unsol_before
+
+// ---------------------------------------------------------------------------
+// Case 4: topic/relative (2958145, 2960944, 2148122)
+// ---------------------------------------------------------------------------
+/proc/test_browser_topic_relative()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/pb = nt_browser_get_pane(C, "pb", "400,0", "240x240")
+	var/datum/nt_browser_target/D = nt_track(new /datum/nt_browser_target())
+	var/list/ctrl_b = nt_browser_load(C, "nt_pb", "window=[pb]")
+
+	var/body = {"<a id='lnk_bare' href='?src=\ref[D];nt_rel=bare'>bare</a>
+<a id='lnk_exp' href='byond://?src=\ref[D];nt_rel=explicit'>exp</a>
+<a id='lnk_hide' href='byond://winset?id=hide_target&is-visible=false'>hide</a>"}
+	var/list/loaded = nt_browser_load(C, "nt_pa", "window=[pa]", "", body)
+	var/gen = loaded["gen"]
+
+	// Bare ?src=... link — fence via sibling pane without relying on navigated page to ack
+	nt_browser_raw_topics.Cut()
+	nt_browser_topic_recording = 1
+	nt_browser_send(C, pa, "nt_pa", gen, "click_nav", list("id" = "lnk_bare"))
+	var/t1 = 0
+	while(nt_browser_raw_topics.len < 1 && t1 < 40 && nt_client_is_active(C))
+		sleep(1)
+		t1++
+	nt_browser_call(C, pb, "nt_pb", ctrl_b["gen"], "echo", list("text" = "fence1"))
+	var/bare_hits = 0
+	var/bare_src_ok = 0
+	for(var/list/t in nt_browser_raw_topics)
+		if(t["list"]["nt_rel"] == "bare")
+			bare_hits++
+			if(t["hsrc"] == D)
+				bare_src_ok++
+	CHECK_EQ(bare_hits, 1)
+	CHECK_EQ(bare_src_ok, 1)
+
+	// Explicit byond://?src=... link
+	nt_browser_raw_topics.Cut()
+	nt_browser_send(C, pa, "nt_pa", gen, "click_nav", list("id" = "lnk_exp"))
+	var/t2 = 0
+	while(nt_browser_raw_topics.len < 1 && t2 < 40 && nt_client_is_active(C))
+		sleep(1)
+		t2++
+	nt_browser_call(C, pb, "nt_pb", ctrl_b["gen"], "echo", list("text" = "fence2"))
+	nt_browser_topic_recording = 0
+	var/exp_hits = 0
+	var/exp_src_ok = 0
+	for(var/list/t in nt_browser_raw_topics)
+		if(t["list"]["nt_rel"] == "explicit")
+			exp_hits++
+			if(t["hsrc"] == D)
+				exp_src_ok++
+	CHECK_EQ(exp_hits, 1)
+	CHECK_EQ(exp_src_ok, 1)
+
+	// 2958145 explicit hide-control winset link
+	CHECK_EQ(winget(C, "hide_target", "is-visible"), "true")
+	nt_browser_send(C, pa, "nt_pa", gen, "click_nav", list("id" = "lnk_hide"))
+	nt_browser_call(C, pb, "nt_pb", ctrl_b["gen"], "echo", list("text" = "fence3"))
+	CHECK_EQ(winget(C, "hide_target", "is-visible"), "false")
+
+// ---------------------------------------------------------------------------
+// Case 5: topic/navigation (2927285, 2929979)
+// ---------------------------------------------------------------------------
+/proc/test_browser_topic_navigation()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/pb = nt_browser_get_pane(C, "pb", "400,0", "240x240")
+	var/list/ctrl_b = nt_browser_load(C, "nt_pb", "window=[pb]")
+
+	// 2927285: javascript: link followed by bare ? link, plus onclick + explicit control
+	var/body1 = {"<a id='jsl' href='javascript:window.NT_JS_LINK=1;void(0);'>js</a>
+<a id='bare_after' href='?nt_nav=after_js'>bare</a>
+<a id='ocl' href='#' onclick='window.NT_ONCLICK=1;return false;'>oc</a>
+<a id='exp_after' href='byond://?nt_nav=after_oc'>exp</a>"}
+	var/list/l1 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body1)
+	var/g1 = l1["gen"]
+	nt_browser_raw_topics.Cut()
+	nt_browser_topic_recording = 1
+	var/list/c1 = nt_browser_call(C, pa, "nt_pa", g1, "click_local", list("id" = "jsl"))
+	CHECK_EQ(c1["data"]["js_link"], 1)
+	nt_browser_send(C, pa, "nt_pa", g1, "click_nav", list("id" = "bare_after"))
+	var/list/c2 = nt_browser_call(C, pa, "nt_pa", g1, "click_local", list("id" = "ocl"))
+	CHECK_EQ(c2["data"]["onclick_flag"], 1)
+	nt_browser_send(C, pa, "nt_pa", g1, "click_nav", list("id" = "exp_after"))
+	var/t = 0
+	while(nt_browser_raw_topics.len < 2 && t < 40 && nt_client_is_active(C))
+		sleep(1)
+		t++
+	nt_browser_call(C, pb, "nt_pb", ctrl_b["gen"], "echo", list("text" = "nav_fence"))
+	nt_browser_topic_recording = 0
+
+	var/after_js = 0
+	var/after_oc = 0
+	for(var/list/rec in nt_browser_raw_topics)
+		if(rec["list"]["nt_nav"] == "after_js")
+			after_js++
+		if(rec["list"]["nt_nav"] == "after_oc")
+			after_oc++
+	CHECK_EQ(after_js, 1)
+	CHECK_EQ(after_oc, 1)
+
+	// 2929979: fragment #hash link scrolls offscreen target into viewport without reload or extra Topic
+	var/body2 = {"<div id='top_anchor'>top</div>
+<a id='go_bot' href='#bot_anchor'>bottom</a>
+<div style='height:2000px;'>spacer</div>
+<div id='bot_anchor'>bottom</div>
+<a id='go_top' href='#top_anchor'>top</a>"}
+	var/list/l2 = nt_browser_load(C, "nt_pa", "window=[pa]", "", body2)
+	var/g2 = l2["gen"]
+	var/hmark = "hash_[nt_client_next_token()]"
+	nt_browser_set_marker(C, pa, "nt_pa", g2, hmark)
+	nt_browser_raw_topics.Cut()
+	nt_browser_topic_recording = 1
+	var/list/h1 = nt_browser_call(C, pa, "nt_pa", g2, "click_local", list("id" = "go_bot", "check_el" = "bot_anchor"))
+	CHECK_EQ(h1["data"]["marker"], hmark)
+	CHECK_EQ(h1["data"]["scroll_y"] > 0, 1)
+	CHECK_EQ(h1["data"]["in_view"], 1)
+	var/list/h2 = nt_browser_call(C, pa, "nt_pa", g2, "click_local", list("id" = "go_top", "check_el" = "top_anchor"))
+	CHECK_EQ(h2["data"]["marker"], hmark)
+	CHECK_EQ(h2["data"]["scroll_y"] < h1["data"]["scroll_y"], 1)
+	CHECK_EQ(h2["data"]["in_view"], 1)
+	nt_browser_call(C, pb, "nt_pb", ctrl_b["gen"], "echo", list("text" = "hash_fence"))
+	nt_browser_topic_recording = 0
+	CHECK_EQ(nt_browser_raw_topics.len, 0)
+
+// ---------------------------------------------------------------------------
+// Case 6: topic/document_state (2256651, 536702)
+// ---------------------------------------------------------------------------
+/proc/test_browser_topic_document_state()
+	nt_browser_require_ready()
+	var/client/C = nt_client
+	var/pa = nt_browser_get_pane(C, "pa", "160,0", "240x240")
+	var/pb = nt_browser_get_pane(C, "pb", "400,0", "240x240")
+	var/list/ctrl_b = nt_browser_load(C, "nt_pb", "window=[pb]")
+
+	// 2256651: send a local asset and navigate on load -> exactly 1 onload Topic and 1 load
+	var/tok = nt_client_next_token()
+	var/aname = "ds_asset_[tok].png"
+	C << browse_rsc('fixtures/browser/probe.png', aname)
+	nt_browser_raw_topics.Cut()
+	nt_browser_topic_recording = 1
+	var/onload_head = "<script>window.addEventListener('load', function(){ setTimeout(function(){ window.location='byond://?nt_ds=onload'; }, 20); });</script>"
+	var/list/lo = nt_browser_load(C, "nt_pa", "window=[pa]", onload_head, "<img src='[aname]' />")
+	var/to_ticks = 0
+	while(nt_browser_raw_topics.len < 1 && to_ticks < 60 && nt_client_is_active(C))
+		sleep(1)
+		to_ticks++
+	nt_browser_call(C, pb, "nt_pb", ctrl_b["gen"], "echo", list("text" = "onload_fence"))
+	nt_browser_topic_recording = 0
+	var/onload_hits = 0
+	for(var/list/rec in nt_browser_raw_topics)
+		if(rec["list"]["nt_ds"] == "onload")
+			onload_hits++
+	CHECK_EQ(onload_hits, 1)
+	CHECK_EQ(nt_browser_ready_counts["nt_pa:[lo["gen"]]"], 1)
+
+	// 536702 + 2256651: form submit and ordinary link each deliver once without reloading DOM
+	var/body = {"<form action='byond://'><input type='hidden' name='nt_ds' value='form' /><button id='sub_btn' type='submit'>Submit</button></form>
+<a id='ord_lnk' href='byond://?nt_ds=link'>Link</a>"}
+	var/list/loaded = nt_browser_load(C, "nt_pa", "window=[pa]", "", body)
+	var/gen = loaded["gen"]
+	var/dm_mark = "ds_mark_[tok]"
+	nt_browser_set_marker(C, pa, "nt_pa", gen, dm_mark)
+
+	nt_browser_raw_topics.Cut()
+	nt_browser_topic_recording = 1
+	nt_browser_send(C, pa, "nt_pa", gen, "click_nav", list("id" = "sub_btn"))
+	var/tf = 0
+	while(nt_browser_raw_topics.len < 1 && tf < 60 && nt_client_is_active(C))
+		sleep(1)
+		tf++
+	nt_browser_send(C, pa, "nt_pa", gen, "click_nav", list("id" = "ord_lnk"))
+	var/tl = 0
+	while(nt_browser_raw_topics.len < 2 && tl < 60 && nt_client_is_active(C))
+		sleep(1)
+		tl++
+	nt_browser_call(C, pb, "nt_pb", ctrl_b["gen"], "echo", list("text" = "ds_fence"))
+	nt_browser_topic_recording = 0
+
+	var/form_hits = 0
+	var/link_hits = 0
+	for(var/list/rec in nt_browser_raw_topics)
+		if(rec["list"]["nt_ds"] == "form")
+			form_hits++
+		if(rec["list"]["nt_ds"] == "link")
+			link_hits++
+	CHECK_EQ(form_hits, 1)
+	CHECK_EQ(link_hits, 1)
+	CHECK_EQ(nt_browser_ready_counts["nt_pa:[gen]"], 1)
+	var/list/still = nt_browser_call(C, pa, "nt_pa", gen, "inspect_env")
+	CHECK_EQ(still["data"]["marker"], dm_mark)
