@@ -39,10 +39,12 @@ CLIENT_ISOLATED_SCOPED_UNIT = "client_key_disconnect_proc"
 CLIENT_ISOLATED_SCOPED_BUILDS = ("516.1673", "516.1674")
 REQUIRED_CLIENT_SUITES = frozenset({
     "skin",
+    "skin_wave34",
     "rendering",
     "rendering_wave23",
     "rendering_wave45",
     "input",
+    "input_wave23",
     "sound",
     "session",
     "session_wave2",

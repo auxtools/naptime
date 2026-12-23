@@ -7,12 +7,16 @@
 65449	Quick flicking of movement when instantly changing x or y
 65457	step_to() freeze with world.view > 32
 65489	Unexpected bytes in HTTP Content after calling World.Export
+65504	Focused input controls don't disappear.
 67422	ckey does not work the same
 67610	Dream seeker not closing?
 68164	Interface problem: using a skin proc on "one" when "one" and "One" exist as control
 68192	icon_states(icon,1) gives coordinate states for 32X64 pixel icons
+69038	Double Macro Continuation
+69199	DS Crash
 69462	Spawn()
 71115	Major bug with BYOND and areas
+71259	Click Problem
 71376	Fonts in output windows look different
 71538	Border Black Screen During Walk
 72154	: (runtime variable operator) doesn't work properly when accessing a user-defined variable
@@ -21,6 +25,8 @@
 73359	Minimize / Maximize Issue
 73469	BYOND says src is null
 74234	winset() causing proc to silently fail
+75701	Skin window "can close" checkbox bug #2
+75885	Pane misbehaves when child is deleted
 75971	Movement state briefly appears in some wrong situations
 77559	Data Files & Return Carriage
 77754	Mobs vars list half-misses vars
@@ -51,6 +57,7 @@
 86021	error: # has no argument
 86837	icon() without arguments causes problems with icon operations
 86951	No Warning For Empty Ifs
+87116	MouseUp() Failure
 87374	1300+ Listed Objects Cannot be Saved
 87520	Call()'s object argument can't be a list item?
 87703	Get()
@@ -64,8 +71,11 @@
 91470	Readonly vars not found in vars list
 91690	appearance objects lose information
 92016	parent_type circular reference
+92477	Trigger Key+Up
 92658	Grid flick
+92672	DreamSeeker crashes with long CSS class name
 92832	get_step_rand() returns null
+93136	Unexpected Click() behavior
 94016	Adjusting world.tick_lag resets world.time to 0
 94042	Some strange issues
 94164	call does not call functions with underscores in the name
@@ -77,6 +87,8 @@
 96533	Server crashes when I try to edit location
 96550	Macro deletion bug
 96687	Invisible Objects still Opaque
+96766	Sticky Key
+96779	Movement
 96867	Verb Bugs
 97054	get_step_to returning null
 97079	Map Maker Displays Wrong Icons
@@ -95,6 +107,7 @@
 100819	Weird Initialization bug
 100987	winget returns text value with tabs and new lines
 101163	Images slide around when changing world.maxx
+101306	Right click is sent to mouse procs without option being selected
 101690	Client Macros
 102073	476 verb fail?
 103181	Surround 5.1 sound issues
@@ -104,6 +117,7 @@
 104865	new instance fails in field initialization
 105733	DM Parsing error
 106048	#define directive adds extraneous space to end of replaced token
+106644	Focus change doesn't cause Key+UP
 107208	HUD updates slow?
 108028	Closing BYOND while it's minimized makes popups not appear
 109218	Removing null, 0, or "" from /savefile.dir wipes the savefile
@@ -123,6 +137,7 @@
 113583	Bug in file input default
 113716	icon.Insert() broken
 113773	Variables with the same name as Environment
+113939	OnResize() not called when minimizing.
 113943	OnResize() Windows 7 Docking
 114023	Scale no longer impacts Width/Height
 114040	Dynamically generated icons broken
@@ -131,10 +146,12 @@
 114506	image() loses layer attribute.
 114697	locate(tag) when the tag starts with a reference
 114704	Syntax error not flagged as such
+115079	Missed Clicks
 115176	world.Export() frequently "ignores" returned string on high CPU load
 115295	del(client) does not tell client the disconnect is intentional
 116326	-0 appearing.
 116611	"File Download" Dialog appears when closing in-game popups
+116956	Interface control reposition issue
 117220	Output Flicker
 117239	Isometric Turf Creation Bug
 117700	problems with simultaneous mouse procs and keyboard input
@@ -152,8 +169,14 @@
 118285	walk_to() And step_to() Borked For Pixel Movement
 118433	moving a window ignores all macro input
 118465	Pixel Movement: Multiple outputs from view() for the same mob
+118521	Dual Key Repeat
+118901	Tapped Keys Not Firing
+118947	Macro Modifiers Not On Demand
+119032	Macros that call commands named ".key*" fail silently
 119121	Window Focus
+119140	Holding Shift/Alt/Ctrl Prevents Additional Keyboard Commands
 119262	Flicking makes the first animation linger
+119624	cannot add verbs to a mob whilst the mob is inside the object.
 119943	Simultaneous Sounds glitching with constant updates.
 120101	walk_to() CPU Usage
 120441	Null Color becomes Black, causes confusion
@@ -166,10 +189,13 @@
 225142	Dream seeker window gets stuck
 227527	src in oview(src)
 438529	Animation Slowdown
+461994	MouseDown Failing
 608593	flick() Animation Slowdown
 618908	494 "Lag"
+639327	Double Click Inconsistency
 646728	Music/ Sound files not playing
 656178	General Icon Bugging
+676435	Alt Causes Missed MouseDrop()
 731358	Unable to customize "BYOND 3.5" skin.
 748996	Dream Seeker Lost Device
 754835	#warn does not accept single quotes (')
@@ -182,6 +208,7 @@
 814224	Animation Weirdness
 817458	Flickering Graphics? SS13
 865562	Maptext Differences
+867507	MouseEntered on Click
 878549	.
 899967	Contents of Dream Seeker window only showing desktop behind it
 911629	Isometric Pixel_Z Map Glitch
@@ -204,8 +231,10 @@
 1279099	obj in view of obj
 1288063	step_to, get_step_to and walk_to strange behavior
 1294738	Downloading Resources appears hidden with new pager
+1301769	Area not showing in right-click menu
 1303313	Error with large for loops
 1303405	Attempting to Remove a Cloned Menu Crashes Dream Seeker
+1305482	Click() Bug
 1306460	Multiple Maps Not Sharing the same Hardware Behavior
 1310510	Macro Sets Cloned at Runtime Cannot Be Removed
 1312375	Dreamseeker does not respect sound.environment properly
@@ -219,6 +248,7 @@
 1376226	maptext
 1376236	color in animate ignored if alpha = 0
 1376452	runtime error: bad output value for browse()'ing an HTML file
+1376845	A full click on an object in a grid or statpanel calls MouseMove()
 1377645	atom.color & alpha's compile-time values are ignored, and no error/warning
 1377868	Using browse_rsc() on an icon variable causes a "bad resource" runtime.
 1380015	HTML Edit giving issue trying to read transform var
@@ -275,10 +305,12 @@
 1613098	Game crash with bounds/obounds
 1622291	text2path() is not working for /proc or /verb
 1622369	Compile error: =: expected 2 arguments (found 4)
+1626119	Macros that call /obj verbs are forced into repeat mode.
 1661779	color var being handled as /tmp/ var
 1663894	User-loaded icons not being loaded from text savefiles
 1674730	Maptext size is inconsistent
 1675744	Jittery pixel movement when hosting on the same computer.
+1686888	.winset is not seen as a valid verb when used with on-size event
 1687150	proc parameters can have identical names
 1714405	Using += and -= operators on atom.overlays var when the right operand is a list causes Bad Ref error
 1715241	frequency var (sound) Negative values
@@ -297,9 +329,12 @@
 1822135	BYOND Error: bad instruction
 1829466	startup() won't start more than 2 servers
 1829625	viewers doesn't complain about namespace conflicts
+1830527	Macros repeating with Repeat un-checked.
+1832362	Input without type fails
 1844695	Vars that are typecasted as non-existent types can make it past the compiler.
 1852548	Compiler confusing object ref vars with built-in procs of the same name when calling vars' methods.
 1852790	"Out of resources" runtime randomly during for loops followed by every global list getting corrupted
+1855534	Holding two mouse buttons at the same time gives the wrong screen-loc parameter
 1860683	"Cannot read null.var" error.
 1867917	var/savefile/F problem
 1878028	issaved() doesn't work when called directly
@@ -314,6 +349,7 @@
 1934067	Crash when reducing world.maxz on world/New()
 1936045	XML output is invalid
 1937885	client.bounds is wrong
+1946158	Title bar of windows has issue with certain text
 1950007	in keyword isn't the same priority as other logical boolean operators
 1952412	Very weird runtime with try/catch blocks
 1952511	repeated 'var' keyword compiles
@@ -333,6 +369,7 @@
 1971204	RGB-only color matrix compiles constant row wrong
 1971358	New bitwise operator issue
 1977495	Hardware acceleration on Windows (on Mac)
+1978151	Incredibly odd things happening, seemingly as a result of using 'in world'.
 1978413	istype sometimes evaluating incorrectly
 1980004	issaved() returns null for globals
 1980005	Mobs have no parent type
@@ -354,6 +391,7 @@
 2016671	locate() cannot find big objects in area
 2016783	Using a variable before it is declared does not result in a compiler error, only a warning
 2017307	Icon files compiled in a subproject are overwritten by DM
+2018444	Verbs do not update when client.eye is farther than the occlusion range
 2021735	Input bar stealing input randomly when trying to type on a different window
 2024478	Client.glide_size gets out of sync from mob.glide_size when both are 0 and a tick is missed.
 2025598	time2text() differs from the ref
@@ -363,6 +401,7 @@
 2027070	regex.Replace() returns number instead of string
 2035969	Database queries are broken when multiple queries are passed in a single query object.
 2036060	Same named verbs and procs of different types confuses . and : operator.
+2042462	Animated objs cannot be right-clicked
 2046718	Regex's Negated char classes are not matching newlines
 2047590	Defining movement related procs for /atom
 2049269	JSON decoding... interestingly wrong.
@@ -370,6 +409,7 @@
 2051705	Zero-width regex replacements freeze the world
 2053256	XML from dm -o has broken lists in it
 2061007	Incorrect number of macro arguments
+2064775	click return wrong icon-x and icon-y with plane master
 2065076	icon() not correctly extracting a single dir.
 2067206	"Bad embedded expression" error misses a character
 2067218	DD crash on bad code
@@ -385,10 +425,13 @@
 2083899	510.1342 Breaks on grid Overlays
 2085279	Whenever I relog, I can't remove the overlays
 2085295	world.fps is set incorrectly
+2086681	MouseEntered/Exited and images.
 2091430	Attempting to get initial(some_const_var) does not compile
 2094949	dm.exe -o issue with const expressions.
 2096520	Comments in embedded expressions behave strangely
+2096549	SEE_PIXELS' behaviors
 2100053	JSON decoding single-quotes wrongly
+2101582	SEE PIXELS breaking change in 1346
 2107172	Images not appearing
 2107397	Areas not loading
 2109651	Assigning a file to world.log does not create the file if the folder does not already exist
@@ -397,12 +440,15 @@
 2113469	BUG: Unexpected condition
 2115638	Gamepad detected but no input
 2115722	Movement problem
+2116082	Any macro fires when input has focus
+2116356	Input controls steal focus when the Any macro is defined
 2116772	client.tick_lag is 100x larger than it should be on read
 2116953	setting mutable_appearance.icon to null fails
 2116980	Odd crash related to pixel_w and mutable appearances
 2117214	mutable_appearance's dir is not applied
 2117230	511 client seems to glide on all loc changes of its eye, even if its half way across the map
 2117299	Parallel animations
+2119339	Any macro missing keys
 2122508	attempting to output the result of a initial() on an init[]'ed value causes runtime
 2123169	Color matrix assignment problem
 2124748	Native JSON procs doesn't work with the cyrillic symbols
@@ -415,6 +461,7 @@
 2130844	Compiler accepts var/***/var/const/<name> as a valid variable
 2130955	Cannot locate() \ref IDs of types derived from /image.
 2131278	using `..` as a value (not a proc) compiles, crashes DD
+2132491	Cannot rebind F1 & F2
 2134168	Vars becoming files inside a runtime
 2134818	2 more dm.exe -o bugs.
 2135485	Sound frequency does nothing
@@ -422,6 +469,7 @@
 2138288	Stack trace doesn't always show all entries it should
 2142933	.GIF images not showing properly
 2142978	pixel offsets ignored if animate() called when changed
+2145878	verbs with a partial match to typed input sometimes take priority over verbs that exactly match.
 2146980	Cursor flickers on image links in browser
 2148512	Crash from static proc invocation
 2150412	Parallel animations still broken
@@ -429,9 +477,11 @@
 2152255	Zero-probability entries in pick() crash if they are not first
 2152283	Accessing a static var on a datum assigned to proc var doesn't mark the var as used
 2154983	Invalid matrix when matrix is valid
+2156860	Splitter percentage resets
 2157156	Plane masters are FUBAR on a large number of Nvidia cards
 2161166	Transformed maptext disappears
 2162075	world.Export persist is broken
+2165098	Mouse input doesn't properly respect transform
 2165662	Odd periodic skipping/pausing
 2171947	Attempting to write to L[1] where L is null gives a confusing error
 2172860	Atoms are not given when searching for datums
@@ -451,6 +501,7 @@
 2194530	modified types + savefiles = bad output
 2195233	pixel_w doesn't work at all
 2198549	Gamepad setup axis problems
+2198824	[new in 1367] Default Input control stoped taking input while map control is focused
 2199294	Maptext strikeout and underline don't render
 2202434	Gamepad mapping problems
 2202789	Options & Messages is broken
@@ -461,14 +512,19 @@
 2215619	json_encode spits out non-JSON-valid encodings of unicode
 2219030	PIXEL_SCALE doesn't work.
 2219183	Gamepad duplication
+2219954	Macro sets without Arrow+REP cause default behavior when an arrow key was pressed.
+2220034	Maptext mouse hover problem
 2220240	"bad constant" Error under specific use of subtype definitions
 2221050	Animating client pixel_x and pixel_y together not working
 2221407	oview(0,ref) null loc includes ref
+2222738	Regression of focus behavior (511.1376)
 2224051	Client pixel animiations reset to 0
 2227836	Macro editor's Find Key completes prematurely on modifier press.
 2228529	Deleted macros remain usable.
 2233113	regex.group is not a list
 2234623	Screenshot dialog is busted
+2236145	Unused macros could impact behavior
+2238087	.
 2238770	Var name conflicts with other var specifiers
 2242515	.
 2243924	new update makes movement jerky
@@ -507,6 +563,7 @@
 2310224	For loop parsing error
 2311311	Using chain operator on list, and calling a proc can cause the wrong object to be called
 2314103	Dreamseeker doesn't detect changes in default sound device
+2316589	Client crash with control macros
 2317890	null is treated differently as an explicit value vs a value stored in a var
 2318950	Objects can move outside of map bounds
 2320047	Image visual bounds
@@ -535,6 +592,7 @@
 2349170	HUD position based on screen edge is wrong for atoms with overlays, vis_contents, etc.
 2349322	Animated Filters Crash
 2351771	Surprising #undef behavior
+2352648	Mouse params missing when transform applied
 2353227	Corrupt map data in world
 2353369	Turf flickers when there is an icon above it
 2355004	Appearance flags do not update until something else does
@@ -560,6 +618,7 @@
 2375652	Null-conditional operators don't work properly with +=
 2376366	Empty variable declarations cause the following parenthsized ternary to fail compilation
 2378173	The 65,535th turf has null vis_contents (and other problems?)
+2378537	Right-click menu shows every verb on every atom
 2378903	BYOND Error: failed to parse savefile text at line 0 (reading '('): expecting ;
 2379020	Lists cannot be overriden in subtypes
 2380006	Everything works until it doesn't.
@@ -585,8 +644,11 @@
 2389955	DM confuses top-level vars with the vars of instances if they are not typecasted.
 2390064	Using 'continue' in do-while does not check condition
 2390593	vis_contents bug
+2390734	Transformed objects can be culled/moused incorrectly
 2390908	Raw strings in embedded text
 2392537	Native sub-pixel movement fails when moving faster than mover's size
+2392797	Mouse motion events fail in certain cases involving double-clicking
+2392983	Names containing some characters cannot be default-selected in input()
 2393451	Gender constants cannot be used as keys in a list, no error/warning
 2393765	Dot chaining with list vars
 2394299	Movement regression causes locs to be invalid until movement
@@ -605,6 +667,7 @@
 2415946	(null+0)/null is a runtime error
 2421598	?. is not type-safe when used with functions
 2429224	Having more than 65536 map lines in a map file causes DM to give up
+2430517	The maptext hitbox is offset by world view instead of being relative to obj
 2431459	Accessing overlays on appearance causes runtimes
 2433447	vis_contents: client screen edition
 2441385	Unrelated proc declaration can affect proc override order
@@ -614,9 +677,12 @@
 2449484	Setting mouse_drag_pointer to MOUSE_ACTIVE_POINTER at runtime does not work
 2458492	KEEP_TOGETHER breaks alpha
 2459160	json_encode may return a non-valid JSON in some cases
+2459956	KEEP_TOGETHER, vis_contents, transform and icon-x/icon-y
 2464017	Untouched filters var gets saved
 2467471	"in" should be a reserved word, but isn't
 2467472	makro throws errors when given strings with embedded code as parameters
+2469308	Transform prevents verb right click menu from working
+2470185	screen-loc y part shows icon-x/y instead of absolute coordinate
 2472413	Case-insensitivity not always respected in regexes
 2472573	binary operator precedence
 2473415	Named arguments do not work properly with call() used on a non-variable object
@@ -663,6 +729,8 @@
 2525611	replacetext broken with certain args in 513
 2526118	md5() and sha1() compile incorrectly when given constant arguments
 2526713	Cyrillic Sorttext is broken
+2527307	Maptext links behave inconsistently
+2527365	Multiple maptext links
 2528558	operation has no effect - Suppress or disable warning?
 2529906	Crash caused by DS attempting to access method as variable
 2534233	Defining "var/name" in /datum/ causes initial(name) not to work for subtypes of it.
@@ -670,19 +738,27 @@
 2535542	Layer filter x and y vars
 2537237	render_target with * displays even though it shouldnt sometimes
 2537487	Animating multiple filters simultaneously causes jumping before and after the animation
+2537595	"Run and Compile" crashes with "Connection failed." after a short time.
 2539000	Layer filter blend modes
 2539157	Bad handling of icon var in filters
 2539171	del(image) redux
 2539498	cmptext acts like cmptextEx
 2539643	__FILE__ does not work properly on the last line of a file
 2540363	Small maptext width crashes client.
+2540661	New Mouse alpha handling doesn't work
+2540670	Unable to right-click on most things in Space Station 13.
 2540746	Compiler error for text macros has a typo
+2540790	INHERIT_ID vis_flag reports wrong icon-x/y when a grandchild but not child of a KEEP_TOGETHER object
+2542740	1511: icon-y incorrect with non-tile-size icons
+2546174	Alpha filter makes mouse ignore a plane
 2546182	Easy DreamDaemon crash
 2546187	Unicode in path to files prevents compilation
 2546307	world.executor strips all but the first space
+2546486	vis_contents mouse_opacity layering issue with KEEP_TOGETHER
 2547723	Ampersand in name turns to underscore in menu
 2547931	Can't open file during compilation
 2547961	'locs' regression from bugfix in 513.1512
+2548220	Input proc does not allow canceling with escape
 2548837	New() not invoked on 65,535th object on map
 2549144	RNG returns an unexpected value in certain cases
 2550874	Animating pixel offsets in parallel is busted
@@ -692,11 +768,13 @@
 2553695	Maptext Crashing
 2553696	splittext() not working as intended.
 2554601	Splitting by regex outputs the whole match instead of a matched group
+2561334	Filters shifted by pixels changes mouse opacity wrongly
 2561405	Magical character duplication too weird to succinctly summarize
 2562598	Modifying Datum Constants
 2563917	Leading HTML-Encoded Angle Bracket on MeasureText Causes Zero Height
 2564391	Objects sometimes lack pixel_x,y offset animations
 2568297	on-tab is not fired sometimes
+2568663	[[parent.property]] doesn't work in commands
 2569765	65 535 uses of ?. on a null value causes runtime errors
 2571133	client.color interacting with a regular atom's color matrix causes hangs/crashes
 2572104	movable.bound_x/y/width/height saves as "bounds" even at initial values
@@ -716,7 +794,9 @@
 2586905	semantic macros are not handled well in a complex circumstance
 2588075	Using global/static in type path can break src
 2592073	creating input elements with text ignores the text
+2592141	view-size reports incorrect values
 2593482	Cursor flickers when typing + when chat messages are received
+2598202	Mouse drag stops when switching buttons
 2600534	Strange view() behaviour on pixel movement when centered on multiple turfs
 2606688	Isometric mode issues.
 2608654	Winsetting icon-size longer functions.
@@ -754,10 +834,13 @@
 2652827	TILE_MOVER cannot be set at compile time
 2652934	Particles strangely renders when you interact with browser
 2653021	render_source and render_target cannot be used with bloom filter
+2653169	Alpha masks no longer render properly at all
 2653838	VIS_UNDERLAY doesn't work at all
 2653873	SEE_BLACKNESS doesn't work in beta
 2654826	winget() fails when input is not focused
 2654961	Deleting particles may cause them to linger as if frozen
+2655083	Screen objects with a screen_loc lower than "1,1" will increase the size of the viewport.
+2655759	Click not functioning as expected in grids
 2655831	Camera stutter/Frameskipping when Dreamseeker is not in server mode.
 2656169	Visual bouds incorrect (server)
 2657148	?. operator throws runtime errors in some cases
@@ -780,11 +863,13 @@
 2665779	Blur filter cuts off too soon at larger values
 2667038	Dream Daemon & Seeker crashing/freezing for SS13
 2669054	Compiling incremental statements with ?. throws a warning incorrectly
+2671770	New any macro formatting breaks older code
 2672736	?. is broken for lists
 2674071	SendMaps profiling produces malformed JSON
 2674072	the "type" argument for world.Profile is purely positional
 2675025	Generated icons do not have a valid size
 2677430	Adding outlines to the darkness plane (0) via filters causes shadow flickering issues when moving
+2681197	Entering an empty password prevents input dialogs from appearing
 2684901	src Assignment Via List Index as Variable Issue
 2685001	Savefile parser crashes on some base64 icon data
 2686926	Weird behaviour with world.Export()
@@ -798,9 +883,11 @@
 2697628	alpha mask filter using render target with transformed overlays centered incorrectly
 2698638	Image particles access runtimes or possibly lack of it
 2699234	SOUND_UPDATE Frequency is compounding 2: Audible Boogaloo
+2702426	Mouse input lag
 2702498	url_encode is encoding periods (this is not good)
 2704045	DM object tree does not display lists properly in variable overrides
 2706859	step_size cannot be set to non-integer values at compile-time
+2707344	Mouse input lag
 2707783	viewers() produce incorrect results
 2709970	All movement greater than a single tile is considered a jump for tile-locked objects
 2711626	Filters are delayed by animations
@@ -833,17 +920,22 @@
 2750928	Stringify-ing a color generator returns bogus argument text of #02x02x02x
 2752853	Increased game stuttering
 2755147	Media artifacts and stuttering in inner browser
+2761902	vis-x and vis-y are broken
+2762405	Mouse_opacity and screen_loc keywords
 2762414	static strings only get the value of a blank string if assigned at compile time
 2762861	Dream Daemon will not launch
 2762922	BYOND v514.1576 breaks builds on Linux
 2763239	spantext_char emitting code that cause crashes
 2766027	Strings are broken
+2767022	Hang / Crash on macro with embedded winget
+2767023	embedded wingets on cloned window's input behaving strangely
 2769964	luminosity variable can still overflow into other flags
 2770928	typesof returns incorrect types
 2771028	Dream Daemon crash
 2771136	Proper/improper noun detection wrong for non-English words
 2772166	world.Export() can send returned data to the wrong proc
 2772554	Complex left-hand-side param of `for in` loops can cause incorrect code generation
+2774669	statusbar runtime sets not auto resizing anchored elements
 2775064	text2ascii() returns the first character and not the first byte
 2775421	replacetext on cyrillic uppercase problem
 2776427	regex.Find returns improper results when haystack has Unicode characters after 1582
@@ -894,6 +986,7 @@
 2853789	shutdown() proc doesn't seem to shutdown the child world
 2856516	Duplicate variable definitions do not cause a compiler error in specific situations
 2857111	Bad ref when pre-incrementing overloaded increment operator
+2857980	Embedded wingets not being processed
 2862757	Copy() is broken on nested associative lists.
 2864591	cos(90) returns a float error
 2865175	Parallel Animation Bugs
@@ -905,6 +998,7 @@
 2881971	Creating an area that is already instanciated returns type
 2883595	vars does not behave simlar to associative list on comparison
 2884089	input() and alert() refuse to show after reboot
+2884230	vis-y returns anomalous values
 2884691	world.vars throwing runtimes when referenced
 2884851	Calling Return Is Giving Odd Error.
 2885674	Passing start position to regex doesn't reset the search position of global regex patterns
@@ -924,13 +1018,19 @@
 2904211	Negative growth values can increase the size of particles
 2904735	VIS_INHERIT_ID prevents particles from being shown
 2904976	`splittext()` with regex delimiter doesn't substring properly
+2906703	Inconsistent Mouse_Drop() Behavior
 2907707	MeasureText continues sleeping post disconnect
+2909577	any key key indicator for `A` has gone lowercase
+2909588	1628 and 1629 send key presses to the game even when the command bar is focused
 2909701	Inconsistent Overlay Removal with Atom Appearances
+2909981	any key press for ` is treated as ~
 2910425	Some interface elements aren't drawing correctly since the VC++ update
 2910812	ClientNewCallback() is always called after client/New()
 2910985	Regression: isnum no longer guards NaN
 2911353	Bump not called in non-native movement under some circumstances
 2911625	Calling parent in an output/input operator overload causes incorrect no_parent warning
+2913203	drag-cell / drop-cell missing from mouse macro embedded properties
+2913412	MouseMove macro called when not hovering an object
 2913984	Relaying a Scale()'d (up) plane master cuts its size as if it was shrunk
 2915004	icon_states() returns nothing in it's list.
 2916584	VIS_UNDERLAY Offset Bug
@@ -941,6 +1041,7 @@
 2919246	Client can hang when adding/removing images to/from client
 2920006	Proc return type unions don't work
 2920281	Visual bug when object is recycled and a new one is created at the same time
+2921714	MouseExited() not called when controls barge in under the mouse.
 2922387	time2text seconds for timeofday
 2923242	Better handling of [[*]] in skin events
 2923714	Unidentified Crash
@@ -962,6 +1063,7 @@
 2937004	The displacement map is cut off when you shift it up
 2937196	Cyrillic regex problems
 2937893	"mover in turf" and "mover in turf.contents" are incorrectly false for overhanging movers
+2937895	Macro with \n command does not work
 2942610	Overriding mutable_appearance’s New() no longer works
 2942885	Setting a variable to type::some_var doesn't work
 2945052	Compiled numbers capped at int_max unless explicitly float
@@ -1013,6 +1115,7 @@
 2961021	Unable to use list procs with atom.filters list in 516
 2961367	mutable_appearance does not have vis flags
 2961383	Weird for loop issue; for..in l to h bailing out unexpectedly
+2961603	icon|null doesn't work right
 2961806	If your sound.atom is a turf, and your client.eye is on that turf, sound vanishes.
 2961814	1. Sound update sends no sound in certain conditions. 2. Sound comes from wrong direction.
 2961932	call() has implicit waitfor 0
@@ -1046,6 +1149,7 @@
 2969837	Callee example has runtime errors
 2970007	(x in vars) is broken
 2970135	Compiler fails to detect inconsistent indentation with mixed tabs and spaces
+2970598	Setting full screen sends MANY resize messages
 2970629	"string"[6] throws bad runtime
 2971021	referencing (new) type paths from list result in failure at runtime
 2971225	BYOND 516 broke line of sight, allowing wallhacks
@@ -1054,8 +1158,10 @@
 2973464	vector.z does not seem to behave similarly to vector.x and vector.y
 2973720	Runtimes do not get logged in dream daemon
 2973738	Animating outline filter's color fails if its source has a pixel offset
+2973765	Right click menu verb targeting broken by apostrophe
 2973824	image.pixloc access causes runtime error
 2973880	Nested vis_contents turfs in client.screen
+2974032	Popup menus no longer show all objects on turf, instead only those under mouse
 2975131	Invisible render_targets are becoming visible during animate()
 2975784	Maptext induces strange results on atoms with color matrices
 2975877	Linux DreamDaemon Crash Bug
@@ -1098,6 +1204,7 @@
 2983529	Bag of sounds
 2983534	DreamSeeker process won't die
 2983668	`\proper` and `\improper` should be stripped after string interpolation
+2983791	Despite src being the same as usr in a mob verb, using src in the arguments can break things
 2983792	Cannot invoke right click verbs on atoms with image overrides when specifying "in world"
 2983992	map issue
 2984072	Wave filter renders incorrectly
