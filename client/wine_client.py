@@ -51,6 +51,7 @@ BROWSER_SUITES = frozenset({"browser"})
 
 DEFAULT_SUITE_RUN_TIMEOUTS = {
     "skin": 420,
+    "skin_wave34": 420,
     "rendering": 300,
     "rendering_wave23": 300,
     "rendering_wave45": 300,

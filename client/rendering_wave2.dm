@@ -1076,11 +1076,11 @@
     var/icon/I1 = nt_w2_capture(C, "2920281_before", "old animated obj at (2,3)")
     CHECK_EQ(nt_w2_count_pixels(I1, 33, 65, 32, 32, "bright") > 500, 1)
 
-    // Single icon holding green base "" and blue flick state "bflick" (5 frames x 5ds = 2.5s) so no separate flick download can race I2
+    // Single icon holding green base "" and blue flick state "bflick" (6 frames x 10ds = 6.0s) so slow llvmpipe capture cannot outrun the flick
     var/icon/blue_ico = nt_icon_solid("#0000ff")
     var/icon/new_ico = nt_icon_solid("#00ff00")
-    for(var/f = 1 to 5)
-        new_ico.Insert(blue_ico, "bflick", SOUTH, f, 0, 5)
+    for(var/f = 1 to 6)
+        new_ico.Insert(blue_ico, "bflick", SOUTH, f, 0, 10)
 
     // Delete old_o and immediately create a green replacement at (12,11,1) -> (4,3) [97,65] and flick blue
     del(old_o)
@@ -1099,12 +1099,12 @@
     CHECK_EQ(saw_blue_flick, 1)
 
     // Bounded wait for flick() to finish and restore the green base icon while old loc stays black
-    var/restore_deadline = world.time + 60
+    var/restore_deadline = world.time + 120
     var/restored_green = 0
     var/old_clear_after = 0
     var/icon/I3 = null
     while(world.time <= restore_deadline)
-        sleep(world.tick_lag * 2)
+        sleep(world.tick_lag * 5)
         I3 = nt_w2_capture(C, "2920281_restore", "flick ended, green base restored")
         old_clear_after = nt_region_solid(I3, 33, 65, 32, 32, "#000000", null)
         if(nt_region_solid(I3, 97, 65, 32, 32, "#00ff00", null))

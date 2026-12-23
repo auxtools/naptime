@@ -130,13 +130,13 @@ var/nt_w4_stat_mode = 0
 	if("w4_sp_win" in open_wins && winexists(C, "w4_sp_win.w4_sp_ch"))
 		winset(C, "w4_sp_win.w4_sp_ch", "left=;right=")
 	for(var/win_id in list(
-		"w4_sp_win", "w4_out_win", "w4_title_win", "w4_css_win",
-		"w4_scr_win", "w4_scr_pane", "w4_tr_win", "w4_plain_win",
+		"w4_scr_pane", "w4_sp_win", "w4_out_win", "w4_title_win", "w4_css_win",
+		"w4_scr_win", "w4_tr_win", "w4_plain_win",
 		"w4_big_win", "w4_lbl_win", "w4_sec_win", "w4_pop_win",
 		"w4_grid_win", "w4_bar_win", "w4_prof_win"
 	))
 		if(win_id in open_wins)
-			winset(C, win_id, "parent=none")
+			winset(C, win_id, "is-visible=false;parent=none")
 
 /proc/test_w4_child_splitter_color()
 	var/client/C = nt_client

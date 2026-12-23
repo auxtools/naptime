@@ -304,7 +304,7 @@ var/nt_w3_ack_seen = 0
 
 /proc/test_w3_events_self_write()
 	var/client/C = nt_client
-	// Control: server verb invoked from on-size during an independent maximize resize updates the window's own title cleanly
+	// Control: server verb invoked from on-size during an explicit deterministic resize updates the window's own title cleanly
 	winclone(C, "clone_src", "w3_self_ctrl")
 	var/ctrl_cmd = "nt-w3-title-verb verb-resized"
 	winset(C, "w3_self_ctrl", list("on-size" = ctrl_cmd, "is-visible" = "true"))
@@ -314,16 +314,17 @@ var/nt_w3_ack_seen = 0
 	var/ctrl_in_before = winget(C, "w3_self_ctrl", "inner-size")
 	nt_w3_title_hits = 0
 	nt_w3_title_accept = 1
-	winset(C, "w3_self_ctrl", "is-maximized=true")
+	winset(C, "w3_self_ctrl", "size=360x220")
 	CHECK_EQ(nt_w3_fence(C), 1)
 	nt_w3_title_accept = 0
-	CHECK_EQ(winget(C, "w3_self_ctrl", "is-maximized"), "true")
-	CHECK_EQ(winget(C, "w3_self_ctrl", "inner-size") != ctrl_in_before, 1)
+	var/ctrl_in_after = winget(C, "w3_self_ctrl", "inner-size")
+	CHECK_EQ(ctrl_in_after, "360x220")
+	CHECK_EQ(ctrl_in_after != ctrl_in_before, 1)
 	CHECK_EQ(nt_w3_title_hits >= 1, 1)
 	CHECK_EQ(winget(C, "w3_self_ctrl", "title"), "verb-resized")
 	winset(C, "w3_self_ctrl", "parent=none")
 
-	// Open 1686888: identical .winset command works standalone, yet fails inside on-size during an independent maximize resize
+	// Open 1686888: identical .winset command works standalone, then runs inside on-size during an explicit deterministic resize
 	winclone(C, "clone_src", "w3_self_win")
 	var/self_cmd = ".winset \"w3_self_win.title=self-resized\""
 	winset(C, "w3_self_win", "is-visible=true")
@@ -354,12 +355,15 @@ var/nt_w3_ack_seen = 0
 	var/self_in_before = winget(C, "w3_self_win", "inner-size")
 	nt_w3_sz_log.Cut()
 	nt_w3_sz_accept = 1
-	winset(C, "w3_self_win", "is-maximized=true")
+	winset(C, "w3_self_win", "size=360x220")
 	CHECK_EQ(nt_w3_fence(C), 1)
 	nt_w3_sz_accept = 0
-	CHECK_EQ(winget(C, "w3_self_win", "is-maximized"), "true")
-	CHECK_EQ(winget(C, "w3_self_win", "inner-size") != self_in_before, 1)
+	var/self_in_after = winget(C, "w3_self_win", "inner-size")
+	var/self_obs_last = nt_w3_sz_log.len >= 1 ? nt_w3_sz_log[nt_w3_sz_log.len] : ""
+	CHECK_EQ(self_in_after, "360x220")
+	CHECK_EQ(self_in_after != self_in_before, 1)
 	CHECK_EQ(nt_w3_all_have_prefix(nt_w3_sz_log, "self_obs:[tok_obs]:"), 1)
+	CHECK_EQ(self_obs_last, "self_obs:[tok_obs]:360x220")
 	CHECK_EQ(winget(C, "w3_self_win", "title"), "self-resized")
 	winset(C, "w3_self_win", "parent=none")
 

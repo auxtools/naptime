@@ -4786,6 +4786,8 @@ class ClientWorkflowAndCliTests(unittest.TestCase):
         overrides, _ = wc.resolve_wine_dll_overrides("input_wave23", None)
         self.assertIn("d3dcompiler_43=n,b", overrides)
         self.assertEqual(wc.effective_run_timeout(wc.parse_args(["--suite", "input_wave23"])), 300)
+        self.assertEqual(wc.DEFAULT_SUITE_RUN_TIMEOUTS.get("skin_wave34"), 420)
+        self.assertEqual(wc.effective_run_timeout(wc.parse_args(["--suite", "skin_wave34"])), 420)
 
         # 2. skin_wave34 and input_wave23 are required in both ci/matrix.py and ci/audit.py; browser stays optional.
         self.assertEqual(audit.REQUIRED_CLIENT_SUITES, matrix.REQUIRED_CLIENT_SUITES)
