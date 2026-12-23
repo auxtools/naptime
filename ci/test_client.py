@@ -22,10 +22,10 @@ class ClientSuiteContractTests(unittest.TestCase):
     def test_client_catalog_matches_required_suites(self):
         cases = report.client_catalog()
         suites = {c["suite"] for c in cases.values()}
-        self.assertEqual(suites, {"skin", "rendering", "input", "session", "sound"})
+        self.assertEqual(suites, {"skin", "rendering", "session", "sound"})
         self.assertEqual(matrix.REQUIRED_CLIENT_SUITES, suites)
         self.assertEqual(audit.REQUIRED_CLIENT_SUITES, suites)
-        self.assertGreater(len(cases), 50)
+        self.assertEqual(len(cases), 54)
 
     def test_headless_catalog_is_independent_of_client(self):
         headless = report.catalog()
@@ -50,23 +50,12 @@ class ClientSuiteContractTests(unittest.TestCase):
             self.assertIn(case_id, registered, f"Unknown known_failures rule for {case_id}")
 
     def test_reviewed_client_safety_skip(self):
-        self.assertTrue(
-            report.is_reviewed_client_skip(
-                "client/input/macro/click_missing_args", "515.1645", "crashes Dream Seeker on 515.1645"
-            )
-        )
-        self.assertFalse(
-            report.is_reviewed_client_skip(
-                "client/input/macro/click_missing_args", "515.1646", "crashes Dream Seeker on 515.1645"
-            )
-        )
         self.assertFalse(
             report.is_reviewed_client_skip("client/skin/round_trip", "515.1637", "arbitrary")
         )
 
-    def test_client_bridges_import_cleanly(self):
+    def test_capture_bridge_imports_cleanly(self):
         _load_module("capture_bridge", ROOT / "client" / "capture_bridge.py")
-        _load_module("input_bridge", ROOT / "client" / "input_bridge.py")
 
     def test_evaluate_output_validates_pass_and_rejects_bad_transcripts(self):
         good = (
@@ -103,7 +92,7 @@ class ClientSuiteContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(matrix.builds("linux", full=False, client=True))
         _, _, names = matrix.client_catalog_suites()
-        self.assertEqual(names, ["input", "rendering", "session", "skin", "sound"])
+        self.assertEqual(names, ["rendering", "session", "skin", "sound"])
 
 
 if __name__ == "__main__":

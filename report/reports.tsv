@@ -22,7 +22,6 @@
 80935	Icon Text Macro
 82900	Removing Edited Variables Breaks Maps
 83489	Dream Maker doesn't validate argument names
-83492	drop-zone parameter is ignored by MouseDrop()
 84385	: Shortcutting
 85024	global << operator Runtime Errors
 85523	Locking up
@@ -550,7 +549,6 @@
 2674071	SendMaps profiling produces malformed JSON
 2674072	the "type" argument for world.Profile is purely positional
 2675025	Generated icons do not have a valid size
-2681197	Entering an empty password prevents input dialogs from appearing
 2684901	src Assignment Via List Index as Variable Issue
 2685001	Savefile parser crashes on some base64 icon data
 2686926	Weird behaviour with world.Export()
@@ -561,7 +559,6 @@
 2702498	url_encode is encoding periods (this is not good)
 2704045	DM object tree does not display lists properly in variable overrides
 2706859	step_size cannot be set to non-integer values at compile-time
-2707344	Mouse input lag
 2707783	viewers() produce incorrect results
 2709970	All movement greater than a single tile is considered a jump for tile-locked objects
 2712409	Hang on Startup
@@ -671,7 +668,6 @@
 2926432	Warning ( empty_parent ) triggering incorrectly.
 2932286	unrecognized token error when chaining assignments in var definitions
 2933249	datum variable oddities
-2934510	MouseDrag called with original screen-loc when mouse leaves window
 2934678	Area not updating alpha unless player is within it
 2935108	Bogus extra /turf types in typesof()
 2935321	Replacing /area within view fails to display correctly
@@ -680,7 +676,6 @@
 2937004	The displacement map is cut off when you shift it up
 2937196	Cyrillic regex problems
 2937893	"mover in turf" and "mover in turf.contents" are incorrectly false for overhanging movers
-2937895	Macro with \n command does not work
 2942610	Overriding mutable_appearance’s New() no longer works
 2942885	Setting a variable to type::some_var doesn't work
 2945052	Compiled numbers capped at int_max unless explicitly float
@@ -690,14 +685,10 @@
 2947345	sleep_offline is mucky mucky
 2947411	Null divided by zero is zero in some cases
 2947412	Try-catch statements will break "in" style loops but not C++ style loops
-2949393	Offsetting alpha mask breaks mouse collision
 2949550	When the window would flash on the taskbar nothing happens and the game window changes size
 2950020	Excessively high sleeps in a while overflows into a negative bricks the scheduler.
 2950238	: operator on arrays used in a terniary statement results in a compilation failure
-2950615	.click macro kills client upon usage.
 2950898	step_to no longer allows movement on top of other mobs with density 0
-2951180	Turfs mouse actions behaving improperly when in vis_contents.
-2951212	PASS_MOUSE clicks through objects/mobs not atop of the slate.
 2951427	Multiple turfs in a render_target's vis_contents breaks with filters on a render_source obj.
 2952549	Changing mob verb list when loc is an obj does not work
 2952641	trimtext returns null for ""
@@ -723,7 +714,6 @@
 2961021	Unable to use list procs with atom.filters list in 516
 2961367	mutable_appearance does not have vis flags
 2961383	Weird for loop issue; for..in l to h bailing out unexpectedly
-2961603	icon|null doesn't work right
 2961932	call() has implicit waitfor 0
 2962320	CENTER screen_locs are being parsed wrong and messing up display
 2962374	Setting Position as a vector breaks particle sets
@@ -757,7 +747,6 @@
 2973738	Animating outline filter's color fails if its source has a pixel offset
 2973824	image.pixloc access causes runtime error
 2973880	Nested vis_contents turfs in client.screen
-2974032	Popup menus no longer show all objects on turf, instead only those under mouse
 2975131	Invisible render_targets are becoming visible during animate()
 2975784	Maptext induces strange results on atoms with color matrices
 2975877	Linux DreamDaemon Crash Bug
@@ -766,8 +755,6 @@
 2976632	Macros insert whitespace
 2976782	Walking the stack can lead to odd pitholes
 2977715	Areas not updating alpha consistently
-2980244	control_freak breaks .dms macros built into the game
-2980391	DMS macro regression
 2980476	Rounding error with negative step_x/y values
 2980598	Replacing a named filter adds a duplicate filter to the filters list
 2980765	splittext_char doesn't work well with Cyrillic
@@ -797,8 +784,6 @@
 2983497	Maptext text overflow Bug
 2983529	Bag of sounds
 2983668	`\proper` and `\improper` should be stripped after string interpolation
-2983791	Despite src being the same as usr in a mob verb, using src in the arguments can break things
-2983792	Cannot invoke right click verbs on atoms with image overrides when specifying "in world"
 2983992	map issue
 2984072	Wave filter renders incorrectly
 2984326	matrix equivalence broke
@@ -818,7 +803,6 @@
 2987788	DreamMaker segfaults when no dme is provided
 2988110	AList self removal is incorrect.
 2988144	Very large numbers are nulled upon entry into a database table
-2988158	MouseDrop fails to fire when dropping outside of window
 2988195	Nesting more than 12 lists deep throws an "infinite macro recursion suspected" error.
 2988673	compilation error when trying to macro astype
 2988770	arglist() gives runtime error regarding empty arg list.

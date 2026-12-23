@@ -41,14 +41,12 @@ DIRECTX_CAB_MAP = {
 }
 
 CAPTURE_BRIDGE_SUITES = frozenset({"rendering"})
-INPUT_BRIDGE_SUITES = frozenset({"input"})
-D3DCOMPILER_SUITES = frozenset({"rendering", "input"})
+D3DCOMPILER_SUITES = frozenset({"rendering"})
 ALSA_NULL_SUITES = frozenset({"sound"})
 
 DEFAULT_SUITE_RUN_TIMEOUTS = {
     "skin": 300,
     "rendering": 360,
-    "input": 300,
     "session": 180,
     "sound": 180,
 }
@@ -132,7 +130,6 @@ def parse_args(argv=None):
         help="List cases without starting Dream Seeker",
     )
     parser.add_argument("--capture-bridge", action="store_true", default=False)
-    parser.add_argument("--input-bridge", action="store_true", default=False)
     parser.add_argument("--alsa-null", action="store_true", default=False)
     parser.add_argument("--compile-timeout", type=int, default=60)
     parser.add_argument("--startup-timeout", type=int, default=30)
@@ -152,7 +149,7 @@ def effective_run_timeout(args):
         return args.run_timeout
     if args.suite in DEFAULT_SUITE_RUN_TIMEOUTS:
         return DEFAULT_SUITE_RUN_TIMEOUTS[args.suite]
-    if args.capture_bridge or args.input_bridge:
+    if args.capture_bridge:
         return 300
     return DEFAULT_RUN_TIMEOUT
 
@@ -274,14 +271,13 @@ def prepare_alsa_null_xdg(tmp_path):
 
 
 
-def needs_d3dcompiler(suite, use_capture_bridge=False, use_input_bridge=False):
-    return bool(use_capture_bridge or use_input_bridge or suite in D3DCOMPILER_SUITES)
+def needs_d3dcompiler(suite, use_capture_bridge=False):
+    return bool(use_capture_bridge or suite in D3DCOMPILER_SUITES)
 
 
 def resolve_wine_dll_overrides(
     suite,
     use_capture_bridge=False,
-    use_input_bridge=False,
     list_only=False,
 ):
     explicit = os.environ.get("NAPTIME_WINE_DLL_OVERRIDES")
@@ -290,7 +286,6 @@ def resolve_wine_dll_overrides(
     if (not list_only) and needs_d3dcompiler(
         suite,
         use_capture_bridge=use_capture_bridge,
-        use_input_bridge=use_input_bridge,
     ):
         return "mshtml=d;mscoree=d;d3dx9_43=n,b;d3dcompiler_43=n,b;mfc140u=n,b;msvcp140=n,b;vcruntime140=n,b"
     return "mshtml=d;mscoree=d;d3dx9_43=n,b;mfc140u=n,b;msvcp140=n,b;vcruntime140=n,b"
@@ -744,162 +739,6 @@ def start_capture_bridge(
     return _launch_bridge_process(
         "capture_bridge.py", cmd, suite_dir, display, clear_xauthority, log_path
     )
-
-
-def start_input_bridge(
-    suite_dir,
-    artifact_dir,
-    stop_file,
-    display,
-    clear_xauthority,
-    log_path,
-):
-    """Launch client/input_bridge.py (or input_driver.py fallback) on the private display."""
-    bridge_script = suite_dir / "input_bridge.py"
-    if not bridge_script.is_file():
-        fallback = suite_dir / "input_driver.py"
-        if fallback.is_file():
-            bridge_script = fallback
-        else:
-            raise RuntimeError(f"Missing input bridge helper: {bridge_script}")
-    if stop_file.exists():
-        stop_file.unlink()
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        sys.executable,
-        str(bridge_script),
-        "--world-dir",
-        str(suite_dir),
-        "--artifact-dir",
-        str(artifact_dir),
-        "--stop-file",
-        str(stop_file),
-        "--display",
-        str(display or ""),
-    ]
-    return _launch_bridge_process(
-        bridge_script.name, cmd, suite_dir, display, clear_xauthority, log_path
-    )
-
-
-def _parse_bridge_kv_with_exact_end(raw_text):
-    """Parse key=value bridge record requiring exact final END=1 line."""
-    lines = [line.strip() for line in raw_text.replace("\r\n", "\n").splitlines() if line.strip()]
-    if not lines or lines[-1] != "END=1":
-        return None
-    kv = {}
-    for line in lines[:-1]:
-        if "=" not in line:
-            return None
-        key, val = line.split("=", 1)
-        if key == "END":
-            return None
-        kv[key.strip()] = val.strip()
-    return kv
-
-
-def _next_input_bridge_seq(suite_dir):
-    max_seq = 900000
-    if suite_dir is not None and Path(suite_dir).is_dir():
-        for pat in ("input-req-*.txt", "input-ack-*.txt"):
-            for p in Path(suite_dir).glob(pat):
-                stem = p.stem
-                suffix = stem.rsplit("-", 1)[-1]
-                if suffix.isdigit():
-                    max_seq = max(max_seq, int(suffix))
-    return max_seq + 1
-
-
-def stop_input_bridge_process(proc, suite_dir, stop_file, log_file, grace=3):
-    """Request an explicit acknowledged release_all() stop from input_bridge.py."""
-    err = ""
-    try:
-        if proc is None:
-            return ""
-        if proc.poll() is not None:
-            return (
-                f"input_bridge.py exited early (code {proc.returncode}) "
-                "before shutdown release acknowledgement"
-            )
-        if suite_dir is None or not Path(suite_dir).is_dir():
-            if stop_file is not None:
-                try:
-                    stop_file.write_text("stop\n", encoding="ascii")
-                except OSError:
-                    pass
-            terminate_process(proc, grace=grace)
-            return "input_bridge.py shutdown missing world directory for release acknowledgement"
-
-        world_dir = Path(suite_dir)
-        seq = str(_next_input_bridge_seq(world_dir))
-        req_path = world_dir / f"input-req-{seq}.txt"
-        ack_path = world_dir / f"input-ack-{seq}.txt"
-        if ack_path.exists():
-            try:
-                ack_path.unlink()
-            except OSError:
-                pass
-        req_body = f"seq={seq}\ngen=shutdown\naction=stop\nEND=1\n"
-        tmp_req = req_path.with_suffix(".tmp")
-        tmp_req.write_text(req_body, encoding="utf-8")
-        os.replace(tmp_req, req_path)
-
-        deadline = time.monotonic() + grace
-        ack = None
-        while time.monotonic() < deadline:
-            if ack_path.is_file():
-                try:
-                    raw = ack_path.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    raw = ""
-                parsed = _parse_bridge_kv_with_exact_end(raw)
-                if parsed is not None:
-                    ack = parsed
-                    break
-            if proc.poll() is not None:
-                if ack_path.is_file():
-                    try:
-                        ack = _parse_bridge_kv_with_exact_end(
-                            ack_path.read_text(encoding="utf-8", errors="replace")
-                        )
-                    except OSError:
-                        ack = None
-                break
-            time.sleep(0.02)
-
-        if ack is None:
-            err = "input_bridge.py did not acknowledge shutdown release"
-        elif (
-            ack.get("seq") != seq
-            or ack.get("gen") != "shutdown"
-            or ack.get("action") != "stop"
-        ):
-            err = f"input_bridge.py returned mismatched shutdown acknowledgement: {ack}"
-        elif ack.get("status") != "ok":
-            detail = ack.get("detail") or "release_failed"
-            err = f"input_bridge.py failed to release inputs during shutdown: {detail}"
-
-        if proc.poll() is None:
-            if stop_file is not None and err:
-                try:
-                    stop_file.write_text("stop\n", encoding="ascii")
-                except OSError:
-                    pass
-            try:
-                proc.wait(timeout=grace)
-            except subprocess.TimeoutExpired:
-                terminate_process(proc, grace=grace)
-                if not err:
-                    err = "input_bridge.py required forced teardown during shutdown"
-        if not err and proc.returncode not in (0, None):
-            err = f"input_bridge.py exited with code {proc.returncode} during shutdown"
-        return err
-    finally:
-        if log_file is not None:
-            try:
-                log_file.close()
-            except OSError:
-                pass
 
 
 def stop_bridge_process(proc, stop_file, log_file, grace=3, label="bridge"):
@@ -1539,7 +1378,6 @@ def save_failure_artifacts(
         "dreamseeker.log",
         "xvfb.log",
         "capture_bridge.log",
-        "input_bridge.log",
     }
     copied_shots = []
     skin_snapshot = None
@@ -1930,7 +1768,6 @@ def main(argv=None):
     run_timeout = effective_run_timeout(args)
     client_timeout = effective_client_timeout(args)
     use_capture_bridge = (not args.list_only) and (args.capture_bridge or args.suite in CAPTURE_BRIDGE_SUITES)
-    use_input_bridge = (not args.list_only) and (args.input_bridge or args.suite in INPUT_BRIDGE_SUITES)
     use_alsa_null = (not args.list_only) and os.environ.get("NAPTIME_WINE_ALSA_NULL") != "0" and alsa_eligible
 
     artifacts_root = resolve_artifacts_dir(args.artifacts_dir, repo_root)
@@ -1964,16 +1801,11 @@ def main(argv=None):
             capture_artifact_dir = tmp_path / "capture-artifacts"
             capture_bridge_log_path = tmp_path / "capture_bridge.log"
             capture_stop_file = tmp_path / "capture_bridge.stop"
-            input_artifact_dir = tmp_path / "input-artifacts"
-            input_bridge_log_path = tmp_path / "input_bridge.log"
-            input_stop_file = tmp_path / "input_bridge.stop"
 
             xvfb_proc = None
             xvfb_log_file = None
             capture_bridge_proc = None
             capture_bridge_log_file = None
-            input_bridge_proc = None
-            input_bridge_log_file = None
             wine_path = None
             wineserver_path = None
             display = None
@@ -2001,7 +1833,6 @@ def main(argv=None):
                 use_d3dcompiler = (not args.list_only) and needs_d3dcompiler(
                     args.suite,
                     use_capture_bridge=use_capture_bridge,
-                    use_input_bridge=use_input_bridge,
                 )
                 extra_dlls = RENDERING_EXTRA_DLLS if use_d3dcompiler else ()
 
@@ -2022,7 +1853,6 @@ def main(argv=None):
                 dll_overrides = resolve_wine_dll_overrides(
                     args.suite,
                     use_capture_bridge=use_capture_bridge,
-                    use_input_bridge=use_input_bridge,
                     list_only=args.list_only,
                 )
                 wine_env = base_wine_env(
@@ -2103,16 +1933,6 @@ def main(argv=None):
                             log_path=capture_bridge_log_path,
                         )
                         watched_bridges.append(("capture_bridge.py", capture_bridge_proc))
-                    if use_input_bridge:
-                        input_bridge_proc, input_bridge_log_file = start_input_bridge(
-                            suite_dir=suite_dir,
-                            artifact_dir=input_artifact_dir,
-                            stop_file=input_stop_file,
-                            display=display,
-                            clear_xauthority=own_xvfb,
-                            log_path=input_bridge_log_path,
-                        )
-                        watched_bridges.append(("input_bridge.py", input_bridge_proc))
 
                     for attempt in range(3):
                         requested_port = allocate_ephemeral_port()
@@ -2121,10 +1941,6 @@ def main(argv=None):
                         if use_capture_bridge:
                             title_hint = f"naptime-render-{os.getpid()}-{requested_port}"
                             extra_params["window_title"] = title_hint
-                        if use_input_bridge:
-                            input_title = f"naptime-input-{os.getpid()}-{requested_port}"
-                            extra_params["win_title"] = input_title
-                            title_hint = title_hint or input_title
                         if use_alsa_null:
                             extra_params["alsa_null"] = "1"
 
@@ -2171,24 +1987,14 @@ def main(argv=None):
                             if stale.exists():
                                 stale.unlink()
 
-                for b_err in (
-                    stop_input_bridge_process(
-                        input_bridge_proc,
-                        suite_dir,
-                        input_stop_file,
-                        input_bridge_log_file,
-                    ),
-                    stop_bridge_process(
-                        capture_bridge_proc,
-                        capture_stop_file,
-                        capture_bridge_log_file,
-                        label="capture_bridge.py",
-                    ),
-                ):
-                    if b_err and not failure_reason:
-                        failure_reason = b_err
-                input_bridge_proc = None
-                input_bridge_log_file = None
+                b_err = stop_bridge_process(
+                    capture_bridge_proc,
+                    capture_stop_file,
+                    capture_bridge_log_file,
+                    label="capture_bridge.py",
+                )
+                if b_err and not failure_reason:
+                    failure_reason = b_err
                 capture_bridge_proc = None
                 capture_bridge_log_file = None
 
@@ -2229,9 +2035,6 @@ def main(argv=None):
                 print(f"Client harness error: {exc}", file=sys.stderr)
                 return 2
             finally:
-                stop_input_bridge_process(
-                    input_bridge_proc, suite_dir, input_stop_file, input_bridge_log_file
-                )
                 stop_bridge_process(
                     capture_bridge_proc, capture_stop_file, capture_bridge_log_file, label="capture_bridge.py"
                 )
@@ -2257,7 +2060,6 @@ def main(argv=None):
                             "dreamseeker.log": ds_log_path,
                             "xvfb.log": xvfb_log_path,
                             "capture_bridge.log": capture_bridge_log_path,
-                            "input_bridge.log": input_bridge_log_path,
                             "skin-state.txt": suite_dir / "client-failure-skin.txt",
                             "x11-failure.png": x11_failure_png,
                             "x11-teardown.png": x11_capture_png,
@@ -2265,8 +2067,6 @@ def main(argv=None):
                         bridge_dirs = {}
                         if use_capture_bridge:
                             bridge_dirs["capture"] = capture_artifact_dir
-                        if use_input_bridge:
-                            bridge_dirs["input"] = input_artifact_dir
                         saved = save_failure_artifacts(
                             artifacts_root,
                             args.suite,

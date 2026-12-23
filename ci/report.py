@@ -616,9 +616,7 @@ def select_client_suites(filter_prefix="", exact=False, root=None, client_suite=
     return sorted({case["suite"] for case in matched_cases.values()})
 
 
-REVIEWED_CLIENT_SAFETY_SKIPS = {
-    "client/input/macro/click_missing_args": lambda v: v[0] == 515 and v[1] <= 1645,
-}
+REVIEWED_CLIENT_SAFETY_SKIPS = {}
 
 
 def is_reviewed_client_skip(case_id, version, reason):

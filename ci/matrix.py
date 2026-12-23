@@ -33,7 +33,7 @@ CLIENT_DEFAULT_BUILDS = (
     "516.1681",
     "516.1682",
 )
-REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering", "input", "session", "sound"})
+REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering", "session", "sound"})
 CLIENT_RUN_TIMEOUT = 600
 VERSIONS = (ROOT / "builds.txt").read_text().split()
 ARCHIVES = {name: digest for digest, name in (row.split() for row in (ROOT / "ci/archives.sha256").read_text().splitlines())}

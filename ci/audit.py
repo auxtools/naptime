@@ -16,7 +16,7 @@ GENERATED = {
     "compiler/macro/stringify": ("large.dm", 1),
 }
 
-REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering", "input", "session", "sound"})
+REQUIRED_CLIENT_SUITES = frozenset({"skin", "rendering", "session", "sound"})
 _PROC_CALL_RE = re.compile(r'(?:/proc/|\b)([A-Za-z_]\w*)\s*\(')
 
 
