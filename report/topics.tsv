@@ -74,6 +74,7 @@ appearance/filters/parallel_same_filter	/atom/var/filters /proc/animate /proc/fi
 appearance/filters/parameters	/proc/filter /{notes}/filters /{notes}/filters/alpha /{notes}/filters/bloom /{notes}/filters/color /{notes}/filters/drop_shadow /{notes}/filters/motion_blur /{notes}/filters/rays /{notes}/filters/ripple /{notes}/filters/wave
 appearance/filters/remove_animated_replace	/atom/var/filters /proc/animate /proc/filter /{notes}/filters/blur /{notes}/filters/outline
 appearance/filters/replace	/atom/var/filters /proc/filter
+appearance/filters/replace_adjacent	/atom/var/filters /proc/filter
 appearance/filters/replace_type	/atom/var/filters /proc/filter
 appearance/filters/transform	/proc/filter /{notes}/filters/layer
 appearance/icon/offsets	/atom/var/icon_w /atom/var/icon_z
@@ -88,6 +89,7 @@ appearance/initial/render_fields	/atom/var/render_source /atom/var/render_target
 appearance/invisibility	/atom/var/invisibility /mutable_appearance
 appearance/maptext/overlay_independent	/atom/var/maptext /atom/var/overlays /atom/var/underlays /mutable_appearance
 appearance/mutable/dir_apply	/atom/var/appearance /atom/var/dir /mutable_appearance
+appearance/mutable/id_array_cleanup	/atom/var/filters /atom/var/overlays /atom/var/underlays /atom/var/verbs /mutable_appearance
 appearance/mutable/invisibility_copy	/atom/var/appearance /atom/var/invisibility /mutable_appearance
 appearance/mutable/null_icon	/atom/var/appearance /atom/var/icon /mutable_appearance
 appearance/mutable/overlay_remove	/atom/var/overlays /mutable_appearance
@@ -204,6 +206,7 @@ compiler/constfold/prob_endpoints	/proc/prob /var/const
 compiler/constfold/remainder_power	/operator/% /operator/** /var/const
 compiler/constfold/rgb_channels	/proc/arguments/named /proc/rgb /var/const
 compiler/constfold/rgb_hsv	/DM/null /proc/arguments/named /proc/rgb /var/const
+compiler/constfold/rgb_non_numeric_alpha	/proc/arguments/named /proc/rgb /var/const
 compiler/constfold/roots_logs	/proc/log /proc/sqrt /var/const
 compiler/constfold/round_range	/DM/null /proc/abs /proc/clamp /proc/max /proc/min /proc/round /var/const
 compiler/constfold/text_bounds	/proc/ascii2text /proc/ckey /proc/copytext /proc/findtext /proc/length /proc/lowertext /proc/text2ascii /proc/uppertext /var/const

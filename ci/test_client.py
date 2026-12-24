@@ -29,7 +29,7 @@ class ClientSuiteContractTests(unittest.TestCase):
 
     def test_headless_catalog_is_independent_of_client(self):
         headless = report.catalog()
-        self.assertEqual(len(headless), 1516)
+        self.assertEqual(len(headless), 1519)
         self.assertFalse(any(k.startswith("client/") for k in headless))
 
     def test_select_client_cases_prefix_and_exact(self):

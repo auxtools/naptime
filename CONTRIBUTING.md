@@ -56,7 +56,7 @@ Run an isolated suite with `./run.sh --suite NAME` or `./run.ps1 -Suite NAME`. A
 | `http` | HTTP and HTTPS on 127.0.0.1 |
 | `incremental` | Renamed resources across builds |
 | `insert` | List recovery after an allocation failure |
-| `limits`, `macros`, `resources`, `strings`, `var_ids`, `late_member_vars` | Large inputs and internal ID limits |
+| `limits`, `macros`, `resources`, `strings`, `var_ids`, `late_member_vars`, `appearance_ids` | Large inputs and internal ID limits |
 | `logging` | World output and runtime errors |
 | `peer` | Startup, requests, and file transfers between two worlds on 127.0.0.1 |
 | `pixel_mode`, `tile_mode`, `tiled_icons` | Movement modes and tiled icon operations |

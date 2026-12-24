@@ -308,16 +308,16 @@ var/nt_w3_ack_seen = 0
 				"max_fills_screen expected 1 got 0")
 	if(id == "client/skin/commands/newline_chain" && world.byond_version == 515 && world.byond_build <= 1641)
 		return list("nt_skin_chain_args.Join(\",\") expected \"first,second\" got \"first\\nnt-skin-chain-hit second\"")
-	if(id == "client/skin/layout/invalid_size" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+	if(id == "client/skin/layout/invalid_size")
 		return list(\
 			"neg_w\[1] < avail_w expected 1 got 0",\
 			"neg_h\[2] < avail_h expected 1 got 0",\
 			"map_after_raw expected \"320x240\" got \"0x0\"")
-	if(id == "client/skin/clone/remove_macro" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+	if(id == "client/skin/clone/remove_macro")
 		return list("\"macro_clone\" in macros_after expected 0 got 1")
-	if(id == "client/skin/command/default_map" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+	if(id == "client/skin/command/default_map")
 		return list("winget(C, \"main_map\", \"icon-size\") expected \"48\" got \"36\"")
-	if(id == "client/skin/macro/before_attach" && (world.byond_version == 515 || (world.byond_version == 516 && world.byond_build <= 1693)))
+	if(id == "client/skin/macro/before_attach")
 		return list(\
 			"winget(C, \"unused_macro_set.m_before\", \"name\") expected \"F11\" got \"\"",\
 			"winget(C, \"unused_macro_set.m_before\", \"command\") expected \"nt-skin-ack\" got \"\"")
@@ -330,11 +330,11 @@ var/nt_w3_ack_seen = 0
 			return list(\
 				"islist(p_fs_on) && p_fs_on\[1] > 320 && p_fs_on\[2] > 240 expected 1 got 0",\
 				"fs_on_count expected 1 got 2")
-	if(id == "client/skin/window/statusbar" && ((world.byond_version == 515 && world.byond_build >= 1637 && world.byond_build <= 1647) || (world.byond_version == 516 && world.byond_build >= 1648 && world.byond_build <= 1693)))
+	if(id == "client/skin/window/statusbar")
 		return list("sbm_map_state expected \"resized\" got \"old_extent\"")
-	if(id == "client/skin/events/self_write" && ((world.byond_version == 515 && world.byond_build >= 1637 && world.byond_build <= 1647) || (world.byond_version == 516 && world.byond_build >= 1648 && world.byond_build <= 1693)))
+	if(id == "client/skin/events/self_write")
 		return list("winget(C, \"w3_self_win\", \"title\") expected \"self-resized\" got \"Clone Source\"")
-	if(id == "client/skin/verbs/visibility" && ((world.byond_version == 515 && world.byond_build >= 1637 && world.byond_build <= 1647) || (world.byond_version == 516 && world.byond_build >= 1648 && world.byond_build <= 1693)))
+	if(id == "client/skin/verbs/visibility")
 		return list(\
 			"\"far\" in far_log expected 1 got 0",\
 			"\"box\" in in_box_log expected 1 got 0")

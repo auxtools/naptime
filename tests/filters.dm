@@ -32,9 +32,11 @@
 #endif
 #if DM_BUILD >= 1648
     test("appearance/filters/replace", /proc/test_appearance_filters_replace, list(2992239, 2993729))
+    test("appearance/filters/replace_adjacent", /proc/test_appearance_filters_replace_adjacent, 2993965)
     test("appearance/filters/replace_type", /proc/test_appearance_filters_replace_type, 2980598)
 #else
     unsupported("appearance/filters/replace", "requires 516", list(2992239, 2993729))
+    unsupported("appearance/filters/replace_adjacent", "requires 516", 2993965)
     unsupported("appearance/filters/replace_type", "requires 516", 2980598)
 #endif
 #if DM_BUILD >= 1690
@@ -161,6 +163,55 @@
     CHECK_EQ(m.filters[1]:size, 2)
     CHECK_EQ(m.filters["b"]:size, 2)
     del m
+
+/proc/test_appearance_filters_replace_adjacent()
+    // Existing "B" immediately before target slot (assigned by index)
+    var/obj/o_idx = new
+    o_idx.filters += filter(type = "blur", size = 1, name = "B")
+    o_idx.filters += filter(type = "blur", size = 2, name = "A")
+    o_idx.filters[2] = filter(type = "outline", size = 5, name = "B")
+    CHECK_EQ(length(o_idx.filters), 1)
+    CHECK_EQ(o_idx.filters[1]:name, "B")
+    CHECK_EQ(o_idx.filters[1]:type, "outline")
+    CHECK_EQ(o_idx.filters[1]:size, 5)
+    del o_idx
+
+    // Existing "B" immediately before target slot (assigned by target name)
+    var/obj/o_name = new
+    o_name.filters += filter(type = "blur", size = 1, name = "B")
+    o_name.filters += filter(type = "blur", size = 2, name = "A")
+    o_name.filters["A"] = filter(type = "outline", size = 5, name = "B")
+    CHECK_EQ(length(o_name.filters), 1)
+    CHECK_EQ(o_name.filters[1]:name, "B")
+    CHECK_EQ(o_name.filters[1]:type, "outline")
+    CHECK_EQ(o_name.filters[1]:size, 5)
+    del o_name
+
+    // Non-adjacent before target slot (passing control)
+    var/obj/o_far = new
+    o_far.filters += filter(type = "blur", size = 1, name = "B")
+    o_far.filters += filter(type = "blur", size = 2, name = "X")
+    o_far.filters += filter(type = "blur", size = 3, name = "A")
+    o_far.filters[3] = filter(type = "outline", size = 5, name = "B")
+    CHECK_EQ(length(o_far.filters), 2)
+    CHECK_EQ(o_far.filters[1]:name, "X")
+    CHECK_EQ(o_far.filters[1]:type, "blur")
+    CHECK_EQ(o_far.filters[1]:size, 2)
+    CHECK_EQ(o_far.filters[2]:name, "B")
+    CHECK_EQ(o_far.filters[2]:type, "outline")
+    CHECK_EQ(o_far.filters[2]:size, 5)
+    del o_far
+
+    // Immediately after target slot (passing control)
+    var/obj/o_after = new
+    o_after.filters += filter(type = "blur", size = 1, name = "A")
+    o_after.filters += filter(type = "blur", size = 2, name = "B")
+    o_after.filters[1] = filter(type = "outline", size = 5, name = "B")
+    CHECK_EQ(length(o_after.filters), 1)
+    CHECK_EQ(o_after.filters[1]:name, "B")
+    CHECK_EQ(o_after.filters[1]:type, "outline")
+    CHECK_EQ(o_after.filters[1]:size, 5)
+    del o_after
 
 /proc/test_appearance_filters_replace_type()
     var/obj/o = new

@@ -1,0 +1,54 @@
+#include "../framework/runner.dm"
+
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1694)
+#define NT_AP_P(T, N) /datum/nt_ap_filler##T/proc/p##N() { return 1##T##N; }
+#define NT_AP_P10(T, N) NT_AP_P(T, 0##N) NT_AP_P(T, 1##N) NT_AP_P(T, 2##N) NT_AP_P(T, 3##N) NT_AP_P(T, 4##N) NT_AP_P(T, 5##N) NT_AP_P(T, 6##N) NT_AP_P(T, 7##N) NT_AP_P(T, 8##N) NT_AP_P(T, 9##N)
+#define NT_AP_P100(T, N) NT_AP_P10(T, 0##N) NT_AP_P10(T, 1##N) NT_AP_P10(T, 2##N) NT_AP_P10(T, 3##N) NT_AP_P10(T, 4##N) NT_AP_P10(T, 5##N) NT_AP_P10(T, 6##N) NT_AP_P10(T, 7##N) NT_AP_P10(T, 8##N) NT_AP_P10(T, 9##N)
+#define NT_AP_P1000(T, N) NT_AP_P100(T, 0##N) NT_AP_P100(T, 1##N) NT_AP_P100(T, 2##N) NT_AP_P100(T, 3##N) NT_AP_P100(T, 4##N) NT_AP_P100(T, 5##N) NT_AP_P100(T, 6##N) NT_AP_P100(T, 7##N) NT_AP_P100(T, 8##N) NT_AP_P100(T, 9##N)
+#define NT_AP_P10000(T) NT_AP_P1000(T, 0) NT_AP_P1000(T, 1) NT_AP_P1000(T, 2) NT_AP_P1000(T, 3) NT_AP_P1000(T, 4) NT_AP_P1000(T, 5) NT_AP_P1000(T, 6) NT_AP_P1000(T, 7) NT_AP_P1000(T, 8) NT_AP_P1000(T, 9)
+NT_AP_P10000(1)
+NT_AP_P10000(2)
+NT_AP_P10000(3)
+NT_AP_P10000(4)
+NT_AP_P10000(5)
+NT_AP_P10000(6)
+NT_AP_P10000(7)
+#endif
+
+/world
+    fps = 20
+
+/proc/known_failures(id)
+    return null
+
+/world/New()
+    nt_start()
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1694)
+    test("appearance/mutable/id_array_cleanup", /proc/check_mutable_appearance_id_arrays, 2993904)
+#else
+    skip("appearance/mutable/id_array_cleanup", "mutable_appearance list assignment can crash on exit before 516.1694", 2993904)
+#endif
+    finish()
+    del(world)
+
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD >= 1694)
+/proc/check_mutable_appearance_id_arrays()
+    var/mutable_appearance/last_look
+    for(var/i in 1 to 100)
+        var/mutable_appearance/look = new
+        look.overlays = list("child")
+        look.underlays = list("under")
+        look.filters = filter(type = "blur", size = 1)
+        look.verbs = list()
+        if(i == 100)
+            last_look = look
+        else
+            look.overlays = null
+            look.underlays = null
+            look.filters = null
+            look.verbs = null
+    CHECK_EQ(length(last_look.overlays), 1)
+    CHECK_EQ(length(last_look.underlays), 1)
+    CHECK_EQ(length(last_look.filters), 1)
+    CHECK_EQ(length(last_look.verbs), 0)
+#endif

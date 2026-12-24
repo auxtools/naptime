@@ -10,6 +10,7 @@
     test("compiler/constfold/prob_endpoints", /proc/cf_prob_endpoints)
     test("compiler/constfold/rgb_channels", /proc/cf_rgb_channels)
     test("compiler/constfold/rgb_hsv", /proc/cf_rgb_hsv)
+    test("compiler/constfold/rgb_non_numeric_alpha", /proc/cf_rgb_non_numeric_alpha, 2993964)
     test("compiler/constfold/number_text", /proc/cf_number_text)
     test("compiler/constfold/text_bounds", /proc/cf_text_bounds)
     test("compiler/constfold/types_paths_strings", /proc/cf_types_paths_strings)
@@ -972,6 +973,54 @@
     CHECK_EQ(rt_named_a0, "#00ffff00")
     CHECK_EQ(rt_named_mag_a0, "#ff00ff00")
     CHECK_EQ(rt_named_blue_a128, "#0000ff80")
+
+/proc/cf_rgb_non_numeric_alpha()
+    var/const/c_str = "64"
+    var/const/c_empty = ""
+    var/const/c_path = /obj
+    var/const/c_zero = 0
+
+    var/lit_str = rgb(255, 0, 128, "64")
+    var/con_str = rgb(255, 0, 128, c_str)
+    var/rt_str = cf_rgb4(255, 0, 128, "64")
+    CHECK_EQ(lit_str, "#ff0080")
+    CHECK_EQ(con_str, "#ff0080")
+    CHECK_EQ(rt_str, "#ff0080")
+
+    var/lit_named_str = rgb(255, 0, 128, alpha = "64")
+    var/con_named_str = rgb(255, 0, 128, alpha = c_str)
+    var/rt_named_str = cf_rgb_named4("64", 128, 255, 0)
+    CHECK_EQ(lit_named_str, "#ff0080")
+    CHECK_EQ(con_named_str, "#ff0080")
+    CHECK_EQ(rt_named_str, "#ff0080")
+
+    var/lit_empty = rgb(255, 0, 128, "")
+    var/con_empty = rgb(255, 0, 128, c_empty)
+    var/rt_empty = cf_rgb4(255, 0, 128, "")
+    CHECK_EQ(lit_empty, "#ff0080")
+    CHECK_EQ(con_empty, "#ff0080")
+    CHECK_EQ(rt_empty, "#ff0080")
+
+    var/lit_path = rgb(255, 0, 128, /obj)
+    var/con_path = rgb(255, 0, 128, c_path)
+    var/rt_path = cf_rgb4(255, 0, 128, /obj)
+    CHECK_EQ(lit_path, "#ff0080")
+    CHECK_EQ(con_path, "#ff0080")
+    CHECK_EQ(rt_path, "#ff0080")
+
+    var/lit_space_str = rgb(255, 0, 128, "64", COLORSPACE_RGB)
+    var/con_space_str = rgb(255, 0, 128, c_str, COLORSPACE_RGB)
+    var/rt_space_str = cf_rgb_space_pos5(255, 0, 128, "64", COLORSPACE_RGB)
+    CHECK_EQ(lit_space_str, "#ff0080")
+    CHECK_EQ(con_space_str, "#ff0080")
+    CHECK_EQ(rt_space_str, "#ff0080")
+
+    var/lit_zero = rgb(255, 0, 128, 0)
+    var/con_zero = rgb(255, 0, 128, c_zero)
+    var/rt_zero = cf_rgb4(255, 0, 128, 0)
+    CHECK_EQ(lit_zero, "#ff008000")
+    CHECK_EQ(con_zero, "#ff008000")
+    CHECK_EQ(rt_zero, "#ff008000")
 
 /proc/cf_number_text()
     var/const/c_hex = "002a"

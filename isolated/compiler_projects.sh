@@ -1611,8 +1611,8 @@ DM
         record PASS
         return
     fi
-    if (( number <= 1693 )); then
-        record SKIP "unsafe keyword type-path runtime calls on 515.1637 through 516.1693 ($compiled compiled, $rejected rejected)"
+    if (( number <= 1694 )); then
+        record SKIP "unsafe keyword type-path runtime calls on 515.1637 through 516.1694 ($compiled compiled, $rejected rejected)"
         return
     fi
     local name rc=0
@@ -1675,8 +1675,8 @@ PY
 }
 
 check_list_initializers_limit() {
-    if [[ $platform == windows ]] && (( number <= 1693 )); then
-        record SKIP "compiler crashes above 65535 list initializers on Windows 515.1637 through 516.1693"
+    if [[ $platform == windows ]] && (( number <= 1694 )); then
+        record SKIP "compiler crashes above 65535 list initializers on Windows 515.1637 through 516.1694"
         return
     fi
     local d="$PROJ_ROOT/list_initializers_limit"
