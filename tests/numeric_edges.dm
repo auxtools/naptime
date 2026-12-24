@@ -24,7 +24,7 @@
     test("math/color/gradient_hue_interior", /proc/ne_color_gradient_hue_interior, 2830649)
     test("math/turn/generator_angle", /proc/ne_turn_generator_angle, 2880913)
     test("math/color/rgb2num_typepath_null", /proc/ne_color_rgb2num_typepath_null, 2661833)
-    test("math/color/rgb_null_alpha_runtime", /proc/ne_color_rgb_null_alpha_runtime)
+    test("math/color/rgb_null_alpha_runtime", /proc/ne_color_rgb_null_alpha_runtime, 2993823)
     test("operators/arithmetic/null_div_zero_runtime", /proc/ne_null_div_zero_runtime, 2947411)
 #if DM_BUILD >= 1648
     test("math/rounding/vector", /proc/ne_rounding_vector)
@@ -749,8 +749,12 @@
     CHECK_EQ(rgb(255, 0, 0, null), "#ff0000")
     CHECK_EQ(rgb(255, 0, 0, alpha = null), "#ff0000")
     var/a = null
+    var/r = 255
     CHECK_EQ(rgb(255, 0, 0, a), "#ff0000")
     CHECK_EQ(rgb(255, 0, 0, alpha = a), "#ff0000")
+    CHECK_EQ(rgb(r, 0, 0, null), "#ff0000")
+    CHECK_EQ(rgb(r, 0, 0, alpha = null), "#ff0000")
+    CHECK_EQ(rgb(255, 0, 0, a, COLORSPACE_RGB), "#ff0000")
 
 /proc/ne_div_zero_helper(a, b)
     return a / b

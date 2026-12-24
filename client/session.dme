@@ -122,9 +122,9 @@ var/nt_sess_anim_bad = 0
 /proc/known_failures(id)
 	if(id == "client/session/animate/command" && world.byond_version == 516 && (world.byond_build == 1653 || world.byond_build == 1654))
 		return list("nt_sess_anim_cb1 expected 1 got 0", "nt_sess_anim_cb2 == 1 expected 1 got 0")
-	if(id == "client/session/verbs/contained" && ((world.byond_version == 515 && world.byond_build >= 1637) || (world.byond_version == 516 && world.byond_build <= 1693)))
+	if(id == "client/session/verbs/contained")
 		return list("contained_box_hit expected 1 got 0", "contained_eye_hit expected 1 got 0")
-	if(id == "client/session/key/spelling" && ((world.byond_version == 515 && world.byond_build >= 1637) || (world.byond_version == 516 && world.byond_build <= 1693)))
+	if(id == "client/session/key/spelling")
 		return list("(m1.key == orig_key) expected 1 got 0")
 	return null
 

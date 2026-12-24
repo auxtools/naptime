@@ -51,7 +51,7 @@
                     "a.alpha expected 128 got 255",\
                     "a.alpha expected 1 got 255",\
                     "a.alpha expected 0 got 255")
-            if(DM_BUILD >= 1689 && DM_BUILD <= 1693)
+            if(DM_BUILD >= 1689)
                 return list(\
                     "a.alpha expected 128 got 127",\
                     "a.alpha expected 1 got 0")
@@ -87,6 +87,30 @@
                     "m.filters\[\"b\"]:size expected 2 got 3")
             if(DM_BUILD < 1693)
                 return list("length(m.filters) expected 1 got 2")
+        if("appearance/filters/replace_adjacent")
+            if(DM_BUILD < 1689)
+                return list(\
+                    "length(o_idx.filters) expected 1 got 2",\
+                    "length(o_name.filters) expected 1 got 2",\
+                    "length(o_far.filters) expected 2 got 3",\
+                    "o_far.filters\[1]:name expected \"X\" got \"B\"",\
+                    "o_far.filters\[1]:type expected \"blur\" got \"outline\"",\
+                    "o_far.filters\[1]:size expected 2 got 5",\
+                    "o_far.filters\[2]:name expected \"B\" got \"X\"",\
+                    "o_far.filters\[2]:type expected \"outline\" got \"blur\"",\
+                    "o_far.filters\[2]:size expected 5 got 2",\
+                    "length(o_after.filters) expected 1 got 2",\
+                    "o_after.filters\[1]:type expected \"outline\" got \"blur\"",\
+                    "o_after.filters\[1]:size expected 5 got 2")
+            if(DM_BUILD < 1693)
+                return list(\
+                    "length(o_idx.filters) expected 1 got 2",\
+                    "length(o_name.filters) expected 1 got 2",\
+                    "length(o_far.filters) expected 2 got 3",\
+                    "length(o_after.filters) expected 1 got 2")
+            return list(\
+                "length(o_idx.filters) expected 1 got 2",\
+                "length(o_name.filters) expected 1 got 2")
         if("appearance/filters/replace_type")
             if(DM_BUILD >= 1648 && DM_BUILD < 1689)
                 return list(\
@@ -507,7 +531,7 @@
                 "r3 expected 1 got null",\
                 "e3.Join(\",\") expected \"done:path,after:path\" got \"after:path\"")
         if("calls/dynamic/catch_runtime")
-            if(DM_BUILD >= 1648 && DM_BUILD <= 1693)
+            if(DM_BUILD >= 1648)
                 return list(\
                     "uncaught dyn_crash",\
                     "p_count expected 1 got 0",\
@@ -515,7 +539,7 @@
                     "p_name expected \"dyn_crash\" got null",\
                     "p_log.Join(\",\") expected \"enter:t1:pos:3,catch,done\" got \"enter:t1:pos:3,after_inner,after_call,done\"")
         if("calls/dynamic/catch_throw")
-            if(DM_BUILD >= 1648 && DM_BUILD <= 1693)
+            if(DM_BUILD >= 1648)
                 return list(\
                     "uncaught \"dyn_boom\"",\
                     "p_count expected 1 got 0",\
@@ -552,6 +576,34 @@
                     "con_pos5_null expected \"#00ffff\" got \"#00ffff00\"",\
                     "lit_named_null expected \"#00ffff\" got \"#00ffff00\"",\
                     "con_named_null expected \"#00ffff\" got \"#00ffff00\"")
+        if("compiler/constfold/rgb_non_numeric_alpha")
+            if(DM_BUILD < 1694)
+                return list(\
+                    "lit_str expected \"#ff0080\" got \"#ff008000\"",\
+                    "con_str expected \"#ff0080\" got \"#ff008000\"",\
+                    "rt_str expected \"#ff0080\" got \"#ff008000\"",\
+                    "lit_named_str expected \"#ff0080\" got \"#ff008000\"",\
+                    "con_named_str expected \"#ff0080\" got \"#ff008000\"",\
+                    "rt_named_str expected \"#ff0080\" got \"#ff008000\"",\
+                    "lit_empty expected \"#ff0080\" got \"#ff008000\"",\
+                    "con_empty expected \"#ff0080\" got \"#ff008000\"",\
+                    "rt_empty expected \"#ff0080\" got \"#ff008000\"",\
+                    "lit_path expected \"#ff0080\" got \"#ff008000\"",\
+                    "con_path expected \"#ff0080\" got \"#ff008000\"",\
+                    "rt_path expected \"#ff0080\" got \"#ff008000\"",\
+                    "lit_space_str expected \"#ff0080\" got \"#ff008000\"",\
+                    "con_space_str expected \"#ff0080\" got \"#ff008000\"")
+            return list(\
+                "lit_str expected \"#ff0080\" got \"#ff008000\"",\
+                "con_str expected \"#ff0080\" got \"#ff008000\"",\
+                "lit_named_str expected \"#ff0080\" got \"#ff008000\"",\
+                "con_named_str expected \"#ff0080\" got \"#ff008000\"",\
+                "lit_empty expected \"#ff0080\" got \"#ff008000\"",\
+                "con_empty expected \"#ff0080\" got \"#ff008000\"",\
+                "lit_path expected \"#ff0080\" got \"#ff008000\"",\
+                "con_path expected \"#ff0080\" got \"#ff008000\"",\
+                "lit_space_str expected \"#ff0080\" got \"#ff008000\"",\
+                "con_space_str expected \"#ff0080\" got \"#ff008000\"")
         if("compiler/constfold/wide_shifts")
             return list(\
                 "lit_shl_32 expected 0 got 1",\
@@ -1110,10 +1162,15 @@
                     "rgb(255, 0, 0, null) expected \"#ff0000\" got \"#ff000000\"",\
                     "rgb(255, 0, 0, alpha = null) expected \"#ff0000\" got \"#ff000000\"",\
                     "rgb(255, 0, 0, a) expected \"#ff0000\" got \"#ff000000\"",\
-                    "rgb(255, 0, 0, alpha = a) expected \"#ff0000\" got \"#ff000000\"")
-            return list(\
-                "rgb(255, 0, 0, a) expected \"#ff0000\" got \"#ff000000\"",\
-                "rgb(255, 0, 0, alpha = a) expected \"#ff0000\" got \"#ff000000\"")
+                    "rgb(255, 0, 0, alpha = a) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(r, 0, 0, null) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(r, 0, 0, alpha = null) expected \"#ff0000\" got \"#ff000000\"")
+            if(DM_BUILD < 1694)
+                return list(\
+                    "rgb(255, 0, 0, a) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(255, 0, 0, alpha = a) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(r, 0, 0, null) expected \"#ff0000\" got \"#ff000000\"",\
+                    "rgb(r, 0, 0, alpha = null) expected \"#ff0000\" got \"#ff000000\"")
         if("math/format/radix_leading_space_neg")
             return list("text2num(\"  -ff\", 16) expected -255 got 4294967040")
         if("math/format/radix_unsigned")
@@ -2127,7 +2184,7 @@
             if(DM_BUILD < 1642)
                 return list("r.Find(\"keep TBH with ö\") expected 6 got 0")
         if("text/regex/catch_throw")
-            if(DM_BUILD >= 1648 && DM_BUILD <= 1693)
+            if(DM_BUILD >= 1648)
                 return list(\
                     "uncaught \"pw2_rx_err\"",\
                     "t_count expected 1 got 0",\
@@ -2147,11 +2204,9 @@
                 "parts.len expected 2 got 3",\
                 "parts\[2] expected \"c,d\" got \"c\"")
         if("text/unicode/ascii_far_past_end")
-            if(DM_BUILD <= 1693)
-                return list("text2ascii_char(s, 99) expected 0 got 97")
+            return list("text2ascii_char(s, 99) expected 0 got 97")
         if("text/unicode/copy_char_reversed")
-            if(DM_BUILD <= 1693)
-                return list("rev expected \"\" got \"\\ud83d\\ude00Z\"")
+            return list("rev expected \"\" got \"\\ud83d\\ude00Z\"")
         if("text/unicode/span_char_offset")
             return list(\
                 "spantext_char(\"é中abcd\", \"abcd\", 3) expected 4 got 2",\

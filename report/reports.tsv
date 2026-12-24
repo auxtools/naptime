@@ -880,3 +880,7 @@
 2993744	*a?.p = b.x and *a?.p += b.x write through b.p on 516.1692
 2993746	Reading the vector returned by icon.Size() a second time gives "bad vector"
 2993781	Explicit output() and  browse_rsc() leak references on exception
+2993823	4-argument rgb() with a null alpha disagrees between compile time and runtime
+2993904	Assigning overlays or filters on a /mutable_appearance makes Dream Daemon crash on exit
+2993964	Constant-folded `rgb()` emits `#RRGGBB00` for non-number alpha values while runtime omits alpha
+2993965	Assigning a named filter to `filters[i]` does not replace slot `i` when that name is at `i - 1`

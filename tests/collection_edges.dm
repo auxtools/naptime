@@ -42,10 +42,10 @@
 #else
     unsupported("alist/operators/sets", "requires 516")
 #endif
-#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD > 1693)
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD > 1694)
     test("alist/operators/xor", /proc/ce_alist_operators_xor)
 #elif DM_VERSION == 516 && DM_BUILD >= 1648
-    skip("alist/operators/xor", "unsafe alist xor on 516.1648 through 516.1693")
+    skip("alist/operators/xor", "unsafe alist xor on 516.1648 through 516.1694")
 #else
     unsupported("alist/operators/xor", "requires 516")
 #endif
@@ -713,7 +713,7 @@
     CHECK_EQ(sum, 6)
 #endif
 
-#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD > 1693)
+#if DM_VERSION > 516 || (DM_VERSION == 516 && DM_BUILD > 1694)
 /proc/ce_alist_operators_xor()
     var/alist/a1 = alist("a" = 1, "b" = 2, 10 = "ten")
     var/alist/a2 = alist("b" = 9, "c" = 3)
