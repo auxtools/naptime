@@ -34,6 +34,7 @@
     test("types/paths/predicates", /proc/test_le_types_paths_predicates, 1878028)
     test("objects/garbage/collection", /proc/test_le_objects_garbage_collection)
     test("flow/for/numeric_and_copy", /proc/test_le_flow_for_numeric_and_copy)
+    test("flow/for/upper_bound", /proc/test_le_flow_for_upper_bound)
     test("flow/switch/semantics", /proc/test_le_flow_switch_semantics)
     test("flow/exception/edges", /proc/test_le_flow_exception_edges, 1958055)
     test("flow/scheduler/edges", /proc/test_le_flow_scheduler_edges)
@@ -654,6 +655,21 @@ var/le_gc_dels = 0
     del a
     CHECK_EQ(alias, null)
     CHECK_EQ(le_gc_dels, 3)
+
+/proc/le_count_to(upper)
+    var/hits = 0
+    try
+        for(var/i = 1 to upper)
+            hits++
+    catch(var/exception/e)
+        return trimtext(e.name)
+    return hits
+
+/proc/test_le_flow_for_upper_bound()
+    CHECK_EQ(le_count_to(0), 0)
+    CHECK_EQ(le_count_to(2.5), 2)
+    CHECK_EQ(le_count_to(null), "bad number")
+    CHECK_EQ(le_count_to("7"), "bad number")
 
 /proc/test_le_flow_for_numeric_and_copy()
     var/list/down = list()
